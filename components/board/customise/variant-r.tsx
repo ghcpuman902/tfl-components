@@ -1,7 +1,9 @@
 "use client"
 
 import {
+  useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type DOMAttributes,
   type ReactNode,
@@ -41,6 +43,7 @@ import {
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
+import { StationName } from "@/components/tfl/station-name"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
   CUSTOMISE_PANEL_LABEL,
@@ -88,6 +91,83 @@ const CycleSummary = ({ api }: { api: CustomiseController }) => {
   )
 }
 
+/**
+ * Room beside the stop-letter badges, so the name can abbreviate then wrap
+ * at full size, the same way search result names do.
+ */
+const useNameRoom = () => {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [room, setRoom] = useState<number>()
+  useLayoutEffect(() => {
+    const row = ref.current?.parentElement
+    if (!row) return
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0
+      const siblings = [...row.children].filter(
+        (child) => child !== ref.current
+      )
+      const taken = siblings.reduce(
+        (sum, child) => sum + child.getBoundingClientRect().width + gap,
+        0
+      )
+      setRoom(Math.max(0, Math.floor(row.clientWidth - taken)))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, room }
+}
+
+const BusesStopName = ({ name }: { name: string }) => {
+  const { ref, room } = useNameRoom()
+  useLayoutEffect(() => {
+    const slot = ref.current
+    if (!slot) return
+    slot.style.width = ""
+    const frame = requestAnimationFrame(() => {
+      if (room === undefined) return
+      const widest = Math.ceil(widestPaintedLine(slot))
+      if (widest > 0 && widest < room) slot.style.width = `${widest + 1}px`
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [name, room, ref])
+  return (
+    <span ref={ref} className="min-w-0 flex-initial" aria-hidden>
+      <StationName
+        name={name.replace(/\s+/g, " ")}
+        layout="auto"
+        maxWidth={room}
+        maxLines={1}
+        allowAbbreviation
+        allowScaleDown={false}
+        nowrap={false}
+      />
+    </span>
+  )
+}
+
+const widestPaintedLine = (el: HTMLElement) => {
+  const left = el.getBoundingClientRect().left
+  let widest = 0
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node as Text
+      if (!text.textContent?.trim()) return
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0.5) widest = Math.max(widest, rect.right - left)
+      }
+      return
+    }
+    for (const child of node.childNodes) walk(child)
+  }
+  walk(el)
+  return widest
+}
+
 /** Buses: the stops' names with a letter per stop. Chips sit in BusesChips. */
 const BusesSummary = ({ api }: { api: CustomiseController }) => {
   const { stops, ready } = useBusStops(api.busStops)
@@ -100,7 +180,7 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
           key={group.name}
           className="inline-flex max-w-full min-w-0 items-start gap-1.5"
         >
-          <span className="min-w-0 truncate">{group.name}</span>
+          <BusesStopName name={group.name} />
           {group.letters.map((letter) => (
             <StopLetterBadge
               key={letter}
