@@ -37,6 +37,7 @@ import {
   nothingNearLine,
   selectCycleDock,
   selectRiverPier,
+  trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 import {
   filterExplorerRiverPoints,
@@ -118,9 +119,28 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const serving = api.servingLines.map((line) => line.lineId)
   const on = api.railLines.length > 0 ? api.railLines : serving
   const hidden = serving.filter((id) => !on.includes(id))
+  const points = trainsMapStations(
+    api.search.stations,
+    api.stopId,
+    api.search.near
+  )
+  const pickFromMap = (id: string, aliasIds: readonly string[] = []) => {
+    const known = (candidate: string) =>
+      api.stations.some(
+        (station) => station.id === candidate || station.aliasIds.includes(candidate)
+      )
+    api.pickStation([id, ...aliasIds].find(known) ?? id)
+  }
   return (
     <>
-      <StationField api={api} />
+      <StationField api={api}>
+        <CustomiseEditorMap
+          points={points}
+          selectedId={api.stopId}
+          initialView={boardStopView(api.search.near)}
+          onSelect={(point) => pickFromMap(point.id, point.aliasIds ?? [])}
+        />
+      </StationField>
       <PanelTargetNote api={api} kind="rail" />
       {on.length > 0 ? (
         <section aria-labelledby="customise-rail-lines" className="space-y-1">

@@ -8,7 +8,9 @@ import {
   nothingNearLine,
   pointInBounds,
   selectCycleDock,
+  busStopToExplorerPoint,
   selectRiverPier,
+  trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 
 describe("customise editor default views", () => {
@@ -72,5 +74,70 @@ describe("customise editor selection", () => {
   it("selects a river pier by id", () => {
     assert.equal(selectRiverPier("930GCAW"), "930GCAW")
     assert.equal(selectRiverPier("  "), null)
+  })
+})
+
+describe("customise trains and buses map points", () => {
+  const oxford = {
+    id: "940GZZLUOXC",
+    name: "Oxford Circus",
+    lat: 51.5152,
+    lon: -0.1416,
+    modes: ["tube"],
+    lines: ["central", "victoria", "bakerloo"],
+    aliasIds: [],
+  }
+  const bondStreet = {
+    id: "940GZZLUBND",
+    name: "Bond Street",
+    lat: 51.5142,
+    lon: -0.1494,
+    modes: ["tube"],
+    lines: ["central"],
+    aliasIds: [],
+  }
+  const stratford = {
+    id: "940GZZLUSTD",
+    name: "Stratford",
+    lat: 51.5416,
+    lon: -0.0038,
+    modes: ["tube"],
+    lines: ["central"],
+    aliasIds: [],
+  }
+
+  it("plots the Board station and only stations near it", () => {
+    const points = trainsMapStations(
+      [oxford, bondStreet, stratford],
+      "940GZZLUOXC",
+      { lat: 51.5152, lon: -0.1416 }
+    )
+    assert.deepEqual(
+      points.map((point) => point.id).sort(),
+      ["940GZZLUBND", "940GZZLUOXC"]
+    )
+    assert.ok(points.every((point) => point.kind === "stopPoint"))
+    assert.ok(points.every((point) => !point.modes?.includes("bus")))
+    assert.equal(points.find((point) => point.id === oxford.id)?.lineIds?.[0], "central")
+  })
+
+  it("keeps the Board station even without a near coordinate", () => {
+    const points = trainsMapStations([oxford, stratford], "940GZZLUOXC", undefined)
+    assert.deepEqual(points.map((point) => point.id), ["940GZZLUOXC"])
+  })
+
+  it("draws a bus stop as the search map does", () => {
+    const point = busStopToExplorerPoint({
+      id: "490000173RC",
+      name: "Oxford Circus Station / Regent Street",
+      lat: 51.5156,
+      lon: -0.142,
+      stopLetter: "RC",
+      towards: "Baker Street",
+    })
+    assert.equal(point.kind, "stopPoint")
+    assert.deepEqual(point.modes, ["bus"])
+    assert.equal(point.stopLetter, "RC")
+    assert.equal(point.towards, "Baker Street")
   })
 })

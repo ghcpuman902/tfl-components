@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import {
+  getBoardBusStopsWithCoords,
   getBoardRiverPiersWithCoords,
   searchBoardCycleDocks,
 } from "@/lib/tfl/board-place-search-action"
@@ -51,4 +52,27 @@ export const useRiverMapPiers = () => {
     }
   }, [])
   return { piers: piers ?? [], ready: piers !== null }
+}
+
+/** Board bus stops with coordinates, for the Buses editor map. */
+export const useBusMapPoints = (ids: readonly string[]) => {
+  const key = ids.join(",")
+  const [read, setRead] = useState<{ key: string; points: ExplorerPoint[] }>({
+    key: "",
+    points: [],
+  })
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    void getBoardBusStopsWithCoords(key.split(",")).then((result) => {
+      if (live) setRead({ key, points: result.ok ? result.stops : [] })
+    })
+    return () => {
+      live = false
+    }
+  }, [key])
+  return {
+    points: key ? (read.key === key ? read.points : []) : [],
+    ready: !key || read.key === key,
+  }
 }

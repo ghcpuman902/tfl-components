@@ -60,23 +60,32 @@ describe("homepage search field", () => {
     assert.doesNotMatch(page, /h-\[4\.5rem\][^"]*\brounded/)
   })
 
-  it("squares MapLibre's zoom and credits controls in the search view only", () => {
+  it("squares MapLibre's zoom and credits controls in the search view and Customise editor maps only", () => {
     const css = read("app/globals.css")
     assert.match(search, /<div data-search-map className=/)
     const squareRules = [...css.matchAll(/([^{}]*maplibregl-ctrl[^{]*)\{[^}]*border-radius:\s*0/g)]
     const selectors = squareRules.flatMap((rule) =>
       rule[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((part) => part.trim()).filter(Boolean)
     )
+    const allowed = /^\[data-(?:search-map|customise-editor-map)\] /
     for (const control of [
       ".maplibregl-ctrl-group",
       ".maplibregl-ctrl-group button",
       ".maplibregl-ctrl-attrib",
       ".maplibregl-ctrl-attrib-button",
-    ])
-      assert.ok(selectors.includes(`[data-search-map] ${control}`), `search view squares ${control}`)
+    ]) {
+      assert.ok(
+        selectors.includes(`[data-search-map] ${control}`),
+        `search view squares ${control}`
+      )
+      assert.ok(
+        selectors.includes(`[data-customise-editor-map] ${control}`),
+        `Customise editor map squares ${control}`
+      )
+    }
     // Everywhere else MapLibre keeps its rounding (DROP SQUARE).
     for (const selector of selectors)
-      assert.match(selector, /^\[data-search-map\] /, `unscoped square override: ${selector}`)
+      assert.match(selector, allowed, `unscoped square override: ${selector}`)
   })
 
   it("opens the view with the field exactly where it was tapped", () => {

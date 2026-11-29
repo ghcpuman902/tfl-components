@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react"
 import { XIcon } from "lucide-react"
+import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { EditorSearch } from "@/components/board/customise/editors"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
@@ -16,6 +17,7 @@ import {
   useBusStops,
   type BusStopInfo,
 } from "@/components/board/customise/use-bus-stops"
+import { useBusMapPoints } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
@@ -28,6 +30,7 @@ import {
   placeLine,
   removeLine,
 } from "@/lib/tfl/board-customise"
+import { boardStopView } from "@/lib/tfl/customise-editor-map"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
@@ -47,17 +50,17 @@ const StopRow = ({
   <li className="flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0">
     <span className="flex min-w-0 flex-1 items-start gap-2">
       <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center text-lg leading-snug">
-          <span className="truncate">{stop?.name ?? " "}</span>
+        <span className="flex min-w-0 items-start text-lg leading-snug">
+          <span className="min-w-0 flex-1 text-pretty">{stop?.name ?? " "}</span>
           {stop?.letter ? (
             <StopLetterBadge
               letter={stop.letter}
               size="sm"
-              className="ml-2 -translate-y-px"
+              className="mt-0.5 ml-2 shrink-0"
             />
           ) : null}
         </span>
-        <span className="block truncate text-sm text-muted-foreground">
+        <span className="block text-sm text-pretty text-muted-foreground">
           {stop?.context ?? " "}
         </span>
       </span>
@@ -85,6 +88,7 @@ const StopRow = ({
 export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.busStops
   const { stops, routes, ready } = useBusStops(ids)
+  const { points } = useBusMapPoints(ids)
   // Only for each route's destination.
   const arrivals = useDualPathArrivals({
     ...busArrivalsRequest(ids.join(",")),
@@ -145,6 +149,14 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           }}
         />
       </div>
+      <CustomiseEditorMap
+        points={points}
+        selectedId={ids[0] ?? null}
+        initialView={boardStopView(api.search.near)}
+        onSelect={(point) => {
+          if (!ids.includes(point.id)) api.setBusStops([...ids, point.id])
+        }}
+      />
       <section aria-labelledby="customise-bus-stops" className="space-y-1">
         <div className="flex items-center justify-between gap-3">
           <SectionHeading id="customise-bus-stops">Stops</SectionHeading>

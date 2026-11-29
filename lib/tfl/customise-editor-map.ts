@@ -4,7 +4,11 @@
  * Thames. Geometry of markers stays in the shared map components.
  */
 
-/** Board-stop centred view for Cycle hire (and later Trains / Buses). */
+import { EXPLORER_LOCATE_RADIUS_METERS } from "@/lib/tfl/explorer-point-search"
+import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+import { distanceMeters } from "@/lib/tfl/geo"
+
+/** Board-stop centred view for Cycle hire, Trains and Buses. */
 export const BOARD_STOP_MAP_ZOOM = 15
 
 /**
@@ -78,3 +82,82 @@ export const riverPierToExplorerPoint = (pier: {
   modes: ["river-bus"],
   lineIds: [...pier.lines],
 })
+
+/** Station circle, as the search map draws a rail station. */
+export const stationToExplorerPoint = (station: {
+  id: string
+  name: string
+  lat?: number
+  lon?: number
+  modes?: readonly string[]
+  lines?: readonly string[]
+  aliasIds?: readonly string[]
+}): ExplorerPoint => ({
+  id: station.id,
+  name: station.name,
+  kind: "stopPoint",
+  lat: station.lat,
+  lon: station.lon,
+  modes: [...(station.modes ?? [])].filter((mode) => mode !== "bus"),
+  lineIds: station.lines ? [...station.lines] : undefined,
+  aliasIds: station.aliasIds ? [...station.aliasIds] : undefined,
+})
+
+/** Bus-stop pin, as the search map draws a stop (letter badge). */
+export const busStopToExplorerPoint = (stop: {
+  id: string
+  name: string
+  lat?: number
+  lon?: number
+  stopLetter?: string
+  towards?: string
+}): ExplorerPoint => ({
+  id: stop.id,
+  name: stop.name,
+  kind: "stopPoint",
+  lat: stop.lat,
+  lon: stop.lon,
+  modes: ["bus"],
+  stopLetter: stop.stopLetter,
+  towards: stop.towards,
+})
+
+/**
+ * Trains editor map: the Board station, plus catalogue stations within the
+ * explorer locate radius of that stop.
+ */
+export const trainsMapStations = (
+  stations: readonly {
+    id: string
+    name: string
+    lat?: number
+    lon?: number
+    modes?: readonly string[]
+    lines?: readonly string[]
+    aliasIds?: readonly string[]
+  }[],
+  stopId: string | null,
+  near: { lat: number; lon: number } | undefined,
+  radiusMeters = EXPLORER_LOCATE_RADIUS_METERS
+): ExplorerPoint[] => {
+  const selected = (station: { id: string; aliasIds?: readonly string[] }) =>
+    Boolean(
+      stopId &&
+        (station.id === stopId || station.aliasIds?.includes(stopId))
+    )
+  const nearby = (station: { lat?: number; lon?: number }) =>
+    Boolean(
+      near &&
+        typeof station.lat === "number" &&
+        typeof station.lon === "number" &&
+        distanceMeters(near.lat, near.lon, station.lat, station.lon) <=
+          radiusMeters
+    )
+  return stations
+    .filter((station) => selected(station) || nearby(station))
+    .map(stationToExplorerPoint)
+    .filter(
+      (point) =>
+        typeof point.lat === "number" && typeof point.lon === "number"
+    )
+}
