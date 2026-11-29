@@ -39,7 +39,7 @@ import {
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
-import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
+import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
@@ -88,48 +88,46 @@ const CycleSummary = ({ api }: { api: CustomiseController }) => {
   )
 }
 
-/** Buses: the stops' names with a letter per stop, then the routes shown. */
+/** Buses: the stops' names with a letter per stop. Chips sit in BusesChips. */
 const BusesSummary = ({ api }: { api: CustomiseController }) => {
-  const { stops, routes, ready } = useBusStops(api.busStops)
+  const { stops, ready } = useBusStops(api.busStops)
+  // Keep the name line's height while the stops are read.
+  if (!ready) return <span className={SUB}>{" "}</span>
+  return (
+    <span className={cn(SUB, "flex-wrap gap-y-0")}>
+      {stopsByName(stops).map((group) => (
+        <span
+          key={group.name}
+          className="inline-flex max-w-full min-w-0 items-start gap-1.5"
+        >
+          <span className="min-w-0 truncate">{group.name}</span>
+          {group.letters.map((letter) => (
+            <StopLetterBadge
+              key={letter}
+              letter={letter}
+              size="sm"
+              className="shrink-0"
+            />
+          ))}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** Route chips for the Buses row, full width so a balanced wrap can avoid an orphan. */
+const BusesChips = ({ api }: { api: CustomiseController }) => {
+  const { routes, ready } = useBusStops(api.busStops)
   const shown = routes.filter(
     (route) => !api.busRoutes || api.busRoutes.includes(route)
   )
-  // Both lines keep their height while the stops are read.
-  if (!ready)
-    return (
-      <>
-        <span className={SUB}>{" "}</span>
-        <span aria-hidden className="mt-1 mb-1 block h-5" />
-      </>
-    )
+  if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
+  if (shown.length === 0) return null
   return (
-    <>
-      <span className={cn(SUB, "flex-wrap gap-y-0")}>
-        {stopsByName(stops).map((group) => (
-          <span
-            key={group.name}
-            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
-          >
-            <span className="min-w-0 truncate">{group.name}</span>
-            {group.letters.map((letter) => (
-              <StopLetterBadge
-                key={letter}
-                letter={letter}
-                size="sm"
-                className="shrink-0"
-              />
-            ))}
-          </span>
-        ))}
-      </span>
-      {shown.length > 0 ? (
-        <span className="mt-1 mb-1 flex flex-wrap gap-1">
-          {shown.map((route) => (
-            <BusNumberChip key={route} label={route} />
-          ))}
-        </span>
-      ) : null}
-    </>
+    <RouteChipColumn
+      routes={shown}
+      className="mt-1 mb-1 w-full justify-start"
+    />
   )
 }
 
@@ -188,51 +186,61 @@ const PartRow = ({
   return (
     <li
       ref={rowRef}
-      className={cn("border-b border-border last:border-b-0", motion?.className)}
+      className={cn(
+        "border-b border-border last:border-b-0",
+        motion?.className
+      )}
       style={motion?.style}
       data-panel={kind}
     >
-      <div className={cn("flex items-center", PRESS_SURFACE)} {...press}>
+      <div className={cn("flex items-start", PRESS_SURFACE)} {...press}>
         {grip ?? <span aria-hidden className={GRIP_SLOT} />}
-        <button
-          type="button"
-          className={cn(
-            "flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left",
-            off && "text-muted-foreground"
-          )}
-          onClick={() => api.openEditor(kind)}
-        >
-          <PanelRoundel kind={kind} />
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">
-              {label}
-              {api.layout.solo === kind ? " · only this" : ""}
-            </span>
-            <RowSummary api={api} kind={kind} off={off} />
-          </span>
-        </button>
-        {off ? (
-          <button
-            type="button"
-            aria-label={`Add ${label} to the board`}
-            className={ICON_BUTTON}
-            onClick={() => api.setPanelOn(kind, true)}
-          >
-            <PlusIcon className="size-5" aria-hidden />
-          </button>
-        ) : (
-          <>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start">
             <button
               type="button"
-              aria-label={`Edit ${label}`}
-              className={ICON_BUTTON}
+              className={cn(
+                "flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left",
+                off && "text-muted-foreground"
+              )}
               onClick={() => api.openEditor(kind)}
             >
-              <PencilIcon className="size-5" aria-hidden />
+              <PanelRoundel kind={kind} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {label}
+                  {api.layout.solo === kind ? " · only this" : ""}
+                </span>
+                <RowSummary api={api} kind={kind} off={off} />
+              </span>
             </button>
-            <PanelMenu api={api} kind={kind} takeOff />
-          </>
-        )}
+            {off ? (
+              <button
+                type="button"
+                aria-label={`Add ${label} to the board`}
+                className={ICON_BUTTON}
+                onClick={() => api.setPanelOn(kind, true)}
+              >
+                <PlusIcon className="size-5" aria-hidden />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Edit ${label}`}
+                  className={ICON_BUTTON}
+                  onClick={() => api.openEditor(kind)}
+                >
+                  <PencilIcon className="size-5" aria-hidden />
+                </button>
+                <PanelMenu api={api} kind={kind} takeOff />
+              </>
+            )}
+          </div>
+          {!off && kind === "bus" && api.busStops.length > 0 ? (
+            <BusesChips api={api} />
+          ) : null}
+        </div>
       </div>
     </li>
   )
