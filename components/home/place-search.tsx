@@ -93,6 +93,7 @@ import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
+import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { cn } from "@/lib/utils"
 
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
@@ -1251,20 +1252,27 @@ export const SearchResultRow = ({
   name,
   detail,
   lines,
+  routes,
   onSelect,
 }: {
   name: string
   detail?: string
   lines?: readonly string[]
+  /** River route ids (`rb1`). Drawn with the Board's river chip, not line dashes. */
+  routes?: readonly string[]
   onSelect: () => void
 }) => (
   <li>
     <button
       type="button"
-      className="flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
+      className={
+        routes && routes.length > 0
+          ? "flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 border-b border-border py-2.5 text-left"
+          : "flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
+      }
       onClick={onSelect}
     >
-      <span className="min-w-0 flex-1">
+      <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
         <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
           <ListName name={name} />
         </span>
@@ -1274,7 +1282,14 @@ export const SearchResultRow = ({
           </span>
         ) : null}
       </span>
-      {lines && lines.length > 0 ? (
+      {routes && routes.length > 0 ? (
+        <RouteChipColumn
+          routes={routes}
+          widen
+          className="min-w-0 justify-start"
+          renderChip={(route) => <RiverRouteChip lineId={route} />}
+        />
+      ) : lines && lines.length > 0 ? (
         <span className="max-w-[45%] shrink-0 self-start pt-2">
           <LineMarks lines={lines} />
         </span>

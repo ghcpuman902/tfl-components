@@ -1,6 +1,6 @@
 "use client"
 
-import { useLayoutEffect, useRef } from "react"
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { cn } from "@/lib/utils"
 
@@ -44,6 +44,7 @@ export const RouteChipColumn = ({
   routes,
   className,
   widen = false,
+  renderChip,
 }: {
   routes: readonly string[]
   className?: string
@@ -52,6 +53,8 @@ export const RouteChipColumn = ({
    * whose name wraps; a row that truncates its name (the Board's stop editor) keeps its room.
    */
   widen?: boolean
+  /** Defaults to the bus number chip. The River editor passes the Board's river chip. */
+  renderChip?: (route: string) => ReactNode
 }) => {
   const ref = useRef<HTMLSpanElement>(null)
   // The list, not the array: parents rebuild the array on every render.
@@ -71,7 +74,9 @@ export const RouteChipColumn = ({
       const chipWidth = chips[0]!.getBoundingClientRect().width
       // A widening column may take up to this much of the row.
       const limit = widen
-        ? Math.floor((row.clientWidth * MAX_COLUMN_SHARE + gap) / (chipWidth + gap))
+        ? Math.floor(
+            (row.clientWidth * MAX_COLUMN_SHARE + gap) / (chipWidth + gap)
+          )
         : fit
       const across = balancedPerRow(chips.length, fit, limit)
       if (across === fit) return
@@ -85,14 +90,15 @@ export const RouteChipColumn = ({
   return (
     <span
       ref={ref}
-      className={cn(
-        "flex shrink-0 flex-wrap justify-end gap-1",
-        className
-      )}
+      className={cn("flex shrink-0 flex-wrap justify-end gap-1", className)}
     >
-      {(list ? list.split(",") : []).map((route) => (
-        <BusNumberChip key={route} label={route} />
-      ))}
+      {(list ? list.split(",") : []).map((route) =>
+        renderChip ? (
+          <Fragment key={route}>{renderChip(route)}</Fragment>
+        ) : (
+          <BusNumberChip key={route} label={route} />
+        )
+      )}
     </span>
   )
 }

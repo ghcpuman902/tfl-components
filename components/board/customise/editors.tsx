@@ -50,6 +50,7 @@ import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
 import type { SearchMode } from "@/lib/tfl/homepage-live/search-mode"
 import { LINE_ORDER } from "tfl-ts"
+import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
 
 /** The homepage search, limited to one kind of place, at the top of an editor. */
 export const EditorSearch = ({
@@ -315,7 +316,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
                 detail={
                   pier.id === api.riverStopId ? "On the board" : undefined
                 }
-                lines={pier.lineIds ?? []}
+                routes={filterRiverBusLineIds(pier.lineIds)}
                 onSelect={() => pick(pier.id)}
               />
             ))}
