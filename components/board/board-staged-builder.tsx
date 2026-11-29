@@ -22,14 +22,10 @@ import {
 import { BoardShareCard } from "@/components/board/board-share-card"
 import { BoardStationSearch } from "@/components/board/board-station-search"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
-import { CustomiseDevSwitcher } from "@/components/board/customise/dev-switcher"
 import type {
   CustomiseController,
   PanelTarget,
 } from "@/components/board/customise/types"
-import { useCustomiseVariant } from "@/components/board/customise/use-customise-variant"
-import { CustomiseVariantC } from "@/components/board/customise/variant-c"
-import { CustomiseVariantD } from "@/components/board/customise/variant-d"
 import { CustomiseVariantR } from "@/components/board/customise/variant-r"
 import { TflApiKeyField } from "@/components/tfl-api-key-field"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
@@ -44,7 +40,7 @@ import {
 } from "@/components/ui/dialog"
 import { ChevronDownIcon, LocateFixedIcon, LocateIcon } from "lucide-react"
 import { useLandingTrack } from "@/components/landing/landing-analytics"
-import { trackCustomiseEvent, trackHeroEvent } from "@/lib/analytics/track"
+import { trackHeroEvent } from "@/lib/analytics/track"
 import {
   createCustomiseEventLogger,
   type CustomiseEvent,
@@ -345,7 +341,6 @@ export const BoardStagedBuilder = ({
   const [statusUndo, setStatusUndo] = useState<StatusOrderUndo | null>(null)
   const [editing, setEditing] = useState<BoardPanelKind | null>(null)
   const [busAdding, setBusAdding] = useState(false)
-  const customise = useCustomiseVariant()
 
   const focusSearch = () => {
     window.requestAnimationFrame(() => {
@@ -469,7 +464,7 @@ export const BoardStagedBuilder = ({
     () =>
       mergeBoardConfig(
         configFromDraft(draft),
-        // A Customise variant's layout owns the slots and heights.
+        // The Customise editor's layout owns the slots and heights.
         draft.layout ? withoutLayoutSettings(advancedConfig) : advancedConfig
       ),
     [advancedConfig, draft]
@@ -771,16 +766,12 @@ export const BoardStagedBuilder = ({
     }
   }
 
-  const variant = customise.variant
   const customiseLog = useMemo(
     () =>
       createCustomiseEventLogger({
-        variant,
-        source: customise.source,
-        send: trackCustomiseEvent,
         local: localCustomiseEvent,
       }),
-    [customise.source, variant]
+    []
   )
 
   const displayLayout: BoardCustomiseLayout = draft.layout ??
@@ -824,11 +815,8 @@ export const BoardStagedBuilder = ({
       : "none"
   }
 
-  const controller: CustomiseController | null =
-    variant === "panel"
-      ? null
-      : {
-          variant,
+  const controller: CustomiseController | null = {
+          variant: "r",
           log: customiseLog,
           href,
           stations,
@@ -961,8 +949,6 @@ export const BoardStagedBuilder = ({
       <p className="sr-only" aria-live="polite">
         {announce}
       </p>
-      <CustomiseDevSwitcher />
-
       <div
         className={cn(
           "mx-auto grid w-full max-w-md items-start gap-5",
@@ -1092,13 +1078,7 @@ export const BoardStagedBuilder = ({
                       label="Customise"
                       onOpenBoard={() => completeSetup("open")}
                     >
-                      {controller.variant === "c" ? (
-                        <CustomiseVariantC api={controller} />
-                      ) : controller.variant === "d" ? (
-                        <CustomiseVariantD api={controller} />
-                      ) : (
-                        <CustomiseVariantR api={controller} />
-                      )}
+                      <CustomiseVariantR api={controller} />
                     </CustomiseShell>
                   </div>
                 ) : advancedOpen ? (

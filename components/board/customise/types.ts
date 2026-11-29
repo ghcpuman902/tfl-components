@@ -7,15 +7,14 @@ import type {
 } from "@/lib/tfl/board-setup-state"
 import type { BoardStationLineGroup } from "@/lib/tfl/board-station-lines"
 import type { BoardStationSearchItem } from "@/lib/tfl/board-station-names"
-import type { CustomiseVariant } from "@/lib/tfl/board-customise-variant"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
 
 /** Nearby stop for a panel: found, still looking, or none near this station. */
 export type PanelTarget = "ready" | "loading" | "none"
 
-/** Everything a Customise variant reads and does; built once by the builder. */
+/** Everything the Customise editor reads and does; built once by the builder. */
 export type CustomiseController = {
-  variant: Exclude<CustomiseVariant, "panel">
+  variant: "r"
   log: CustomiseEventLogger
   /** Board link and its absolute URL (the share card's href). */
   href: string

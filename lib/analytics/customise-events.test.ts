@@ -14,24 +14,13 @@ describe("customise events", () => {
     }
   })
 
-  it("only split-assigned visits are sent; every event stays local", () => {
-    for (const source of [
-      "param",
-      "override",
-      "default",
-      "assigned",
-    ] as const) {
-      const sent: CustomiseEvent[] = []
-      const local: CustomiseEvent[] = []
-      const log = createCustomiseEventLogger({
-        variant: "r",
-        source,
-        send: (event) => sent.push(event),
-        local: (event) => local.push(event),
-      })
-      log("customise_done")
-      assert.equal(local.length, 1)
-      assert.equal(sent.length, source === "assigned" ? 1 : 0)
-    }
+  it("stays local now the C/D/R split is gone", () => {
+    const local: CustomiseEvent[] = []
+    const log = createCustomiseEventLogger({
+      local: (event) => local.push(event),
+    })
+    log("customise_done")
+    assert.equal(local.length, 1)
+    assert.equal(local[0]?.variant, "r")
   })
 })

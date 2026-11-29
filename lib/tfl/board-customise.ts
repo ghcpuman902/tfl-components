@@ -1,8 +1,7 @@
 /**
- * Shared state for the Customise variants (C, D, R). Pure: no React / browser.
- * Every variant edits the same builder draft through these functions, so a
- * board made in one variant writes the same URL and opens the same in the
- * others. The default panel does not use the layout unless a variant set it.
+ * Shared state for the Customise editor. Pure: no React / browser.
+ * Edits the builder draft through these functions, so a board writes the
+ * same URL whether it is opened from Customise or the builder.
  */
 
 import type { BusLayout } from "@/lib/tfl/board-bus-layout"

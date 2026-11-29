@@ -1,14 +1,8 @@
 /**
- * Task-completion events for the Customise variants. Lightweight on purpose:
- * one name and two props. Sent to Vercel Analytics (already installed, used
- * for the hero test) only for visitors a split assigned; param / dev visits
- * and the OFF split stay local (window buffer) so they never skew results.
+ * Task-completion events for the Customise editor. Lightweight on purpose:
+ * one name and a local buffer. The C/D/R split is gone, so nothing is sent
+ * to Vercel Analytics.
  */
-
-import type {
-  CustomiseSource,
-  CustomiseVariant,
-} from "@/lib/tfl/board-customise-variant"
 
 export const CUSTOMISE_EVENT_NAMES = [
   "customise_station_changed",
@@ -20,29 +14,16 @@ export type CustomiseEventName = (typeof CUSTOMISE_EVENT_NAMES)[number]
 
 export type CustomiseEvent = {
   name: CustomiseEventName
-  variant: CustomiseVariant
-  source: CustomiseSource
+  variant: "r"
 }
 
 export type CustomiseEventSink = (event: CustomiseEvent) => void
 
 export type CustomiseEventLogger = (name: CustomiseEventName) => void
 
-/** Only split-assigned visits are counted; everything goes to `local`. */
+/** Events stay local now the split is gone. */
 export const createCustomiseEventLogger =
-  ({
-    variant,
-    source,
-    send,
-    local,
-  }: {
-    variant: CustomiseVariant
-    source: CustomiseSource
-    send: CustomiseEventSink
-    local: CustomiseEventSink
-  }): CustomiseEventLogger =>
+  ({ local }: { local: CustomiseEventSink }): CustomiseEventLogger =>
   (name) => {
-    const event = { name, variant, source }
-    local(event)
-    if (source === "assigned") send(event)
+    local({ name, variant: "r" })
   }
