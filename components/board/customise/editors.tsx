@@ -295,34 +295,41 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
           />
         </div>
       </div>
-      <CustomiseEditorMap
-        points={piers}
-        selectedId={api.riverStopId}
-        initialView={CENTRAL_THAMES_VIEW}
-        fitBounds={CENTRAL_THAMES_BOUNDS}
-        symbolAvoidEdges
-        pointLabel={(point) => pierMapLabel(point.name)}
-        stationCircleFill={RIVER_SERVICES_HEX}
-        onSelect={(point) => pick(point.id)}
-      />
-      {ready && list.length > 0 ? (
-        <section aria-labelledby="customise-river-piers" className="space-y-1">
-          <SectionHeading id="customise-river-piers">{heading}</SectionHeading>
-          <ul aria-label={heading}>
-            {list.map((pier) => (
-              <SearchResultRow
-                key={pier.id}
-                name={pier.name}
-                detail={
-                  pier.id === api.riverStopId ? "On the board" : undefined
-                }
-                routes={filterRiverBusLineIds(pier.lineIds)}
-                onSelect={() => pick(pier.id)}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <div>
+        <div className="sticky top-[-1rem] z-10 -mx-4 bg-background px-4">
+          <CustomiseEditorMap
+            points={piers}
+            selectedId={api.riverStopId}
+            initialView={CENTRAL_THAMES_VIEW}
+            fitBounds={CENTRAL_THAMES_BOUNDS}
+            symbolAvoidEdges
+            pointLabel={(point) => pierMapLabel(point.name)}
+            stationCircleFill={RIVER_SERVICES_HEX}
+            onSelect={(point) => pick(point.id)}
+          />
+        </div>
+        {ready && list.length > 0 ? (
+          <section
+            aria-labelledby="customise-river-piers"
+            className="space-y-1 pt-5"
+          >
+            <SectionHeading id="customise-river-piers">{heading}</SectionHeading>
+            <ul aria-label={heading}>
+              {list.map((pier) => (
+                <SearchResultRow
+                  key={pier.id}
+                  name={pier.name}
+                  detail={
+                    pier.id === api.riverStopId ? "On the board" : undefined
+                  }
+                  routes={filterRiverBusLineIds(pier.lineIds)}
+                  onSelect={() => pick(pier.id)}
+                />
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </div>
       {panelShown(api.layout, "river") ? (
         <HeightStepper api={api} kind="river" />
       ) : null}
