@@ -877,6 +877,23 @@ export const BoardStagedBuilder = ({
               busStopsCustom: false,
             }))
           },
+          riverStopId: draft.riverStopId,
+          setRiverStop: (id) =>
+            updateDraft((current) => {
+              const base = draftWithLayout(current, config)
+              const layout = id
+                ? layoutSetPanelOn(base.layout ?? displayLayout, "river", true)
+                : layoutSetPanelOn(base.layout ?? displayLayout, "river", false)
+              return startIfNeeded({
+                ...base,
+                riverStopId: id,
+                layout,
+                nearbyModes: nearbyModesForLayout(
+                  { ...base, riverStopId: id },
+                  layout
+                ),
+              })
+            }),
           cycleDocks: draft.cycleDockIds,
           cycleDocksCustom: draft.cycleDocksCustom,
           setCycleDocks: (ids) =>

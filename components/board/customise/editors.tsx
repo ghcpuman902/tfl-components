@@ -1,7 +1,8 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
-import { Undo2Icon } from "lucide-react"
+import { Search, Undo2Icon } from "lucide-react"
+import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
   BoardStationHeader,
@@ -15,6 +16,10 @@ import {
 import type { CustomiseController } from "@/components/board/customise/types"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
 import {
+  useNearbyCycleMapPoints,
+  useRiverMapPiers,
+} from "@/components/board/customise/use-editor-map-points"
+import {
   DockMarker,
   PlaceSearch,
   dockCounts,
@@ -26,6 +31,17 @@ import {
   placeLine,
   removeLine,
 } from "@/lib/tfl/board-customise"
+import {
+  CENTRAL_THAMES_VIEW,
+  boardStopView,
+  nothingNearLine,
+  selectCycleDock,
+  selectRiverPier,
+} from "@/lib/tfl/customise-editor-map"
+import {
+  filterExplorerRiverPoints,
+  nearbyExplorerRiverPoints,
+} from "@/lib/tfl/explorer-river-search"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
@@ -134,10 +150,23 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   )
 }
 
-/** Cycle hire: add a dock, the docks in board order, Height. */
+const addCycleDock = (api: CustomiseController, dockId: string) => {
+  const next = selectCycleDock(api.cycleDocks, dockId)
+  api.setCycleDocks(next)
+  if (next.length > 0 && !panelShown(api.layout, "cycle")) {
+    api.setPanelOn("cycle", true)
+  }
+}
+
+/** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
   const { docks } = useCycleDocks(ids)
+  const origin = api.search.near ?? {
+    lat: CENTRAL_THAMES_VIEW.lat,
+    lon: CENTRAL_THAMES_VIEW.lon,
+  }
+  const { points, ready } = useNearbyCycleMapPoints(origin, docks)
   const item = (id: string) => {
     const dock = docks[ids.indexOf(id)]
     return {
@@ -163,9 +192,15 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           mode="cycle"
           placeholder="Add a dock"
           chosenIds={ids.map(formatBikePointId)}
-          onSelectDock={(dock) => api.setCycleDocks([...ids, dock.id])}
+          onSelectDock={(dock) => addCycleDock(api, dock.id)}
         />
       </div>
+      <CustomiseEditorMap
+        points={points}
+        selectedId={ids.at(-1) ?? null}
+        initialView={boardStopView(api.search.near)}
+        onSelect={(point) => addCycleDock(api, point.id)}
+      />
       {ids.length > 0 ? (
         <section aria-labelledby="customise-cycle-docks" className="space-y-1">
           <SectionHeading id="customise-cycle-docks">
@@ -182,11 +217,89 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
         </section>
       ) : api.cycleDocksCustom ? (
         <p className="text-sm text-muted-foreground">No dock yet.</p>
-      ) : (
-        <PanelTargetNote api={api} kind="cycle" />
-      )}
+      ) : ready && points.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {nothingNearLine(api.stationName)}
+        </p>
+      ) : null}
       {panelShown(api.layout, "cycle") ? (
         <HeightStepper api={api} kind="cycle" />
+      ) : null}
+    </>
+  )
+}
+
+/** River boats: central Thames map of every pier; off the board until one is picked. */
+export const RiverEditor = ({ api }: { api: CustomiseController }) => {
+  const [query, setQuery] = useState("")
+  const { piers, ready } = useRiverMapPiers()
+  const nearby = api.search.near
+    ? nearbyExplorerRiverPoints(piers, api.search.near)
+    : []
+  const matches = query.trim()
+    ? filterExplorerRiverPoints(piers, query)
+    : []
+  const selected = piers.find((pier) => pier.id === api.riverStopId)
+  const pick = (id: string) => {
+    const next = selectRiverPier(id)
+    if (next) api.setRiverStop(next)
+  }
+  const list = query.trim()
+    ? matches
+    : selected
+      ? [selected]
+      : []
+  return (
+    <>
+      <div className="-mt-4">
+        <div className="flex h-[4.5rem] items-center gap-3 border-b border-foreground bg-transparent sm:h-[5.5rem]">
+          <Search className="size-7 shrink-0" aria-hidden />
+          <input
+            type="text"
+            aria-label="Find a pier"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="Find a pier"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-12 min-w-0 flex-1 bg-transparent text-3xl leading-none text-foreground outline-none placeholder:[font-size:var(--placeholder-size,inherit)] placeholder:text-muted-foreground sm:h-16 sm:text-5xl"
+          />
+        </div>
+      </div>
+      <CustomiseEditorMap
+        points={piers}
+        selectedId={api.riverStopId}
+        initialView={CENTRAL_THAMES_VIEW}
+        onSelect={(point) => pick(point.id)}
+      />
+      {ready && api.search.near && nearby.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {nothingNearLine(api.stationName)}
+        </p>
+      ) : null}
+      {list.length > 0 ? (
+        <section aria-labelledby="customise-river-piers" className="space-y-1">
+          <SectionHeading id="customise-river-piers">
+            {query.trim() ? "Matching piers" : "Pier on the board"}
+          </SectionHeading>
+          <ul aria-label={query.trim() ? "Matching piers" : "Pier on the board"}>
+            {list.map((pier) => (
+              <li key={pier.id} className="border-b border-border">
+                <button
+                  type="button"
+                  className="flex min-h-14 w-full items-center py-2 text-left text-base"
+                  onClick={() => pick(pier.id)}
+                >
+                  {pier.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {panelShown(api.layout, "river") ? (
+        <HeightStepper api={api} kind="river" />
       ) : null}
     </>
   )

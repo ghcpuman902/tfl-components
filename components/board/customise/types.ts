@@ -50,6 +50,9 @@ export type CustomiseController = {
   /** Routes shown (`b.routes`); undefined shows every route. */
   busRoutes: readonly string[] | undefined
   setBusRoutes: (routes: readonly string[] | undefined) => void
+  /** River pier on the board (`r.stop`), or none until a pier is picked. */
+  riverStopId: string | null
+  setRiverStop: (id: string | null) => void
   /** Dock ids on the board (`c.docks`), in order. */
   cycleDocks: readonly string[]
   /** True once the user chose the docks; false while they are the nearest. */

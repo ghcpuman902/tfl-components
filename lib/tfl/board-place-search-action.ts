@@ -17,6 +17,7 @@ import {
   normaliseBikePoint,
   type ExplorerPoint,
 } from "@/lib/tfl/explorer-point-normalise"
+import { riverPierToExplorerPoint } from "@/lib/tfl/customise-editor-map"
 import { distanceMeters } from "@/lib/tfl/geo"
 
 export type BoardPlaceKind = "bus" | "river" | "cycle"
@@ -79,6 +80,30 @@ export async function getBoardRiverPiers(): Promise<SearchBoardPlacesResult> {
         name: pier.name,
         context: pier.lines.join(", "),
       })),
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Could not load piers."
+    return { ok: false, error: message }
+  }
+}
+
+export type BoardRiverPiersMapResult =
+  | { ok: true; piers: ExplorerPoint[] }
+  | { ok: false; error: string }
+
+/** Every river pier with coordinates, for the Customise River boats map. */
+export async function getBoardRiverPiersWithCoords(): Promise<BoardRiverPiersMapResult> {
+  try {
+    const piers = await getExplorerRiverPiers()
+    return {
+      ok: true,
+      piers: piers
+        .map(riverPierToExplorerPoint)
+        .filter(
+          (pier) =>
+            typeof pier.lat === "number" && typeof pier.lon === "number"
+        ),
     }
   } catch (err) {
     const message =

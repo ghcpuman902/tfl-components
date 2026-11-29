@@ -17,6 +17,7 @@ import {
 } from "@/components/board/customise/drag-order"
 import {
   CycleEditor,
+  RiverEditor,
   StatusEditor,
   TrainsEditor,
 } from "@/components/board/customise/editors"
@@ -320,6 +321,7 @@ export const CustomiseVariantR = ({ api }: { api: CustomiseController }) => {
   if (api.editing === "rail") return <TrainsEditor api={api} />
   if (api.editing === "bus") return <BusEditor api={api} />
   if (api.editing === "cycle") return <CycleEditor api={api} />
+  if (api.editing === "river") return <RiverEditor api={api} />
   if (api.editing === "status") return <StatusEditor api={api} />
   if (api.editing) return <PanelBody api={api} kind={api.editing} />
   return (
