@@ -13,10 +13,14 @@ export const CustomiseEditorMap = ({
   className,
   ...props
 }: ExplorerPointMapLazyProps) => (
-  <div data-customise-editor-map className="h-72 w-full overflow-hidden rounded-none [&>div]:rounded-none">
+  <div
+    data-customise-editor-map
+    className="h-72 w-full overflow-hidden rounded-none [&>div]:rounded-none"
+  >
     <ExplorerPointMapLazy
       cooperativeGestures={false}
       followSelected={false}
+      collapseAttribution
       className={cn("h-72 min-h-72 w-full rounded-none", className)}
       {...props}
     />

@@ -223,6 +223,8 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
         points={points}
         selectedId={ids.at(-1) ?? null}
         initialView={boardStopView(api.search.near)}
+        fitToPoints
+        symbolAvoidEdges
         onSelect={(point) => addCycleDock(api, point.id)}
       />
       {ids.length > 0 ? (
