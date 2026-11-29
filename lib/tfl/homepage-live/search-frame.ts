@@ -13,11 +13,13 @@ export type Frame = {
   bounds: { west: number; south: number; east: number; north: number }
 }
 
-/** The list's cap per kind (stations first, then stops); the map is not capped. */
+/** The list's cap per kind (stations first, then stops). */
 export const BROWSE_CAP = 30
 /** From this zoom the map draws bus pins; below it, every bus stop in view is a dot. */
 export const PIN_MIN_ZOOM = 15
 const BROWSE_SCAN = 150
+/** Enough to cover every rail station in a zoomed-out London frame. */
+const MAP_STATION_SCAN = 2_000
 const FIT_ROWS = 10
 /** How many index matches to scan for the frame: enough for a common word (Road) in a zoomed-out frame. */
 const FRAME_SCAN = 500
@@ -73,6 +75,26 @@ export const browseRows = (
       .slice(0, BROWSE_CAP),
     ...pick("bus").slice(0, BROWSE_CAP),
   ].sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
+}
+
+/**
+ * Every rail station inside the frame, uncapped, for the map store.
+ * A station inside a listed hub is left out, same as the list.
+ * The list still uses browseRows (BROWSE_CAP); the map accumulates these.
+ */
+export const stationsInFrame = (
+  kit: Pick<StopSearchKit, "index" | "searchStops">,
+  frame: Frame
+): StopRow[] => {
+  const rows = kit
+    .searchStops(kit.index, "", {
+      near: frame.center,
+      kinds: ["station"],
+      limit: MAP_STATION_SCAN,
+    })
+    .filter((row) => inFrame(row, frame))
+  const listed = new Set(rows.map((row) => row.id))
+  return rows.filter((row) => !row.hubId || !listed.has(row.hubId))
 }
 
 /**

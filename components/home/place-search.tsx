@@ -50,6 +50,7 @@ import {
 } from "@/lib/tfl/homepage-live/keyboard-zone"
 import {
   browseRows,
+  stationsInFrame,
   busStopDots,
   dotKey,
   PIN_MIN_ZOOM,
@@ -69,6 +70,7 @@ import {
   distanceMeters,
 } from "@/lib/tfl/geo"
 import { nearbyExplorerPoints } from "@/lib/tfl/explorer-point-search"
+import { mergePointStore, pointStoreValues } from "@/lib/tfl/map-point-store"
 import { normaliseRailPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
   NEAREST_LIMIT,
@@ -501,6 +503,10 @@ export const PlaceSearch = ({
   const optionId = (id: string) => `${listId}-${id}`
 
   const kitRef = useRef<StopSearchKit | null>(null)
+  const mapPointStoreRef = useRef(new Map<string, ExplorerPoint>())
+  const initialMapViewRef = useRef<{ center: { lat: number; lon: number }; bounds: Frame["bounds"] } | null>(null)
+  const [mapStoreArmed, setMapStoreArmed] = useState(false)
+  const [storedMapPoints, setStoredMapPoints] = useState<ExplorerPoint[]>([])
   const searchRef = useRef<LiveSearch | null>(null)
   const typed = state.query.trim() !== ""
   const range = typed ? (pinnedRange ?? frame) : frame
@@ -774,13 +780,34 @@ export const PlaceSearch = ({
     expanded.query === state.query ? expanded : { all: false }
   const items = mode === "cycle" ? [] : shown.all ? groups.items : groups.items.slice(0, COLLAPSED_ITEMS)
   const hasMore = mode !== "cycle" && !shown.all && groups.items.length > COLLAPSED_ITEMS
-  const points = useMemo(
-    () =>
-      mode === "cycle"
-        ? docks.filter((dock) => dock.lat != null && dock.lon != null)
-        : rows.filter((row) => row.lat != null && row.lon != null).map(pointOfRow),
-    [docks, mode, rows]
-  )
+  useEffect(() => {
+    if (mode === "cycle") return
+    const listed = rows
+      .filter((row) => row.lat != null && row.lon != null)
+      .map(pointOfRow)
+    mergePointStore(mapPointStoreRef.current, listed)
+    if (mapStoreArmed && open && index?.kit) {
+      mergePointStore(
+        mapPointStoreRef.current,
+        stationsInFrame(index.kit, frame)
+          .filter((row) => row.lat != null && row.lon != null)
+          .map(pointOfRow)
+      )
+    }
+    setStoredMapPoints(pointStoreValues(mapPointStoreRef.current))
+  }, [mode, rows, open, index, frame, mapStoreArmed])
+
+  const points = useMemo(() => {
+    if (mode === "cycle") {
+      return docks.filter((dock) => dock.lat != null && dock.lon != null)
+    }
+    const listed = rows
+      .filter((row) => row.lat != null && row.lon != null)
+      .map(pointOfRow)
+    // Until the user pans or zooms, draw only the current list so the
+    // approved search view stays pixel-identical.
+    return mapStoreArmed ? storedMapPoints : listed
+  }, [docks, mode, rows, mapStoreArmed, storedMapPoints])
 
   // Typed: the result stops stay pins at any zoom; the other stops in view are the dots below the pin zoom.
   const drawsDots = mode === undefined || mode === "bus"
@@ -807,6 +834,10 @@ export const PlaceSearch = ({
   const close = () => {
     onOpenChange?.(false)
     setOpen(false)
+    setMapStoreArmed(false)
+    initialMapViewRef.current = null
+    mapPointStoreRef.current = new Map()
+    setStoredMapPoints([])
     setActiveId(null)
     setExpanded({ query: "", all: false })
     // The map remounts on the next open; a stale fit key would move it.
@@ -1096,6 +1127,27 @@ export const PlaceSearch = ({
                   }}
                   onViewChange={(view) => {
                     const { center, bounds, byUser } = view
+                    const first = initialMapViewRef.current
+                    if (!first) {
+                      initialMapViewRef.current = { center, bounds }
+                    } else {
+                      const moved =
+                        distanceMeters(
+                          first.center.lat,
+                          first.center.lon,
+                          center.lat,
+                          center.lon
+                        ) > 80
+                      const firstArea =
+                        (first.bounds.east - first.bounds.west) *
+                        (first.bounds.north - first.bounds.south)
+                      const nextArea =
+                        (bounds.east - bounds.west) * (bounds.north - bounds.south)
+                      const zoomed =
+                        firstArea > 0 &&
+                        (nextArea / firstArea > 1.25 || nextArea / firstArea < 0.8)
+                      if (byUser || moved || zoomed) setMapStoreArmed(true)
+                    }
                     setFrame({ center, bounds })
                     setZoom(view.zoom)
                     if (byUser) setPinnedRange(null)
