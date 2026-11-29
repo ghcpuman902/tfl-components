@@ -37,7 +37,8 @@ import {
   homepageServingLines,
   stationArrivalsFromSnapshot,
 } from "@/lib/tfl/homepage-live/board-arrivals"
-import { stationHitOf, type PlaceHit } from "@/lib/tfl/homepage-live/search"
+import { type PlaceHit } from "@/lib/tfl/homepage-live/search"
+import { useLandingBoardUrl } from "@/components/home/use-landing-board-url"
 import {
   arrivalsLineEmptyCopy,
   resolveArrivalsEmptyKind,
@@ -102,11 +103,10 @@ export const HomeProduct = ({
   defaultStationId,
   replay,
 }: HomeProductProps) => {
-  const fallback =
-    stations.find((s) => s.id === defaultStationId) ?? stations[0]!
-  const [selection, setSelection] = useState<PlaceHit>(() =>
-    stationHitOf(fallback)
-  )
+  const { selection, select } = useLandingBoardUrl({
+    stations,
+    defaultStationId,
+  })
   const [searchOpen, setSearchOpen] = useState(false)
   const live = useHomeLive(replay)
   const replayArg = replay && { fixture: replay.fixture, round: replay.round }
@@ -336,7 +336,6 @@ export const HomeProduct = ({
   const busOverlay = overlay.status === "ok" ? overlay.value : undefined
   const busHit =
     busOverlay?.stop ?? (selection.kind === "bus" ? selection : undefined)
-  const select = (hit: PlaceHit) => setSelection(hit)
   const busStopLetter =
     busHit?.stopLetter ??
     (selection.kind === "bus" ? selection.stopLetter : undefined)
@@ -410,7 +409,10 @@ export const HomeProduct = ({
         onSelect={select}
         onOpenChange={setSearchOpen}
         aside={
-          <div className="@container/board min-w-0" style={ARRIVALS_RHYTHM_VARS}>
+          <div
+            className="@container/board min-w-0"
+            style={ARRIVALS_RHYTHM_VARS}
+          >
             {board}
           </div>
         }
