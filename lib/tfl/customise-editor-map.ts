@@ -23,11 +23,59 @@ export const CENTRAL_THAMES_BOUNDS = {
 } as const
 
 export const CENTRAL_THAMES_VIEW = {
-  lat:
-    (CENTRAL_THAMES_BOUNDS.south + CENTRAL_THAMES_BOUNDS.north) / 2,
+  lat: (CENTRAL_THAMES_BOUNDS.south + CENTRAL_THAMES_BOUNDS.north) / 2,
   lon: (CENTRAL_THAMES_BOUNDS.west + CENTRAL_THAMES_BOUNDS.east) / 2,
   zoom: 11.5,
 } as const
+
+/**
+ * Padding (px) so editor-map fitBounds keeps markers in frame at 390, 320
+ * and 240 without collapsing the inner view. Labels that would still meet
+ * the edge are hidden after the camera settles, not clipped.
+ */
+export const editorMapFitPadding = (width: number, height: number) => ({
+  top: Math.max(28, Math.min(44, Math.round(height * 0.15))),
+  right: Math.max(36, Math.min(72, Math.round(width * 0.2))),
+  bottom: Math.max(28, Math.min(44, Math.round(height * 0.15))),
+  left: Math.max(36, Math.min(72, Math.round(width * 0.2))),
+})
+
+/** Geographic box of the points that have coordinates, or null if none. */
+export const lngLatBoundsOfPoints = (
+  points: readonly { lat?: number; lon?: number }[]
+): { west: number; east: number; south: number; north: number } | null => {
+  const coords = points.filter(
+    (point): point is { lat: number; lon: number } =>
+      typeof point.lat === "number" && typeof point.lon === "number"
+  )
+  if (coords.length === 0) return null
+  let west = coords[0].lon
+  let east = coords[0].lon
+  let south = coords[0].lat
+  let north = coords[0].lat
+  for (const point of coords.slice(1)) {
+    west = Math.min(west, point.lon)
+    east = Math.max(east, point.lon)
+    south = Math.min(south, point.lat)
+    north = Math.max(north, point.lat)
+  }
+  if (west === east || south === north) {
+    const pad = 0.001
+    return {
+      west: west - pad,
+      east: east + pad,
+      south: south - pad,
+      north: north + pad,
+    }
+  }
+  return { west, east, south, north }
+}
+
+/** Map label for a river pier: drop the trailing "Pier" so the name is shorter. */
+export const pierMapLabel = (name: string): string => {
+  const shortened = name.replace(/\s+Pier$/i, "").trim()
+  return shortened || name
+}
 
 export const pointInBounds = (
   point: { lat: number; lon: number },
@@ -38,7 +86,9 @@ export const pointInBounds = (
   point.lon >= bounds.west &&
   point.lon <= bounds.east
 
-export const boardStopView = (near: { lat: number; lon: number } | undefined) =>
+export const boardStopView = (
+  near: { lat: number; lon: number } | undefined
+) =>
   near
     ? { lat: near.lat, lon: near.lon, zoom: BOARD_STOP_MAP_ZOOM }
     : {
@@ -142,22 +192,20 @@ export const trainsMapStations = (
 ): ExplorerPoint[] => {
   const selected = (station: { id: string; aliasIds?: readonly string[] }) =>
     Boolean(
-      stopId &&
-        (station.id === stopId || station.aliasIds?.includes(stopId))
+      stopId && (station.id === stopId || station.aliasIds?.includes(stopId))
     )
   const nearby = (station: { lat?: number; lon?: number }) =>
     Boolean(
       near &&
-        typeof station.lat === "number" &&
-        typeof station.lon === "number" &&
-        distanceMeters(near.lat, near.lon, station.lat, station.lon) <=
-          radiusMeters
+      typeof station.lat === "number" &&
+      typeof station.lon === "number" &&
+      distanceMeters(near.lat, near.lon, station.lat, station.lon) <=
+        radiusMeters
     )
   return stations
     .filter((station) => selected(station) || nearby(station))
     .map(stationToExplorerPoint)
     .filter(
-      (point) =>
-        typeof point.lat === "number" && typeof point.lon === "number"
+      (point) => typeof point.lat === "number" && typeof point.lon === "number"
     )
 }

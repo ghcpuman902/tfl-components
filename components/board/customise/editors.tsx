@@ -35,6 +35,7 @@ import {
   CENTRAL_THAMES_VIEW,
   boardStopView,
   nothingNearLine,
+  pierMapLabel,
   selectCycleDock,
   selectRiverPier,
   trainsMapStations,
@@ -127,7 +128,8 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const pickFromMap = (id: string, aliasIds: readonly string[] = []) => {
     const known = (candidate: string) =>
       api.stations.some(
-        (station) => station.id === candidate || station.aliasIds.includes(candidate)
+        (station) =>
+          station.id === candidate || station.aliasIds.includes(candidate)
       )
     api.pickStation([id, ...aliasIds].find(known) ?? id)
   }
@@ -194,7 +196,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       body: (
         <span className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-base">{dock?.name ?? " "}</span>
+            <span className="block truncate text-base">
+              {dock?.name ?? " "}
+            </span>
             <span className="block truncate text-sm text-muted-foreground">
               {dock ? dockCounts(dock) : " "}
             </span>
@@ -231,7 +235,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
             ids={ids}
             flush
             item={item}
-            onPlace={(id, index) => api.setCycleDocks(placeLine(ids, id, index))}
+            onPlace={(id, index) =>
+              api.setCycleDocks(placeLine(ids, id, index))
+            }
             onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
           />
         </section>
@@ -256,19 +262,13 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   const nearby = api.search.near
     ? nearbyExplorerRiverPoints(piers, api.search.near)
     : []
-  const matches = query.trim()
-    ? filterExplorerRiverPoints(piers, query)
-    : []
+  const matches = query.trim() ? filterExplorerRiverPoints(piers, query) : []
   const selected = piers.find((pier) => pier.id === api.riverStopId)
   const pick = (id: string) => {
     const next = selectRiverPier(id)
     if (next) api.setRiverStop(next)
   }
-  const list = query.trim()
-    ? matches
-    : selected
-      ? [selected]
-      : []
+  const list = query.trim() ? matches : selected ? [selected] : []
   return (
     <>
       <div className="-mt-4">
@@ -291,6 +291,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         points={piers}
         selectedId={api.riverStopId}
         initialView={CENTRAL_THAMES_VIEW}
+        fitToPoints
+        symbolAvoidEdges
+        pointLabel={(point) => pierMapLabel(point.name)}
         onSelect={(point) => pick(point.id)}
       />
       {ready && api.search.near && nearby.length === 0 ? (
@@ -303,7 +306,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
           <SectionHeading id="customise-river-piers">
             {query.trim() ? "Matching piers" : "Pier on the board"}
           </SectionHeading>
-          <ul aria-label={query.trim() ? "Matching piers" : "Pier on the board"}>
+          <ul
+            aria-label={query.trim() ? "Matching piers" : "Pier on the board"}
+          >
             {list.map((pier) => (
               <li key={pier.id} className="border-b border-border">
                 <button
@@ -391,7 +396,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
             on.length > STATUS_FIRST ? (
               <p className="flex min-h-11 items-center justify-between text-sm text-muted-foreground">
                 <span>
-                  {all ? `${on.length} lines` : `${on.length - shown.length} more lines`}
+                  {all
+                    ? `${on.length} lines`
+                    : `${on.length - shown.length} more lines`}
                 </span>
                 <button
                   type="button"

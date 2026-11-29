@@ -4,8 +4,11 @@ import {
   BOARD_STOP_MAP_ZOOM,
   CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
+  editorMapFitPadding,
   boardStopView,
+  lngLatBoundsOfPoints,
   nothingNearLine,
+  pierMapLabel,
   pointInBounds,
   selectCycleDock,
   busStopToExplorerPoint,
@@ -112,18 +115,28 @@ describe("customise trains and buses map points", () => {
       "940GZZLUOXC",
       { lat: 51.5152, lon: -0.1416 }
     )
-    assert.deepEqual(
-      points.map((point) => point.id).sort(),
-      ["940GZZLUBND", "940GZZLUOXC"]
-    )
+    assert.deepEqual(points.map((point) => point.id).sort(), [
+      "940GZZLUBND",
+      "940GZZLUOXC",
+    ])
     assert.ok(points.every((point) => point.kind === "stopPoint"))
     assert.ok(points.every((point) => !point.modes?.includes("bus")))
-    assert.equal(points.find((point) => point.id === oxford.id)?.lineIds?.[0], "central")
+    assert.equal(
+      points.find((point) => point.id === oxford.id)?.lineIds?.[0],
+      "central"
+    )
   })
 
   it("keeps the Board station even without a near coordinate", () => {
-    const points = trainsMapStations([oxford, stratford], "940GZZLUOXC", undefined)
-    assert.deepEqual(points.map((point) => point.id), ["940GZZLUOXC"])
+    const points = trainsMapStations(
+      [oxford, stratford],
+      "940GZZLUOXC",
+      undefined
+    )
+    assert.deepEqual(
+      points.map((point) => point.id),
+      ["940GZZLUOXC"]
+    )
   })
 
   it("draws a bus stop as the search map does", () => {
@@ -139,5 +152,44 @@ describe("customise trains and buses map points", () => {
     assert.deepEqual(point.modes, ["bus"])
     assert.equal(point.stopLetter, "RC")
     assert.equal(point.towards, "Baker Street")
+  })
+})
+
+describe("customise editor map fit", () => {
+  it("leaves a usable inner view at 240, 320 and 390", () => {
+    for (const width of [206, 286, 356]) {
+      const { left, right, top, bottom } = editorMapFitPadding(width, 286)
+      assert.ok(width - left - right > 80, `inner width at ${width}`)
+      assert.ok(286 - top - bottom > 160, `inner height at ${width}`)
+    }
+  })
+
+  it("bounds every loaded pier and pads a single point", () => {
+    const chelsea = { lat: 51.484, lon: -0.146 }
+    const greenwich = { lat: 51.484, lon: -0.009 }
+    const box = lngLatBoundsOfPoints([
+      chelsea,
+      { lat: 51.506, lon: -0.027 },
+      greenwich,
+      { name: "skip" },
+    ])
+    assert.deepEqual(box, {
+      west: -0.146,
+      east: -0.009,
+      south: 51.484,
+      north: 51.506,
+    })
+    assert.equal(lngLatBoundsOfPoints([]), null)
+    const one = lngLatBoundsOfPoints([chelsea])
+    assert.ok(one)
+    assert.ok(one.west < chelsea.lon && one.east > chelsea.lon)
+    assert.ok(one.south < chelsea.lat && one.north > chelsea.lat)
+  })
+
+  it("shortens pier labels by dropping the trailing Pier", () => {
+    assert.equal(pierMapLabel("Embankment Pier"), "Embankment")
+    assert.equal(pierMapLabel("Blackfriars Pier"), "Blackfriars")
+    assert.equal(pierMapLabel("Tower"), "Tower")
+    assert.equal(pierMapLabel("  "), "  ")
   })
 })
