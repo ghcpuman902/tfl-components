@@ -55,3 +55,12 @@ The geographic, cycle-hire, and Explorer maps use **OpenFreeMap** vector Positro
 3. Do **not** hard-wire core geography helpers to MapLibre / Mapbox / Google — adapters sit above the data (frozen product architecture).  
 4. Always surface origin/licence on geographic docs and map chrome.  
 5. Re-fetch / refresh from Overpass via ssh.ldn tooling when geometry goes stale; then re-run `pnpm geography:unique-track`. Do not pretend live TfL API returns track polylines.
+
+### River route lanes (`thames-river-lanes.json`)
+
+Simplified River Thames lanes at one-third and two-thirds of the bank-to-bank width, used only by the River boats Customise editor. Derived from OpenStreetMap tidal Thames water polygons (relations 28934, 70347, 11511596 and ways 199827370, 30917227) and the River Thames waterway centreline (relation 2263653), clipped to the stretch served by London River Services.
+
+- **Provider:** OpenStreetMap contributors
+- **Licence:** [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+- **Required attribution:** © OpenStreetMap contributors
+

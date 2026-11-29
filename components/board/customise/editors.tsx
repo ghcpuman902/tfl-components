@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { Search, Undo2Icon } from "lucide-react"
 import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
@@ -45,6 +45,7 @@ import {
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
+import { buildRiverRouteLines } from "@/lib/tfl/river-route-map"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
@@ -277,6 +278,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     if (next) api.setRiverStop(next)
   }
   const heading = query.trim() ? "Matching piers" : "Piers, nearest first"
+  const routeLines = useMemo(() => buildRiverRouteLines(piers), [piers])
   return (
     <>
       <div className="-mt-4">
@@ -296,7 +298,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         </div>
       </div>
       <div>
-        <div className="sticky top-[-1rem] z-10 -mx-4 bg-background px-4">
+        <div className="sticky top-[-1rem] isolate z-20 -mx-4 bg-background px-4 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-[-8px] after:h-2 after:bg-background">
           <CustomiseEditorMap
             points={piers}
             selectedId={api.riverStopId}
@@ -305,6 +307,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             symbolAvoidEdges
             pointLabel={(point) => pierMapLabel(point.name)}
             stationCircleFill={RIVER_SERVICES_HEX}
+            routeLines={routeLines}
             onSelect={(point) => pick(point.id)}
           />
         </div>
@@ -313,7 +316,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             aria-labelledby="customise-river-piers"
             className="space-y-1 pt-5"
           >
-            <SectionHeading id="customise-river-piers">{heading}</SectionHeading>
+            <SectionHeading id="customise-river-piers">
+              {heading}
+            </SectionHeading>
             <ul aria-label={heading}>
               {list.map((pier) => (
                 <SearchResultRow

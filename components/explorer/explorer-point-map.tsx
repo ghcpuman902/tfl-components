@@ -36,6 +36,7 @@ import {
 } from "@/lib/tfl/map-marker-geometry"
 import { stationCircleColors } from "@/lib/tfl/station-circle-paint"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
+import type { RiverRouteLine } from "@/lib/tfl/river-route-map"
 
 const LONDON_CENTER: [number, number] = [-0.128, 51.508]
 const FALLBACK_ZOOM = 12
@@ -52,6 +53,9 @@ const BUS_RED = TFL_MODAL_COLOURS.buses.hex
 const BUS_RED_DARK = "#ff4d3d"
 const RAIL_SOURCE_ID = "explorer-rail-lines"
 const RAIL_LAYER_ID = "explorer-rail-lines-core"
+const ROUTE_SOURCE_ID = "explorer-river-routes"
+const ROUTE_SOLID_LAYER_ID = "explorer-river-routes-solid"
+const ROUTE_DASHED_LAYER_ID = "explorer-river-routes-dashed"
 /** The map's bus pin: the registry StopLetterBadge at `sm` (16 px), a little smaller than a station circle. */
 const BUS_PIN_RADIUS = 8
 const BUS_DOTS_SOURCE_ID = "explorer-bus-dots"
@@ -138,6 +142,11 @@ type ExplorerPointMapProps = {
    * the London River Services hex so piers are not tube-station black/white.
    */
   stationCircleFill?: string
+  /**
+   * Optional route polylines drawn under the markers. The River editor passes
+   * one line per service; other maps omit this, so they stay unchanged.
+   */
+  routeLines?: readonly RiverRouteLine[]
   /** Label drawn on the map instead of `point.name`. */
   pointLabel?: (point: ExplorerPoint) => string
   /**
@@ -788,6 +797,71 @@ const addRailLines = (
   )
 }
 
+const routeLinesData = (lines: readonly RiverRouteLine[]) => ({
+  type: "FeatureCollection" as const,
+  features: lines.map((line) => ({
+    type: "Feature" as const,
+    properties: {
+      id: line.id,
+      color: line.color,
+      dash: line.dashed ? "yes" : "no",
+    },
+    geometry: {
+      type: "LineString" as const,
+      coordinates: line.coordinates.map((point) => [point[0], point[1]]),
+    },
+  })),
+})
+
+/** River route lines sit under the pier markers. No-op when the prop is omitted. */
+const syncRouteLines = (
+  map: maplibregl.Map,
+  lines: readonly RiverRouteLine[] | undefined
+) => {
+  if (lines === undefined && !map.getSource(ROUTE_SOURCE_ID)) return
+  const data = routeLinesData(lines ?? [])
+  if (!map.getSource(ROUTE_SOURCE_ID)) {
+    map.addSource(ROUTE_SOURCE_ID, {
+      type: "geojson",
+      data: data as unknown as GeoJSON.FeatureCollection,
+    })
+    const before = map.getLayer(LAYER_ID) ? LAYER_ID : undefined
+    map.addLayer(
+      {
+        id: ROUTE_SOLID_LAYER_ID,
+        type: "line",
+        source: ROUTE_SOURCE_ID,
+        filter: ["==", ["get", "dash"], "no"],
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 3.5],
+        },
+      },
+      before
+    )
+    map.addLayer(
+      {
+        id: ROUTE_DASHED_LAYER_ID,
+        type: "line",
+        source: ROUTE_SOURCE_ID,
+        filter: ["==", ["get", "dash"], "yes"],
+        layout: { "line-join": "round", "line-cap": "butt" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 3.5],
+          "line-dasharray": [2, 1.5],
+        },
+      },
+      before
+    )
+    return
+  }
+  const source = map.getSource(ROUTE_SOURCE_ID) as
+    maplibregl.GeoJSONSource | undefined
+  source?.setData(data as unknown as GeoJSON.FeatureCollection)
+}
+
 const busDotsData = (dots: readonly (readonly [number, number])[]) => ({
   type: "FeatureCollection" as const,
   features:
@@ -1113,10 +1187,12 @@ export const ExplorerPointMap = ({
   symbolAvoidEdges = false,
   collapseAttribution = false,
   stationCircleFill,
+  routeLines,
 }: ExplorerPointMapProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const stationCircleFillRef = useRef(stationCircleFill)
+  const routeLinesRef = useRef(routeLines)
   const onSelectRef = useRef(onSelect)
   const busStopLabelsRef = useRef(busStopLabels)
   const pinMinZoomRef = useRef(pinMinZoom)
@@ -1195,6 +1271,16 @@ export const ExplorerPointMap = ({
   useEffect(() => {
     stationCircleFillRef.current = stationCircleFill
   }, [stationCircleFill])
+
+  useEffect(() => {
+    routeLinesRef.current = routeLines
+  }, [routeLines])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !map.getSource(SOURCE_ID)) return
+    syncRouteLines(map, routeLines)
+  }, [routeLines, mapEpoch])
 
   const geojson = useMemo(
     () => toExplorerGeojson(points, selectedId, pointLabel),
@@ -1320,6 +1406,7 @@ export const ExplorerPointMap = ({
         stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
+      syncRouteLines(map, routeLinesRef.current)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
       if (geojsonRef.current) {
@@ -1421,6 +1508,7 @@ export const ExplorerPointMap = ({
         stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
+      syncRouteLines(map, routeLinesRef.current)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
       if (geojsonRef.current) {

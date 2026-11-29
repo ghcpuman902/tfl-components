@@ -8,6 +8,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -94,6 +95,7 @@ import { StationName } from "@/components/tfl/station-name"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
+import { riverRouteUnderlineColour } from "@/lib/tfl/river-route-map"
 import { cn } from "@/lib/utils"
 
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
@@ -1287,7 +1289,24 @@ export const SearchResultRow = ({
           routes={routes}
           widen
           className="min-w-0 justify-start"
-          renderChip={(route) => <RiverRouteChip lineId={route} />}
+          renderChip={(route) => (
+            <span className="inline-flex flex-col">
+              <RiverRouteChip lineId={route} />
+              <span
+                data-line=""
+                style={
+                  {
+                    "--line-raw": riverRouteUnderlineColour(route),
+                  } as CSSProperties
+                }
+              >
+                <LineColorBar
+                  color={riverRouteUnderlineColour(route)}
+                  heightClass="h-1"
+                />
+              </span>
+            </span>
+          )}
         />
       ) : lines && lines.length > 0 ? (
         <span className="max-w-[45%] shrink-0 self-start pt-2">
