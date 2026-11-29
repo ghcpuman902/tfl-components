@@ -34,6 +34,7 @@ import {
   type Disc,
   type Obstacle,
 } from "@/lib/tfl/map-marker-geometry"
+import { stationCircleColors } from "@/lib/tfl/station-circle-paint"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
 
 const LONDON_CENTER: [number, number] = [-0.128, 51.508]
@@ -279,26 +280,29 @@ const STATION_MARK = stationMarkerGeometry(STATION_LABEL_PX)
 const STATION_MARK_SELECTED = stationMarkerGeometry(STATION_LABEL_SELECTED_PX)
 
 /**
- * Tube interchange circle: white with a black ring in both themes, ring and
- * diameter derived from the label's x-height (lib/tfl/map-marker-geometry.ts).
+ * Tube interchange circle. Light: white disc, black ring. Dark: black disc,
+ * white ring, matching TfL Go. Ring and diameter come from the label's
+ * x-height (lib/tfl/map-marker-geometry.ts) and do not change with theme.
  */
-const stationCirclePaint = () =>
-  ({
+const stationCirclePaint = (dark: boolean) => {
+  const { fill, stroke } = stationCircleColors(dark)
+  return {
     "circle-radius": [
       "case",
       ["boolean", ["get", "selected"], false],
       STATION_MARK_SELECTED.circleRadius,
       STATION_MARK.circleRadius,
     ],
-    "circle-color": "#ffffff",
+    "circle-color": fill,
     "circle-stroke-width": [
       "case",
       ["boolean", ["get", "selected"], false],
       STATION_MARK_SELECTED.ring,
       STATION_MARK.ring,
     ],
-    "circle-stroke-color": "#000000",
-  }) as maplibregl.CircleLayerSpecification["paint"]
+    "circle-stroke-color": stroke,
+  } as maplibregl.CircleLayerSpecification["paint"]
+}
 
 const stationLabelPaint = (dark: boolean) =>
   ({
@@ -426,7 +430,7 @@ const addExplorerLayers = (
       type: "circle",
       source: SOURCE_ID,
       filter: ["==", ["get", "marker"], "station"],
-      paint: stationCirclePaint(),
+      paint: stationCirclePaint(dark),
       layout: {
         "circle-sort-key": [
           "case",
