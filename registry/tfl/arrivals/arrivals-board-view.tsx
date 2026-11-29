@@ -181,7 +181,7 @@ const HeldRowTile = ({
   if (tile === "skeleton") {
     return (
       <div className={cn("flex items-center", ARRIVALS_TILE_CLASS)}>
-        <Skeleton className="h-5 w-full" />
+        <Skeleton className="h-5 w-full rounded-none" />
       </div>
     )
   }
@@ -218,6 +218,7 @@ export const ArrivalsBoardSkeleton = ({
   stopLetter,
   error,
   retry,
+  shell,
 }: {
   mode?: ArrivalsBoardMode
   className?: string
@@ -227,8 +228,16 @@ export const ArrivalsBoardSkeleton = ({
   /** Rail: the first fetch failed. The shell keeps its height around the note. */
   error?: string | null
   retry?: ArrivalsRetry
+  /**
+   * Loading body. The Tube board uses the sectioned rail shell; pass the
+   * same shell so the bus board reuses it. River keeps the route placeholder
+   * when this is omitted.
+   */
+  shell?: "rail" | "route"
 }) => {
   const failed = mode === "rail" && Boolean(error)
+  const routeShell =
+    (shell ?? (isRouteArrivalsMode(mode) ? "route" : "rail")) === "route"
   return (
     <div
       data-slot="arrivals-board"
@@ -266,10 +275,10 @@ export const ArrivalsBoardSkeleton = ({
             {stopLetter ? <StopLetterBadge letter={stopLetter} /> : null}
           </>
         ) : (
-          <Skeleton className="h-8 w-56 max-w-full" />
+          <Skeleton className="h-8 w-56 max-w-full rounded-none" />
         )}
       </div>
-      {isRouteArrivalsMode(mode) ? (
+      {routeShell ? (
         <div>
           {Array.from({ length: 6 }).map((_, rowIndex) => (
             <div
@@ -289,7 +298,7 @@ export const ArrivalsBoardSkeleton = ({
                 ARRIVALS_TILE_CLASS
               )}
             >
-              {failed ? null : <Skeleton className="h-6 w-28" />}
+              {failed ? null : <Skeleton className="h-6 w-28 rounded-none" />}
             </div>
             {arrivalsHeldTiles(failed ? "failed" : "loading", 4).map(
               (tile, rowIndex) => (
@@ -355,7 +364,7 @@ const HeldGroupBody = ({
               {heading !== "pending" ? (
                 <BoundHeadingLabel bound={heading} />
               ) : hold === "loading" ? (
-                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-5 w-32 rounded-none" />
               ) : null}
             </div>
           ) : null}
@@ -703,7 +712,7 @@ export const ArrivalsBoardView = ({
               />
             </TitleTag>
           ) : loading ? (
-            <Skeleton className="h-8 w-56 max-w-full" />
+            <Skeleton className="h-8 w-56 max-w-full rounded-none" />
           ) : (
             <TitleTag className={cn("min-w-0 flex-1", TITLE_CLASS)}>
               <span className="sr-only">Arrivals</span>
