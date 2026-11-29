@@ -195,7 +195,7 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
   )
 }
 
-/** Route chips for the Buses row, full width so a balanced wrap can avoid an orphan. */
+/** Route chips for the Buses row, indented like the Trains text column. */
 const BusesChips = ({ api }: { api: CustomiseController }) => {
   const { routes, ready } = useBusStops(api.busStops)
   const shown = routes.filter(
@@ -318,7 +318,12 @@ const PartRow = ({
             )}
           </div>
           {!off && kind === "bus" && api.busStops.length > 0 ? (
-            <BusesChips api={api} />
+            <div className="flex min-w-0">
+              <span className="flex min-w-0 flex-1 gap-2">
+                <span className="size-4 shrink-0" aria-hidden />
+                <BusesChips api={api} />
+              </span>
+            </div>
           ) : null}
         </div>
       </div>
