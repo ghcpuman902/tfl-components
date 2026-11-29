@@ -244,6 +244,7 @@ const ListName = ({ name }: { name: string }) => {
   )
 }
 
+
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
     ? `${row.name}, station`
@@ -1244,3 +1245,41 @@ export const PlaceSearch = ({
     </div>
   )
 }
+
+/** A search result as the station/stop list draws it: name, optional detail, line marks. */
+export const SearchResultRow = ({
+  name,
+  detail,
+  lines,
+  onSelect,
+}: {
+  name: string
+  detail?: string
+  lines?: readonly string[]
+  onSelect: () => void
+}) => (
+  <li>
+    <button
+      type="button"
+      className="flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
+      onClick={onSelect}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
+          <ListName name={name} />
+        </span>
+        {detail ? (
+          <span className="block text-sm text-balance text-muted-foreground">
+            {detail}
+          </span>
+        ) : null}
+      </span>
+      {lines && lines.length > 0 ? (
+        <span className="max-w-[45%] shrink-0 self-start pt-2">
+          <LineMarks lines={lines} />
+        </span>
+      ) : null}
+    </button>
+  </li>
+)
+

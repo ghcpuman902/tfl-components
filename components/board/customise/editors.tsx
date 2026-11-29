@@ -22,6 +22,7 @@ import {
 import {
   DockMarker,
   PlaceSearch,
+  SearchResultRow,
   dockCounts,
 } from "@/components/home/place-search"
 import {
@@ -32,18 +33,18 @@ import {
   removeLine,
 } from "@/lib/tfl/board-customise"
 import {
+  CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
+  RIVER_SERVICES_HEX,
   boardStopView,
   nothingNearLine,
   pierMapLabel,
+  pointsByDistance,
   selectCycleDock,
   selectRiverPier,
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
-import {
-  filterExplorerRiverPoints,
-  nearbyExplorerRiverPoints,
-} from "@/lib/tfl/explorer-river-search"
+import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
@@ -261,16 +262,20 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
 export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   const [query, setQuery] = useState("")
   const { piers, ready } = useRiverMapPiers()
-  const nearby = api.search.near
-    ? nearbyExplorerRiverPoints(piers, api.search.near)
+  const origin = api.search.near ?? {
+    lat: CENTRAL_THAMES_VIEW.lat,
+    lon: CENTRAL_THAMES_VIEW.lon,
+  }
+  const ranked = pointsByDistance(piers, origin)
+  const searched = query.trim()
+    ? pointsByDistance(filterExplorerRiverPoints(piers, query), origin)
     : []
-  const matches = query.trim() ? filterExplorerRiverPoints(piers, query) : []
-  const selected = piers.find((pier) => pier.id === api.riverStopId)
+  const list = query.trim() ? searched : ranked
   const pick = (id: string) => {
     const next = selectRiverPier(id)
     if (next) api.setRiverStop(next)
   }
-  const list = query.trim() ? matches : selected ? [selected] : []
+  const heading = query.trim() ? "Matching piers" : "Piers, nearest first"
   return (
     <>
       <div className="-mt-4">
@@ -293,34 +298,26 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         points={piers}
         selectedId={api.riverStopId}
         initialView={CENTRAL_THAMES_VIEW}
-        fitToPoints
+        fitBounds={CENTRAL_THAMES_BOUNDS}
         symbolAvoidEdges
         pointLabel={(point) => pierMapLabel(point.name)}
+        stationCircleFill={RIVER_SERVICES_HEX}
         onSelect={(point) => pick(point.id)}
       />
-      {ready && api.search.near && nearby.length === 0 ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {nothingNearLine(api.stationName)}
-        </p>
-      ) : null}
-      {list.length > 0 ? (
+      {ready && list.length > 0 ? (
         <section aria-labelledby="customise-river-piers" className="space-y-1">
-          <SectionHeading id="customise-river-piers">
-            {query.trim() ? "Matching piers" : "Pier on the board"}
-          </SectionHeading>
-          <ul
-            aria-label={query.trim() ? "Matching piers" : "Pier on the board"}
-          >
+          <SectionHeading id="customise-river-piers">{heading}</SectionHeading>
+          <ul aria-label={heading}>
             {list.map((pier) => (
-              <li key={pier.id} className="border-b border-border">
-                <button
-                  type="button"
-                  className="flex min-h-14 w-full items-center py-2 text-left text-base"
-                  onClick={() => pick(pier.id)}
-                >
-                  {pier.name}
-                </button>
-              </li>
+              <SearchResultRow
+                key={pier.id}
+                name={pier.name}
+                detail={
+                  pier.id === api.riverStopId ? "On the board" : undefined
+                }
+                lines={pier.lineIds ?? []}
+                onSelect={() => pick(pier.id)}
+              />
             ))}
           </ul>
         </section>

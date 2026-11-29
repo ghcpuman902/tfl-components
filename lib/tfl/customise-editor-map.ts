@@ -7,20 +7,24 @@
 import { EXPLORER_LOCATE_RADIUS_METERS } from "@/lib/tfl/explorer-point-search"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { distanceMeters } from "@/lib/tfl/geo"
+import { getLineColourToken } from "@/lib/tfl/line-colour-map"
 
 /** Board-stop centred view for Cycle hire, Trains and Buses. */
 export const BOARD_STOP_MAP_ZOOM = 15
 
 /**
- * Central Thames overview: Chelsea Harbour to Greenwich, so every central
- * river pier sits in frame on a 390-wide map.
+ * Default River editor view: Westminster to Greenwich, close enough to read
+ * at 390, 320 and 240. Outer piers stay on the map; pan or zoom out to reach them.
  */
 export const CENTRAL_THAMES_BOUNDS = {
-  west: -0.175,
-  east: 0.01,
+  west: -0.132,
+  east: 0.002,
   south: 51.478,
   north: 51.512,
 } as const
+
+/** London River Services hex from the brand / line-colour registry. Same in light and dark. */
+export const RIVER_SERVICES_HEX = getLineColourToken("river")!.hex
 
 export const CENTRAL_THAMES_VIEW = {
   lat: (CENTRAL_THAMES_BOUNDS.south + CENTRAL_THAMES_BOUNDS.north) / 2,
@@ -75,6 +79,37 @@ export const lngLatBoundsOfPoints = (
 export const pierMapLabel = (name: string): string => {
   const shortened = name.replace(/\s+Pier$/i, "").trim()
   return shortened || name
+}
+
+/**
+ * Points nearest to `origin` first, then by name. Used by the River editor
+ * list: Board stop when the Board has one, otherwise the default view centre.
+ */
+export const pointsByDistance = <
+  T extends { name: string; lat?: number; lon?: number },
+>(
+  points: readonly T[],
+  origin: { lat: number; lon: number }
+): T[] => {
+  const ranked: { point: T; distance: number }[] = []
+  const rest: T[] = []
+  for (const point of points) {
+    if (typeof point.lat !== "number" || typeof point.lon !== "number") {
+      rest.push(point)
+      continue
+    }
+    ranked.push({
+      point,
+      distance: distanceMeters(origin.lat, origin.lon, point.lat, point.lon),
+    })
+  }
+  ranked.sort((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance
+    return a.point.name.localeCompare(b.point.name, "en-GB", {
+      sensitivity: "base",
+    })
+  })
+  return [...ranked.map((row) => row.point), ...rest]
 }
 
 export const pointInBounds = (

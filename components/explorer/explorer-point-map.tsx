@@ -125,9 +125,19 @@ type ExplorerPointMapProps = {
    * (no animation). Used by short Customise editor maps. Read when points change.
    */
   fitToPoints?: boolean
-  /** Padding passed to fitBounds when `fitToPoints` is on. */
+  /**
+   * Fit the camera to this box (no animation) instead of every point.
+   * Used by the River editor so the default view stays on the central Thames.
+   */
+  fitBounds?: { west: number; east: number; south: number; north: number }
+  /** Padding passed to fitBounds when `fitToPoints` or `fitBounds` is on. */
   fitPadding?:
     number | { top: number; right: number; bottom: number; left: number }
+  /**
+   * Fill for station-style circles on this map only. The River editor passes
+   * the London River Services hex so piers are not tube-station black/white.
+   */
+  stationCircleFill?: string
   /** Label drawn on the map instead of `point.name`. */
   pointLabel?: (point: ExplorerPoint) => string
   /**
@@ -307,7 +317,7 @@ const STATION_MARK_SELECTED = stationMarkerGeometry(STATION_LABEL_SELECTED_PX)
  * white ring, matching TfL Go. Ring and diameter come from the label's
  * x-height (lib/tfl/map-marker-geometry.ts) and do not change with theme.
  */
-const stationCirclePaint = (dark: boolean) => {
+const stationCirclePaint = (dark: boolean, fillOverride?: string) => {
   const { fill, stroke } = stationCircleColors(dark)
   return {
     "circle-radius": [
@@ -316,14 +326,14 @@ const stationCirclePaint = (dark: boolean) => {
       STATION_MARK_SELECTED.circleRadius,
       STATION_MARK.circleRadius,
     ],
-    "circle-color": fill,
+    "circle-color": fillOverride ?? fill,
     "circle-stroke-width": [
       "case",
       ["boolean", ["get", "selected"], false],
       STATION_MARK_SELECTED.ring,
       STATION_MARK.ring,
     ],
-    "circle-stroke-color": stroke,
+    "circle-stroke-color": fillOverride ? "#ffffff" : stroke,
   } as maplibregl.CircleLayerSpecification["paint"]
 }
 
@@ -404,7 +414,8 @@ const addExplorerLayers = (
   dark: boolean,
   busLabels = true,
   pinMinZoom?: number,
-  avoidEdges = false
+  avoidEdges = false,
+  stationFill?: string
 ) => {
   if (!map.getSource(SEARCH_SOURCE_ID)) {
     map.addSource(SEARCH_SOURCE_ID, {
@@ -483,7 +494,7 @@ const addExplorerLayers = (
       type: "circle",
       source: SOURCE_ID,
       filter: ["==", ["get", "marker"], "station"],
-      paint: stationCirclePaint(dark),
+      paint: stationCirclePaint(dark, stationFill),
       layout: {
         "circle-sort-key": [
           "case",
@@ -1023,6 +1034,27 @@ const collapseMapAttribution = (map: maplibregl.Map) => {
   el.removeAttribute("open")
 }
 
+const fitMapToBoundsBox = (
+  map: maplibregl.Map,
+  box: { west: number; east: number; south: number; north: number },
+  padding: number | { top: number; right: number; bottom: number; left: number }
+) => {
+  map.fitBounds(
+    [
+      [box.west, box.south],
+      [box.east, box.north],
+    ],
+    { padding, maxZoom: 16, animate: false }
+  )
+}
+
+const fitBoundsSignature = (box: {
+  west: number
+  east: number
+  south: number
+  north: number
+}) => `bounds:${box.west},${box.east},${box.south},${box.north}`
+
 const fitMapToPoints = (
   map: maplibregl.Map,
   points: readonly ExplorerPoint[],
@@ -1075,13 +1107,16 @@ export const ExplorerPointMap = ({
   pinMinZoom,
   alwaysPinIds,
   fitToPoints = false,
+  fitBounds,
   fitPadding,
   pointLabel,
   symbolAvoidEdges = false,
   collapseAttribution = false,
+  stationCircleFill,
 }: ExplorerPointMapProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const stationCircleFillRef = useRef(stationCircleFill)
   const onSelectRef = useRef(onSelect)
   const busStopLabelsRef = useRef(busStopLabels)
   const pinMinZoomRef = useRef(pinMinZoom)
@@ -1156,6 +1191,10 @@ export const ExplorerPointMap = ({
   useEffect(() => {
     pointLabelRef.current = pointLabel
   }, [pointLabel])
+
+  useEffect(() => {
+    stationCircleFillRef.current = stationCircleFill
+  }, [stationCircleFill])
 
   const geojson = useMemo(
     () => toExplorerGeojson(points, selectedId, pointLabel),
@@ -1277,7 +1316,8 @@ export const ExplorerPointMap = ({
         dark,
         busStopLabelsRef.current,
         pinMinZoomRef.current,
-        symbolAvoidEdgesRef.current
+        symbolAvoidEdgesRef.current,
+        stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
@@ -1377,7 +1417,8 @@ export const ExplorerPointMap = ({
         dark,
         busStopLabelsRef.current,
         pinMinZoomRef.current,
-        symbolAvoidEdgesRef.current
+        symbolAvoidEdgesRef.current,
+        stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
@@ -1478,8 +1519,10 @@ export const ExplorerPointMap = ({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !fitToPoints) return
-    const signature = pointsFitSignature(points)
+    if (!map || (!fitToPoints && !fitBounds)) return
+    const signature = fitBounds
+      ? fitBoundsSignature(fitBounds)
+      : pointsFitSignature(points)
     if (!signature || signature === lastFitSignatureRef.current) return
     const paddingForMap = () => {
       const box = map.getContainer()
@@ -1489,7 +1532,8 @@ export const ExplorerPointMap = ({
       lastFitSignatureRef.current = signature
       skipFollowSelectedRef.current = true
       programmaticMoveRef.current = true
-      fitMapToPoints(map, points, paddingForMap())
+      if (fitBounds) fitMapToBoundsBox(map, fitBounds, paddingForMap())
+      else fitMapToPoints(map, points, paddingForMap())
       if (symbolAvoidEdgesRef.current && geojsonRef.current) {
         const source = map.getSource(SOURCE_ID) as
           maplibregl.GeoJSONSource | undefined
@@ -1504,7 +1548,7 @@ export const ExplorerPointMap = ({
     return () => {
       map.off("idle", apply)
     }
-  }, [points, fitToPoints, fitPadding, mapEpoch])
+  }, [points, fitToPoints, fitBounds, fitPadding, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

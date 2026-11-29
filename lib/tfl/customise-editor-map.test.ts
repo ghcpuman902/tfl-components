@@ -4,12 +4,14 @@ import {
   BOARD_STOP_MAP_ZOOM,
   CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
+  RIVER_SERVICES_HEX,
   editorMapFitPadding,
   boardStopView,
   lngLatBoundsOfPoints,
   nothingNearLine,
   pierMapLabel,
   pointInBounds,
+  pointsByDistance,
   selectCycleDock,
   busStopToExplorerPoint,
   selectRiverPier,
@@ -27,10 +29,9 @@ describe("customise editor default views", () => {
     assert.equal(BOARD_STOP_MAP_ZOOM, 15)
   })
 
-  it("frames the whole central Thames, including Chelsea and Greenwich", () => {
-    assert.equal(CENTRAL_THAMES_VIEW.zoom, 11.5)
+  it("frames Westminster to Greenwich, leaving Chelsea and Woolwich outside", () => {
     assert.ok(
-      pointInBounds({ lat: 51.484, lon: -0.146 }) // Chelsea Harbour
+      pointInBounds({ lat: 51.502, lon: -0.123 }) // Westminster / Embankment
     )
     assert.ok(
       pointInBounds({ lat: 51.506, lon: -0.027 }) // Canary Wharf Pier
@@ -38,9 +39,15 @@ describe("customise editor default views", () => {
     assert.ok(
       pointInBounds({ lat: 51.484, lon: -0.009 }) // Greenwich Pier
     )
-    assert.ok(
-      pointInBounds({ lat: 51.502, lon: -0.123 }) // Westminster / Embankment
+    assert.equal(
+      pointInBounds({ lat: 51.484, lon: -0.146 }), // Chelsea Harbour
+      false
     )
+    assert.equal(
+      pointInBounds({ lat: 51.496, lon: 0.062 }), // Woolwich
+      false
+    )
+    assert.equal(RIVER_SERVICES_HEX, "#039BE5")
     assert.equal(
       CENTRAL_THAMES_VIEW.lat,
       (CENTRAL_THAMES_BOUNDS.south + CENTRAL_THAMES_BOUNDS.north) / 2
@@ -77,6 +84,20 @@ describe("customise editor selection", () => {
   it("selects a river pier by id", () => {
     assert.equal(selectRiverPier("930GCAW"), "930GCAW")
     assert.equal(selectRiverPier("  "), null)
+  })
+
+  it("lists points nearest to the origin first", () => {
+    const westminster = { name: "Westminster Pier", lat: 51.502, lon: -0.123 }
+    const greenwich = { name: "Greenwich Pier", lat: 51.484, lon: -0.009 }
+    const chelsea = { name: "Chelsea Harbour Pier", lat: 51.484, lon: -0.146 }
+    const listed = pointsByDistance(
+      [greenwich, chelsea, westminster],
+      { lat: 51.5152, lon: -0.1416 } // Oxford Circus
+    )
+    assert.deepEqual(
+      listed.map((pier) => pier.name),
+      ["Westminster Pier", "Chelsea Harbour Pier", "Greenwich Pier"]
+    )
   })
 })
 
