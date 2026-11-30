@@ -1,14 +1,9 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
-  BUS_CLUSTER_MAX_ZOOM,
-  BUS_DOT_MARKER_PX,
-  CENTRAL_BUS_STOP_SPACING_M,
   LABEL_MIN_PX,
   MARKER_ZOOM_CURVE,
-  clusterSplitZoom,
   labelZoomCurve,
-  metresPerPixel,
   MIN_TAP_TARGET_PX,
   hitRadiusPx,
   LABEL_RANK_BUS,
@@ -195,23 +190,5 @@ describe("labelZoomCurve", () => {
   it("leaves names already at or under the floor full size", () => {
     assert.equal(labelZoomCurve(10).minScale, 1)
     assert.equal(labelZoomCurve(8).minScale, 1)
-  })
-})
-
-describe("bus stop clustering zoom", () => {
-  it("splits where neighbouring stops sit one dot apart on screen", () => {
-    const zoom = clusterSplitZoom(
-      CENTRAL_BUS_STOP_SPACING_M,
-      BUS_DOT_MARKER_PX,
-      51.51
-    )
-    const centreGapPx = CENTRAL_BUS_STOP_SPACING_M / metresPerPixel(zoom, 51.51)
-    assert.ok(Math.abs(centreGapPx - 2 * BUS_DOT_MARKER_PX) < 1e-6)
-    assert.ok(zoom > 13 && zoom < 14, `zoom ${zoom}`)
-    assert.equal(BUS_CLUSTER_MAX_ZOOM, 13)
-  })
-
-  it("splits later for closer stops and earlier for sparser ones", () => {
-    assert.ok(clusterSplitZoom(20, 5, 51.5) > clusterSplitZoom(80, 5, 51.5))
   })
 })

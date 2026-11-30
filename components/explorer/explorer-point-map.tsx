@@ -53,8 +53,6 @@ import {
   type LabelAnchor,
 } from "@/lib/tfl/customise-editor-map"
 import {
-  BUS_CLUSTER_MAX_ZOOM,
-  BUS_CLUSTER_RADIUS_PX,
   MARKER_SCALE_VAR,
   MIN_TAP_TARGET_PX,
   LABEL_RANK_BUS,
@@ -101,21 +99,7 @@ export const BUS_DOT_R_MAX = 2
 /** Dark bus dot: one step larger (4 to 5 px across) so it reads on the dark base. */
 export const BUS_DOT_R_DARK_MIN = 2
 export const BUS_DOT_R_DARK_MAX = 2.5
-/**
- * Bus dot collision padding, px: a dot hides only where it would really
- * touch a station circle, a name or another dot.
- */
-export const BUS_DOT_GAP = 1
-const BUS_DOT_RATIO = 2
-const busDotImageId = (dark: boolean) =>
-  `explorer-bus-dot-${dark ? "dark" : "light"}`
-/** Zoomed out, nearby stops merge into one larger dot of the same red. */
-const BUS_CLUSTER_LAYER_ID = "explorer-bus-clusters"
-const busClusterImageId = (dark: boolean) =>
-  `explorer-bus-cluster-${dark ? "dark" : "light"}`
-/** A cluster dot is drawn this many times the single dot's radius. */
-const BUS_CLUSTER_R_FACTOR = 2
-/** Invisible box the size of a station circle: names and dots give way to it. */
+/** Invisible box the size of a station circle: names give way to it. */
 const STATION_COLLISION_IMAGE_ID = "explorer-station-collision"
 const STATION_COLLISION_LAYER_ID = "explorer-points-collision"
 const THINNED_STATE = "thinned"
@@ -574,58 +558,6 @@ const STATION_ONLY: maplibregl.FilterSpecification = [
   "station",
 ]
 
-/** The bus dot at its largest (BUS_DOT_R_*_MAX), with the same thin halo as before. */
-const addBusDotImage = (map: maplibregl.Map, dark: boolean) => {
-  const id = busDotImageId(dark)
-  if (map.hasImage(id) || typeof document === "undefined") return
-  const r = dark ? BUS_DOT_R_DARK_MAX : BUS_DOT_R_MAX
-  const halo = dark ? 0.75 : 0.5
-  const css = Math.ceil(2 * (r + halo))
-  const size = css * BUS_DOT_RATIO
-  const canvas = document.createElement("canvas")
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext("2d")
-  if (!ctx) return
-  ctx.scale(BUS_DOT_RATIO, BUS_DOT_RATIO)
-  ctx.beginPath()
-  ctx.arc(css / 2, css / 2, r + halo / 2, 0, Math.PI * 2)
-  ctx.fillStyle = dark ? BUS_RED_DARK : BUS_RED
-  ctx.fill()
-  ctx.lineWidth = halo
-  ctx.strokeStyle = dark ? "rgba(255,255,255,0.6)" : "#ffffff"
-  ctx.stroke()
-  map.addImage(id, ctx.getImageData(0, 0, size, size), {
-    pixelRatio: BUS_DOT_RATIO,
-  })
-}
-
-/** A cluster: the bus dot drawn larger, same red and halo, no badge. */
-const addBusClusterImage = (map: maplibregl.Map, dark: boolean) => {
-  const id = busClusterImageId(dark)
-  if (map.hasImage(id) || typeof document === "undefined") return
-  const r = (dark ? BUS_DOT_R_DARK_MAX : BUS_DOT_R_MAX) * BUS_CLUSTER_R_FACTOR
-  const halo = dark ? 1 : 0.75
-  const css = Math.ceil(2 * (r + halo))
-  const size = css * BUS_DOT_RATIO
-  const canvas = document.createElement("canvas")
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext("2d")
-  if (!ctx) return
-  ctx.scale(BUS_DOT_RATIO, BUS_DOT_RATIO)
-  ctx.beginPath()
-  ctx.arc(css / 2, css / 2, r + halo / 2, 0, Math.PI * 2)
-  ctx.fillStyle = dark ? BUS_RED_DARK : BUS_RED
-  ctx.fill()
-  ctx.lineWidth = halo
-  ctx.strokeStyle = dark ? "rgba(255,255,255,0.6)" : "#ffffff"
-  ctx.stroke()
-  map.addImage(id, ctx.getImageData(0, 0, size, size), {
-    pixelRatio: BUS_DOT_RATIO,
-  })
-}
-
 /** A transparent square the size of an unselected station circle. */
 const addStationCollisionImage = (map: maplibregl.Map) => {
   if (map.hasImage(STATION_COLLISION_IMAGE_ID)) return
@@ -679,60 +611,44 @@ const addExplorerLayers = (
   }
 
   if (!map.getSource(BUS_DOTS_SOURCE_ID)) {
-    // Zoomed out, stops that would touch merge into one cluster dot; from
-    // the zoom where neighbouring stops sit a dot apart, each stop is its own.
     map.addSource(BUS_DOTS_SOURCE_ID, {
       type: "geojson",
       data: emptyCollection,
-      cluster: true,
-      clusterMaxZoom: BUS_CLUSTER_MAX_ZOOM,
-      clusterRadius: BUS_CLUSTER_RADIUS_PX,
     })
   }
   if (pinMinZoom !== undefined && !map.getLayer(BUS_DOTS_LAYER_ID)) {
-    addBusDotImage(map, dark)
+    // Every stop in view, one plain dot each at its real position. Added
+    // before the station circles and names, so they always draw on top.
     map.addLayer({
       id: BUS_DOTS_LAYER_ID,
-      type: "symbol",
+      type: "circle",
       source: BUS_DOTS_SOURCE_ID,
       maxzoom: pinMinZoom,
-      filter: ["!", ["has", "point_count"]],
-      // Same dot as before (BUS_DOT_R_*), drawn as an icon so it gives way
-      // to station circles and names it would really touch.
-      layout: {
-        "icon-image": busDotImageId(dark),
-        "icon-size": [
-          "interpolate",
-          ["linear"],
-          ["zoom"],
-          11,
-          dark
-            ? BUS_DOT_R_DARK_MIN / BUS_DOT_R_DARK_MAX
-            : BUS_DOT_R_MIN / BUS_DOT_R_MAX,
-          14,
-          1,
-        ],
-        "icon-padding": BUS_DOT_GAP,
-        "icon-allow-overlap": false,
-        "icon-ignore-placement": false,
-      },
-    })
-  }
-  if (pinMinZoom !== undefined && !map.getLayer(BUS_CLUSTER_LAYER_ID)) {
-    addBusClusterImage(map, dark)
-    map.addLayer({
-      id: BUS_CLUSTER_LAYER_ID,
-      type: "symbol",
-      source: BUS_DOTS_SOURCE_ID,
-      maxzoom: pinMinZoom,
-      filter: ["has", "point_count"],
-      layout: {
-        "icon-image": busClusterImageId(dark),
-        // A few stops: a little larger than one dot; many: up to full size.
-        "icon-size": ["step", ["get", "point_count"], 0.6, 5, 0.8, 20, 1],
-        "icon-padding": BUS_DOT_GAP,
-        "icon-allow-overlap": false,
-        "icon-ignore-placement": false,
+      paint: {
+        // Scales with zoom from z14 down to z11, then holds (BUS_DOT_R_*);
+        // dark is larger and brighter with a thin light halo.
+        "circle-radius": dark
+          ? [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              11,
+              BUS_DOT_R_DARK_MIN,
+              14,
+              BUS_DOT_R_DARK_MAX,
+            ]
+          : [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              11,
+              BUS_DOT_R_MIN,
+              14,
+              BUS_DOT_R_MAX,
+            ],
+        "circle-color": dark ? BUS_RED_DARK : BUS_RED,
+        "circle-stroke-width": dark ? 0.75 : 0.5,
+        "circle-stroke-color": dark ? "rgba(255,255,255,0.6)" : "#ffffff",
       },
     })
   }
@@ -812,7 +728,7 @@ const addExplorerLayers = (
 
   // Top layer, so it places first: an invisible box over every station circle
   // that is always placed and blocks what comes after it, so another stop's
-  // name or a bus dot never covers a station. River piers keep their look.
+  // name never covers a station. River piers keep their look.
   if (zoomScaled && !map.getLayer(STATION_COLLISION_LAYER_ID)) {
     addStationCollisionImage(map)
     map.addLayer({
@@ -1409,7 +1325,7 @@ const syncRouteLines = (
   source?.setData(data as unknown as GeoJSON.FeatureCollection)
 }
 
-/** One point per stop, so the source can cluster them. */
+/** One point per bus stop dot. */
 const busDotsData = (dots: readonly (readonly [number, number])[]) => ({
   type: "FeatureCollection" as const,
   features: dots.map(([lon, lat]) => ({
@@ -1418,46 +1334,6 @@ const busDotsData = (dots: readonly (readonly [number, number])[]) => ({
     geometry: { type: "Point" as const, coordinates: [lon, lat] },
   })),
 })
-
-/**
- * A tap within a 44 px square of a bus cluster zooms in to where it splits,
- * the usual map behaviour. Returns whether a cluster took the tap.
- */
-const zoomIntoBusCluster = (
-  map: maplibregl.Map,
-  at: maplibregl.Point
-): boolean => {
-  if (!map.getLayer(BUS_CLUSTER_LAYER_ID)) return false
-  const half = MIN_TAP_TARGET_PX / 2
-  const features = map.queryRenderedFeatures(
-    [
-      [at.x - half, at.y - half],
-      [at.x + half, at.y + half],
-    ],
-    { layers: [BUS_CLUSTER_LAYER_ID] }
-  )
-  let nearest: { id: number; centre: [number, number]; d: number } | undefined
-  for (const feature of features) {
-    if (feature.geometry.type !== "Point") continue
-    const id = feature.properties?.cluster_id as number | undefined
-    if (id === undefined) continue
-    const centre = feature.geometry.coordinates as [number, number]
-    const on = map.project(centre)
-    const d = Math.hypot(on.x - at.x, on.y - at.y)
-    if (!nearest || d < nearest.d) nearest = { id, centre, d }
-  }
-  if (!nearest) return false
-  const source = map.getSource(BUS_DOTS_SOURCE_ID) as
-    maplibregl.GeoJSONSource | undefined
-  const target = nearest
-  source
-    ?.getClusterExpansionZoom(target.id)
-    .then((zoom) => {
-      map.easeTo({ center: target.centre, zoom })
-    })
-    .catch(() => {})
-  return true
-}
 
 const paintBusDots = (
   map: maplibregl.Map,
@@ -2037,9 +1913,7 @@ export const ExplorerPointMap = ({
     setMapEpoch((epoch) => epoch + 1)
 
     const handlePointClick = (event: maplibregl.MapMouseEvent) => {
-      if (selectPointFromEvent(event, pointsRef.current, onSelectRef.current))
-        return
-      zoomIntoBusCluster(map, event.point)
+      selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
     }
 
     const handleEnter = () => {
@@ -2166,8 +2040,6 @@ export const ExplorerPointMap = ({
       })
       map.on("click", handlePointClick)
       map.on("mouseenter", HIT_LAYER_ID, handleEnter)
-      map.on("mouseenter", BUS_CLUSTER_LAYER_ID, handleEnter)
-      map.on("mouseleave", BUS_CLUSTER_LAYER_ID, handleLeave)
       map.on("mouseenter", LABEL_LAYER_ID, handleEnter)
       map.on("mouseenter", SELECTED_LABEL_LAYER_ID, handleEnter)
       map.on("mouseleave", HIT_LAYER_ID, handleLeave)
