@@ -9,6 +9,8 @@ import {
   fittingAnchors,
   CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
+  RIVER_EDITOR_OPEN_BOUNDS,
+  RIVER_EDITOR_OPEN_VIEW,
   RIVER_SERVICES_HEX,
   editorMapFitPadding,
   boardStopView,
@@ -61,6 +63,26 @@ describe("customise editor default views", () => {
       CENTRAL_THAMES_VIEW.lon,
       (CENTRAL_THAMES_BOUNDS.west + CENTRAL_THAMES_BOUNDS.east) / 2
     )
+  })
+})
+
+describe("river editor opening frame", () => {
+  it("frames Westminster through Canary Wharf to Greenwich, centred on the Thames", () => {
+    const inFrame = (point: { lat: number; lon: number }) =>
+      pointInBounds(point, RIVER_EDITOR_OPEN_BOUNDS)
+    assert.ok(inFrame({ lat: 51.5017, lon: -0.1233 })) // Westminster Pier
+    assert.ok(inFrame({ lat: 51.5075, lon: -0.1222 })) // Embankment Pier
+    assert.ok(inFrame({ lat: 51.5076, lon: -0.079 })) // Tower Millennium Pier
+    assert.ok(inFrame({ lat: 51.5045, lon: -0.0235 })) // Canary Wharf Pier
+    assert.ok(inFrame({ lat: 51.4827, lon: -0.0096 })) // Greenwich Pier
+    assert.equal(inFrame({ lat: 51.4826, lon: -0.1447 }), false) // Battersea Power Station
+    assert.equal(inFrame({ lat: 51.5005, lon: 0.0045 }), false) // North Greenwich
+    assert.ok(RIVER_EDITOR_OPEN_VIEW.lat > 51.49 && RIVER_EDITOR_OPEN_VIEW.lat < 51.5)
+    assert.equal(
+      RIVER_EDITOR_OPEN_VIEW.lon,
+      (RIVER_EDITOR_OPEN_BOUNDS.west + RIVER_EDITOR_OPEN_BOUNDS.east) / 2
+    )
+    assert.equal(RIVER_EDITOR_OPEN_VIEW.zoom, 10.8)
   })
 })
 

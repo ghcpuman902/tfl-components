@@ -13,8 +13,8 @@ import { getLineColourToken } from "@/lib/tfl/line-colour-map"
 export const BOARD_STOP_MAP_ZOOM = 15
 
 /**
- * Default River editor view: Westminster to Greenwich, close enough to read
- * at 390, 320 and 240. Outer piers stay on the map; pan or zoom out to reach them.
+ * Central Thames, Westminster to Greenwich. Its centre is the River list's
+ * and Cycle hire's fallback origin when the Board has no stop.
  */
 export const CENTRAL_THAMES_BOUNDS = {
   west: -0.132,
@@ -30,6 +30,33 @@ export const CENTRAL_THAMES_VIEW = {
   lat: (CENTRAL_THAMES_BOUNDS.south + CENTRAL_THAMES_BOUNDS.north) / 2,
   lon: (CENTRAL_THAMES_BOUNDS.west + CENTRAL_THAMES_BOUNDS.east) / 2,
   zoom: 11.5,
+} as const
+
+/**
+ * River editor opening frame: the central river path, Westminster through
+ * Canary Wharf to Greenwich, centred on the Thames. With the slim side
+ * padding below it opens at about zoom 10.8 at 390. Outer piers stay on the
+ * map; pan or zoom out to reach them.
+ */
+export const RIVER_EDITOR_OPEN_BOUNDS = {
+  west: -0.127,
+  east: -0.006,
+  south: 51.4815,
+  north: 51.5095,
+} as const
+
+/** Slim side padding so the whole central river fits the phone-width map. */
+export const RIVER_EDITOR_OPEN_PADDING = {
+  top: 36,
+  right: 20,
+  bottom: 36,
+  left: 20,
+} as const
+
+export const RIVER_EDITOR_OPEN_VIEW = {
+  lat: (RIVER_EDITOR_OPEN_BOUNDS.south + RIVER_EDITOR_OPEN_BOUNDS.north) / 2,
+  lon: (RIVER_EDITOR_OPEN_BOUNDS.west + RIVER_EDITOR_OPEN_BOUNDS.east) / 2,
+  zoom: 10.8,
 } as const
 
 /**
