@@ -41,6 +41,8 @@ import {
   ROUTE_ARROW_COLLISION,
   ROUTE_ARROW_SIZE,
   routeArrowPoints,
+  RIVER_ROUTE_WIDTH_STOPS,
+  riverParallelOffsetPx,
   type RiverRouteLine,
 } from "@/lib/tfl/river-route-map"
 import {
@@ -1151,22 +1153,65 @@ const addRailLines = (
 /** Halo behind arrows and labels, so they read on the route line. */
 const routeArrowHalo = (dark: boolean) => (dark ? "#111827" : "#ffffff")
 
-const routeArrowImageId = (color: string, dark: boolean) =>
-  `river-route-arrow-${dark ? "dark" : "light"}-${color}`
+const routeArrowImageId = (color: string, dark: boolean, oneWay = false) =>
+  `river-route-arrow${oneWay ? "-one-way" : ""}-${dark ? "dark" : "light"}-${color}`
+
+/** Route line width by zoom, from the shared river width stops. */
+const ROUTE_LINE_WIDTH: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flat(),
+] as unknown as maplibregl.ExpressionSpecification
+
+/**
+ * Screen-space parallel offset for routes that share the river centreline:
+ * `side` (-1, 0 or 1) times half a line plus half the gap at each width stop,
+ * so two routes run side by side with an even gap and never overlap.
+ */
+const ROUTE_LINE_OFFSET: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flatMap(([zoom, width]) => [
+    zoom,
+    ["*", ["get", "side"], riverParallelOffsetPx(width)],
+  ]),
+] as unknown as maplibregl.ExpressionSpecification
+
+/** The same offset for arrows, which MapLibre turns with the icon (+y is right of travel). */
+const ROUTE_ARROW_OFFSET: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flatMap(([zoom, width]) => [
+    zoom,
+    [
+      "case",
+      ["<", ["get", "side"], 0],
+      ["literal", [0, -riverParallelOffsetPx(width)]],
+      [">", ["get", "side"], 0],
+      ["literal", [0, riverParallelOffsetPx(width)]],
+      ["literal", [0, 0]],
+    ],
+  ]),
+] as unknown as maplibregl.ExpressionSpecification
 
 const ROUTE_ARROW_RATIO = 2
 
 /**
  * One route arrow: two small chevrons along +x, one pointing back and one
  * forward (ROUTE_ARROW_CHEVRONS), so every arrow reads as two-way travel.
+ * `oneWay` draws one forward chevron, for piers served in one direction only.
  * In `color`, with a halo so it reads on the route line.
  */
 const addRouteArrowImage = (
   map: maplibregl.Map,
   color: string,
-  dark: boolean
+  dark: boolean,
+  oneWay = false
 ) => {
-  const id = routeArrowImageId(color, dark)
+  const id = routeArrowImageId(color, dark, oneWay)
   if (map.hasImage(id) || typeof document === "undefined") return
   const { width, height } = ROUTE_ARROW_SIZE
   const canvas = document.createElement("canvas")
@@ -1178,7 +1223,11 @@ const addRouteArrowImage = (
   ctx.lineCap = "round"
   ctx.lineJoin = "round"
   const chevrons = () => {
-    for (const { tipX, direction } of ROUTE_ARROW_CHEVRONS) {
+    // A one-way arrow is a single forward chevron in the middle.
+    const marks = oneWay
+      ? [{ tipX: width / 2 + 1.75, direction: 1 }]
+      : ROUTE_ARROW_CHEVRONS
+    for (const { tipX, direction } of marks) {
       ctx.beginPath()
       ctx.moveTo(tipX - direction * 3.5, height / 2 - 3)
       ctx.lineTo(tipX, height / 2)
@@ -1208,6 +1257,7 @@ const routeLinesData = (lines: readonly RiverRouteLine[], dark: boolean) => ({
         kind: "line",
         color,
         dash: line.dashed ? "yes" : "no",
+        side: line.side ?? 0,
       },
       geometry: {
         type: "LineString" as const,
@@ -1215,16 +1265,22 @@ const routeLinesData = (lines: readonly RiverRouteLine[], dark: boolean) => ({
       },
     }
     if (line.arrows === false) return [route]
-    const arrows = routeArrowPoints(line.coordinates).map((point) => ({
+    const arrows = routeArrowPoints(line.coordinates, undefined, {
+      phase: line.arrowPhase,
+      grid: line.arrowGrid,
+      oneWayPiers: line.oneWayPiers,
+    }).map((point) => ({
       type: "Feature" as const,
       properties: {
         id: line.id,
         kind: "arrow",
         color,
-        arrow: routeArrowImageId(color, dark),
+        oneWay: point.oneWay === true,
+        arrow: routeArrowImageId(color, dark, point.oneWay === true),
         rotate: point.rotate,
         level: point.level,
         dash: "no",
+        side: line.side ?? 0,
       },
       geometry: {
         type: "Point" as const,
@@ -1281,7 +1337,12 @@ const syncRouteLines = (
   const data = routeLinesData(lines ?? [], dark)
   for (const feature of data.features) {
     if (feature.properties.kind === "arrow") {
-      addRouteArrowImage(map, feature.properties.color, dark)
+      addRouteArrowImage(
+        map,
+        feature.properties.color,
+        dark,
+        "oneWay" in feature.properties && feature.properties.oneWay === true
+      )
     }
   }
   if (!map.getSource(ROUTE_SOURCE_ID)) {
@@ -1299,7 +1360,8 @@ const syncRouteLines = (
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
           "line-color": ["get", "color"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 3.5],
+          "line-width": ROUTE_LINE_WIDTH,
+          "line-offset": ROUTE_LINE_OFFSET,
         },
       },
       before
@@ -1313,7 +1375,8 @@ const syncRouteLines = (
         layout: { "line-join": "round", "line-cap": "butt" },
         paint: {
           "line-color": ["get", "color"],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 3.5],
+          "line-width": ROUTE_LINE_WIDTH,
+          "line-offset": ROUTE_LINE_OFFSET,
           "line-dasharray": [2, 1.5],
         },
       },
@@ -1330,6 +1393,7 @@ const syncRouteLines = (
           // about the same gap on screen at every zoom.
           "icon-image": routeArrowImageByZoom(),
           "icon-rotate": ["get", "rotate"],
+          "icon-offset": ROUTE_ARROW_OFFSET,
           "icon-rotation-alignment": "map",
           "icon-keep-upright": false,
           "icon-padding": 2,

@@ -34,6 +34,24 @@ export type RiverRouteLine = {
   dashed?: boolean
   /** Direction arrows along the line; off for short ferry crossings. */
   arrows?: boolean
+  /**
+   * Which side of a shared river centreline this route is painted on: -1
+   * left of its direction of travel (north, as routes run west to east), +1
+   * right. Omitted: drawn on its own line, no offset.
+   */
+  side?: -1 | 1
+  /**
+   * Shared line the arrows are spaced along (with `arrowPhase`, a share of a
+   * step), so routes on one centreline interleave their arrows.
+   */
+  arrowGrid?: readonly LngLat[]
+  arrowPhase?: number
+  /**
+   * Piers this route calls at in one direction only, with that direction:
+   * +1 along the line (eastbound), -1 against it. The arrows next to them
+   * point that way only.
+   */
+  oneWayPiers?: { coord: LngLat; direction: 1 | -1 }[]
   coordinates: LngLat[]
 }
 
@@ -155,6 +173,40 @@ export const projectPointOnLine = (
   }
   return best
 }
+
+/**
+ * The river's centreline (half the bank-to-bank width): the midpoint between
+ * the one-third and two-thirds lanes. RB1 and RB6 share it, painted either
+ * side of it with a small even gap (riverParallelOffsetPx).
+ */
+export const THAMES_LANE_CENTRE: LngLat[] = (() => {
+  const other = THAMES_LANE_TWO_THIRDS.map(toXY)
+  const otherAlong = cumulative(other)
+  return THAMES_LANE_ONE_THIRD.map((point) => {
+    const a = toXY(point)
+    const b = projectPointOnLine(other, otherAlong, a).closest
+    return toLngLat([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])
+  })
+})()
+
+/** Route line width, px, by zoom: the stops the River editor map paints with. */
+export const RIVER_ROUTE_WIDTH_STOPS = [
+  [11, 2],
+  [14, 3.5],
+] as const
+
+/** Clear gap between two routes painted side by side on one centreline, px. */
+export const RIVER_PARALLEL_GAP_PX = 1.5
+
+/**
+ * How far either side of the shared centreline a route is painted, px, for a
+ * line `widthPx` wide: half a line plus half the gap, so the two lines never
+ * touch and the gap between them stays RIVER_PARALLEL_GAP_PX at every zoom.
+ * Painted with MapLibre `line-offset`, the screen-space parallel offset the
+ * map geometry's `lineOffset` corridor convention is drawn with.
+ */
+export const riverParallelOffsetPx = (widthPx: number): number =>
+  (widthPx + RIVER_PARALLEL_GAP_PX) / 2
 
 const distanceToSegment = (point: XY, a: XY, b: XY): number => {
   const dx = b[0] - a[0]
@@ -440,6 +492,29 @@ export type RouteArrowPoint = {
    * screen at every zoom (each level doubles the gap).
    */
   level: number
+  /**
+   * One-way arrow next to a pier served in one direction only: a single
+   * chevron pointing along `rotate` (always shown).
+   */
+  oneWay?: boolean
+}
+
+/** One-way arrows sit this far either side of a one-direction pier along the route. */
+const ONE_WAY_ARROW_METERS = 120
+/** Two-way arrows give way within this distance of a one-direction pier. */
+const ONE_WAY_CLEAR_METERS = 300
+
+const headingAt = (
+  line: readonly XY[],
+  along: readonly number[],
+  d: number
+) => {
+  const total = along[along.length - 1] ?? 0
+  const a = pointAt(line, along, Math.max(0, d - 10))
+  const b = pointAt(line, along, Math.min(total, d + 10))
+  return Number(
+    ((-Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI).toFixed(1)
+  )
 }
 
 /**
@@ -450,7 +525,18 @@ export type RouteArrowPoint = {
  */
 export const routeArrowPoints = (
   coordinates: readonly LngLat[],
-  stepMeters = ROUTE_ARROW_STEP_METERS
+  stepMeters = ROUTE_ARROW_STEP_METERS,
+  options: {
+    /** Shift every arrow by this share of a step (0 to 1). */
+    phase?: number
+    /**
+     * Shared reference line: arrows sit every step along it (plus `phase`),
+     * not along this route, so two routes on one centreline keep their arrows
+     * apart wherever they run together.
+     */
+    grid?: readonly LngLat[]
+    oneWayPiers?: readonly { coord: LngLat; direction: 1 | -1 }[]
+  } = {}
 ): RouteArrowPoint[] => {
   if (coordinates.length < 2) return []
   const line = coordinates.map(toXY)
@@ -459,23 +545,127 @@ export const routeArrowPoints = (
   const margin = Math.min(ARROW_END_MARGIN_METERS, total / 4)
   const usable = total - 2 * margin
   if (usable <= 0) return []
-  const count = Math.floor(usable / stepMeters) + 1
+  const oneWay = (options.oneWayPiers ?? []).map((pier) => ({
+    along: projectPointOnLine(line, along, toXY(pier.coord)).along,
+    direction: pier.direction,
+  }))
+  const phase = (options.phase ?? 0) * stepMeters
+  if (options.grid && options.grid.length >= 2) {
+    return [
+      ...gridArrowPoints(
+        line,
+        along,
+        margin,
+        stepMeters,
+        phase,
+        options.grid,
+        oneWay
+      ),
+      ...oneWayArrowPoints(line, along, margin, oneWay),
+    ]
+  }
+  const count = Math.floor((usable - phase) / stepMeters) + 1
   // Centre the arrows between the two margins.
-  const start = margin + (usable - (count - 1) * stepMeters) / 2
+  const start =
+    margin + phase + Math.max(0, usable - phase - (count - 1) * stepMeters) / 2
   const points: RouteArrowPoint[] = []
   for (let i = 0; i < count; i++) {
     const d = start + i * stepMeters
-    const a = pointAt(line, along, Math.max(0, d - 10))
-    const b = pointAt(line, along, Math.min(total, d + 10))
+    if (d > total - margin) break
+    if (oneWay.some((pier) => Math.abs(pier.along - d) < ONE_WAY_CLEAR_METERS))
+      continue
     let level = 0
     while (level < ROUTE_ARROW_MAX_LEVEL && i % 2 ** (level + 1) === 0) level++
     points.push({
       coordinate: toLngLat(pointAt(line, along, d)),
-      rotate: Number(
-        ((-Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI).toFixed(1)
-      ),
+      rotate: headingAt(line, along, d),
       level,
     })
+  }
+  return [...points, ...oneWayArrowPoints(line, along, margin, oneWay)]
+}
+
+type OneWayAlong = { along: number; direction: 1 | -1 }
+
+const oneWayArrowPoints = (
+  line: readonly XY[],
+  along: readonly number[],
+  margin: number,
+  oneWay: readonly OneWayAlong[]
+): RouteArrowPoint[] => {
+  const total = along[along.length - 1] ?? 0
+  const points: RouteArrowPoint[] = []
+  for (const pier of oneWay) {
+    for (const delta of [-ONE_WAY_ARROW_METERS, ONE_WAY_ARROW_METERS]) {
+      const d = pier.along + delta
+      if (d < margin || d > total - margin) continue
+      const heading = headingAt(line, along, d)
+      points.push({
+        coordinate: toLngLat(pointAt(line, along, d)),
+        rotate: pier.direction === 1 ? heading : heading + 180,
+        level: ROUTE_ARROW_MAX_LEVEL,
+        oneWay: true,
+      })
+    }
+  }
+  return points
+}
+
+/** Sampling step when matching a route to a shared arrow grid, m. */
+const GRID_SAMPLE_METERS = 15
+
+const gridArrowPoints = (
+  line: readonly XY[],
+  along: readonly number[],
+  margin: number,
+  stepMeters: number,
+  phase: number,
+  grid: readonly LngLat[],
+  oneWay: readonly OneWayAlong[]
+): RouteArrowPoint[] => {
+  const total = along[along.length - 1] ?? 0
+  const gridLine = grid.map(toXY)
+  const gridAlong = cumulative(gridLine)
+  const slot = (d: number) =>
+    (projectPointOnLine(gridLine, gridAlong, pointAt(line, along, d)).along -
+      phase) /
+    stepMeters
+  const points: RouteArrowPoint[] = []
+  let previous = slot(margin)
+  for (
+    let d = margin + GRID_SAMPLE_METERS;
+    d <= total - margin;
+    d += GRID_SAMPLE_METERS
+  ) {
+    const current = slot(d)
+    // A grid mark lies between the last sample and this one (either way).
+    const lo = Math.min(previous, current)
+    const hi = Math.max(previous, current)
+    const mark = Math.ceil(lo)
+    if (mark <= hi && hi - lo < 1 && !(mark === lo && points.length > 0)) {
+      const t = hi === lo ? 0 : (mark - previous) / (current - previous)
+      const at = d - GRID_SAMPLE_METERS + t * GRID_SAMPLE_METERS
+      if (
+        !oneWay.some((pier) => Math.abs(pier.along - at) < ONE_WAY_CLEAR_METERS)
+      ) {
+        let level = 0
+        while (level < ROUTE_ARROW_MAX_LEVEL && mark % 2 ** (level + 1) === 0)
+          level++
+        points.push({
+          coordinate: toLngLat(pointAt(line, along, at)),
+          rotate: headingAt(line, along, at),
+          level,
+        })
+      }
+    }
+    previous = current
+  }
+  // Keep at least one arrow at every zoom: lift the middle one to the top level.
+  if (
+    points.length > 0 &&
+    !points.some((p) => p.level === ROUTE_ARROW_MAX_LEVEL)
+  ) {
+    points[Math.floor(points.length / 2)]!.level = ROUTE_ARROW_MAX_LEVEL
   }
   return points
 }
@@ -518,6 +708,84 @@ const riverLineStationIds = (lineId: string): string[] => {
     for (const id of route.stationIds) ids.add(id)
   }
   return [...ids]
+}
+
+/**
+ * Piers a river line calls at in one direction only, from the TfL route
+ * sequences (outbound and inbound stop lists). London Eye (Waterloo), for
+ * example, is on the outbound (eastbound) RB1 and RB6 lists only.
+ */
+export const riverOneDirectionPiers = (
+  lineId: string
+): { outboundOnly: string[]; inboundOnly: string[] } => {
+  const sequence = Object.values(LINE_STATION_SEQUENCES).find(
+    (entry) => entry.lineId === lineId && entry.modeName === "river-bus"
+  )
+  const outbound = new Set<string>()
+  const inbound = new Set<string>()
+  for (const route of sequence?.orderedRoutes ?? []) {
+    const into =
+      (route as { direction?: string }).direction === "inbound"
+        ? inbound
+        : outbound
+    for (const id of route.stationIds) into.add(id)
+  }
+  if (inbound.size === 0 || outbound.size === 0) {
+    return { outboundOnly: [], inboundOnly: [] }
+  }
+  return {
+    outboundOnly: [...outbound].filter((id) => !inbound.has(id)),
+    inboundOnly: [...inbound].filter((id) => !outbound.has(id)),
+  }
+}
+
+/**
+ * Which way along a west-to-east route line the outbound boats run: +1 when
+ * the first outbound stop lies further west along the river than the last.
+ */
+const outboundDirection = (
+  lineId: string,
+  coords: ReadonlyMap<string, LngLat>
+): 1 | -1 => {
+  const sequence = Object.values(LINE_STATION_SEQUENCES).find(
+    (entry) => entry.lineId === lineId && entry.modeName === "river-bus"
+  )
+  const route = sequence?.orderedRoutes.find(
+    (entry) => (entry as { direction?: string }).direction !== "inbound"
+  )
+  const ids = route?.stationIds ?? []
+  const first = ids.map((id) => coords.get(id)).find(Boolean)
+  const last = [...ids]
+    .reverse()
+    .map((id) => coords.get(id))
+    .find(Boolean)
+  if (!first || !last) return 1
+  const lane = THAMES_LANE_CENTRE.map(toXY)
+  const along = cumulative(lane)
+  const a = projectPointOnLine(lane, along, toXY(first)).along
+  const b = projectPointOnLine(lane, along, toXY(last)).along
+  return a <= b ? 1 : -1
+}
+
+const oneWayPiersFor = (
+  lineId: string,
+  coords: ReadonlyMap<string, LngLat>,
+  onRoute: readonly OrderedPier[]
+): { coord: LngLat; direction: 1 | -1 }[] => {
+  const { outboundOnly, inboundOnly } = riverOneDirectionPiers(lineId)
+  const out = outboundDirection(lineId, coords)
+  const served = new Set(onRoute.map((pier) => pier.id))
+  const rows: { coord: LngLat; direction: 1 | -1 }[] = []
+  for (const id of outboundOnly) {
+    const coord = coords.get(id)
+    if (coord && served.has(id)) rows.push({ coord, direction: out })
+  }
+  for (const id of inboundOnly) {
+    const coord = coords.get(id)
+    if (coord && served.has(id))
+      rows.push({ coord, direction: out === 1 ? -1 : 1 })
+  }
+  return rows
 }
 
 const coordsById = (piers: readonly ExplorerPoint[]): Map<string, LngLat> => {
@@ -575,9 +843,11 @@ export const splitRb1AtWestminster = (
  * away, so every route serving the pier bends in parallel.
  */
 const pierRamps = (coords: ReadonlyMap<string, LngLat>) => {
-  const lanes = [THAMES_LANE_ONE_THIRD, THAMES_LANE_TWO_THIRDS].map(
-    smoothLaneOf
-  )
+  const lanes = [
+    THAMES_LANE_ONE_THIRD,
+    THAMES_LANE_CENTRE,
+    THAMES_LANE_TWO_THIRDS,
+  ].map(smoothLaneOf)
   const ramps = new Map<string, number>()
   for (const [id, coord] of coords) {
     const xy = toXY(coord)
@@ -640,10 +910,11 @@ export const buildRiverRouteLines = (
   const coords = coordsById(piers)
   if (coords.size === 0) return []
 
+  // RB1 and RB6 share the river's centreline, painted either side of it.
   const rb1 = orderPiersAlongLane(
     riverLineStationIds("rb1"),
     coords,
-    THAMES_LANE_ONE_THIRD
+    THAMES_LANE_CENTRE
   )
   const { daily, offPeak } = splitRb1AtWestminster(rb1)
   const rb4 = orderPiersAlongLane(
@@ -654,26 +925,34 @@ export const buildRiverRouteLines = (
   const rb6 = orderPiersAlongLane(
     riverLineStationIds("rb6"),
     coords,
-    THAMES_LANE_TWO_THIRDS
+    THAMES_LANE_CENTRE
   )
+  const rb1OneWay = oneWayPiersFor("rb1", coords, rb1)
+  const rb6OneWay = oneWayPiersFor("rb6", coords, rb6)
   const ferry = woolwichFerryPath(coords)
 
   const lines: RiverRouteLine[] = []
   const ramps = pierRamps(coords)
-  const dailyPath = pathFor(THAMES_LANE_ONE_THIRD, daily, ramps)
+  const dailyPath = pathFor(THAMES_LANE_CENTRE, daily, ramps)
   if (dailyPath.length >= 2) {
     lines.push({
       id: "rb1",
       color: RIVER_ROUTE_MAP_COLOURS.rb1,
+      side: -1,
+      arrowGrid: THAMES_LANE_CENTRE,
+      oneWayPiers: rb1OneWay,
       coordinates: dailyPath,
     })
   }
-  const offPeakPath = pathFor(THAMES_LANE_ONE_THIRD, offPeak, ramps)
+  const offPeakPath = pathFor(THAMES_LANE_CENTRE, offPeak, ramps)
   if (offPeakPath.length >= 2) {
     lines.push({
       id: "rb1-off-peak",
       color: RIVER_ROUTE_MAP_COLOURS.rb1OffPeak,
       dashed: true,
+      side: -1,
+      arrowGrid: THAMES_LANE_CENTRE,
+      oneWayPiers: rb1OneWay,
       coordinates: offPeakPath,
     })
   }
@@ -686,11 +965,15 @@ export const buildRiverRouteLines = (
       coordinates: rb4Path,
     })
   }
-  const rb6Path = pathFor(THAMES_LANE_TWO_THIRDS, rb6, ramps)
+  const rb6Path = pathFor(THAMES_LANE_CENTRE, rb6, ramps)
   if (rb6Path.length >= 2) {
     lines.push({
       id: "rb6",
       color: RIVER_ROUTE_MAP_COLOURS.rb6,
+      side: 1,
+      arrowGrid: THAMES_LANE_CENTRE,
+      arrowPhase: 0.5,
+      oneWayPiers: rb6OneWay,
       coordinates: rb6Path,
     })
   }
@@ -717,9 +1000,9 @@ export const riverPierLabelRanks = (
   const routes = new Map<string, number>()
   const termini = new Set<string>()
   const lanes = [
-    ["rb1", THAMES_LANE_ONE_THIRD],
+    ["rb1", THAMES_LANE_CENTRE],
     ["rb4", THAMES_LANE_ONE_THIRD],
-    ["rb6", THAMES_LANE_TWO_THIRDS],
+    ["rb6", THAMES_LANE_CENTRE],
   ] as const
   for (const [lineId, lane] of lanes) {
     const ordered = orderPiersAlongLane(

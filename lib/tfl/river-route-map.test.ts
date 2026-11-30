@@ -4,15 +4,20 @@ import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
   BATTERSEA_POWER_STATION_PIER_ID,
+  RIVER_PARALLEL_GAP_PX,
   RIVER_ROUTE_MAP_COLOURS,
+  RIVER_ROUTE_WIDTH_STOPS,
   ROUTE_ARROW_CHEVRONS,
   ROUTE_ARROW_COLLISION,
   ROUTE_ARROW_SIZE,
+  THAMES_LANE_CENTRE,
   THAMES_LANE_ONE_THIRD,
   THAMES_LANE_TWO_THIRDS,
   THAMES_RIVER_LANES_ATTRIBUTION,
   WESTMINSTER_PIER_ID,
   buildRiverRouteLines,
+  riverOneDirectionPiers,
+  riverParallelOffsetPx,
   riverPierLabelRanks,
   riverRouteUnderlineColour,
   riverRouteUnderlineVars,
@@ -328,5 +333,148 @@ describe("buildRiverRouteLines", () => {
         Math.abs(lon - -0.1236) < 1e-6 && Math.abs(lat - 51.5018) < 1e-6
     )
     assert.equal(touchesWestminster, true)
+  })
+})
+
+describe("RB1 and RB6 share the river centreline, side by side", () => {
+  it("runs the centreline midway between the one-third and two-thirds lanes", () => {
+    assert.equal(THAMES_LANE_CENTRE.length, THAMES_LANE_ONE_THIRD.length)
+    // Distance from a point to the two-thirds lane, segment by segment (m).
+    const toLane = (p: LngLat) => {
+      let best = Number.POSITIVE_INFINITY
+      for (let k = 1; k < THAMES_LANE_TWO_THIRDS.length; k++) {
+        const a = THAMES_LANE_TWO_THIRDS[k - 1]!
+        const b = THAMES_LANE_TWO_THIRDS[k]!
+        for (let t = 0; t <= 1; t += 0.05) {
+          const q: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+          best = Math.min(best, metres(p, q))
+        }
+      }
+      return best
+    }
+    for (let i = 0; i < THAMES_LANE_CENTRE.length; i += 40) {
+      const centre = THAMES_LANE_CENTRE[i]!
+      const fromOneThird = metres(THAMES_LANE_ONE_THIRD[i]!, centre)
+      const fromTwoThirds = toLane(centre)
+      assert.ok(Math.abs(fromOneThird - fromTwoThirds) < 10)
+    }
+  })
+
+  it("keeps the same clear gap between the two lines at every width", () => {
+    for (const width of [1, 2, 2.75, 3.5, 6]) {
+      const offset = riverParallelOffsetPx(width)
+      // Inner edges sit offset - width / 2 from the centreline on each side.
+      const gap = 2 * (offset - width / 2)
+      assert.ok(Math.abs(gap - RIVER_PARALLEL_GAP_PX) < 1e-9)
+    }
+  })
+
+  it("never lets the two lines overlap at any painted zoom", () => {
+    assert.ok(RIVER_PARALLEL_GAP_PX > 0)
+    const [low, high] = RIVER_ROUTE_WIDTH_STOPS
+    for (let zoom = low[0]; zoom <= high[0]; zoom += 0.25) {
+      const t = (zoom - low[0]) / (high[0] - low[0])
+      const width = low[1] + (high[1] - low[1]) * t
+      // MapLibre interpolates the offset linearly between the same stops.
+      const offset =
+        riverParallelOffsetPx(low[1]) +
+        (riverParallelOffsetPx(high[1]) - riverParallelOffsetPx(low[1])) * t
+      assert.ok(2 * offset - width >= RIVER_PARALLEL_GAP_PX - 1e-9)
+    }
+  })
+
+  it("puts RB1 and its off-peak extension on one side and RB6 on the other", () => {
+    const piers: ExplorerPoint[] = [
+      pier("930GBSP", "Battersea Power Station Pier", 51.4817, -0.1445, [
+        "rb1",
+        "rb6",
+      ]),
+      pier("930GWMR", "Westminster Pier", 51.5018, -0.1236, ["rb1", "rb6"]),
+      pier("930GWMP", "London Eye Waterloo Pier", 51.5033, -0.1197, [
+        "rb1",
+        "rb6",
+      ]),
+      pier("930GEMB", "Embankment Pier", 51.5065, -0.122, ["rb1", "rb6"]),
+      pier("930GCAW", "Canary Wharf Pier", 51.5055, -0.0209, ["rb1", "rb6"]),
+      pier("930GBRVS", "Barking Riverside Pier", 51.509, 0.117, ["rb1", "rb6"]),
+    ]
+    const byId = Object.fromEntries(
+      buildRiverRouteLines(piers).map((line) => [line.id, line])
+    )
+    assert.equal(byId.rb1!.side, -1)
+    assert.equal(byId["rb1-off-peak"]!.side, -1)
+    assert.equal(byId.rb6!.side, 1)
+    // Same base geometry where they share the river: Embankment to Canary Wharf.
+    const at = (line: { coordinates: LngLat[] }, lon: number) =>
+      line.coordinates.reduce((best, point) =>
+        Math.abs(point[0] - lon) < Math.abs(best[0] - lon) ? point : best
+      )
+    for (const lon of [-0.1, -0.07, -0.04]) {
+      assert.ok(metres(at(byId.rb1!, lon), at(byId.rb6!, lon)) < 30)
+    }
+  })
+})
+
+describe("piers served in one direction only", () => {
+  it("finds London Eye on the eastbound RB1 and RB6 only", () => {
+    assert.deepEqual(riverOneDirectionPiers("rb1"), {
+      outboundOnly: ["930GWMP"],
+      inboundOnly: [],
+    })
+    assert.deepEqual(riverOneDirectionPiers("rb6").outboundOnly, ["930GWMP"])
+    assert.deepEqual(riverOneDirectionPiers("rb4"), {
+      outboundOnly: [],
+      inboundOnly: [],
+    })
+  })
+
+  it("points the arrows by a one-way pier the one way, and drops two-way ones there", () => {
+    const route: LngLat[] = [
+      [-0.14, 51.5],
+      [-0.1, 51.5],
+    ]
+    const pierAt: LngLat = [-0.12, 51.5]
+    const eastbound = routeArrowPoints(route, undefined, {
+      oneWayPiers: [{ coord: pierAt, direction: 1 }],
+    })
+    const oneWay = eastbound.filter((point) => point.oneWay)
+    assert.equal(oneWay.length, 2)
+    for (const point of oneWay) assert.ok(Math.abs(point.rotate) < 1)
+    for (const point of eastbound.filter((p) => !p.oneWay)) {
+      assert.ok(metres(point.coordinate, pierAt) > 250)
+    }
+    const westbound = routeArrowPoints(route, undefined, {
+      oneWayPiers: [{ coord: pierAt, direction: -1 }],
+    }).filter((point) => point.oneWay)
+    for (const point of westbound) {
+      assert.ok(Math.abs(Math.abs(point.rotate) - 180) < 1)
+    }
+  })
+
+  it("interleaves two routes' arrows on a shared centreline, wherever each starts", () => {
+    const grid: LngLat[] = [
+      [-0.16, 51.5],
+      [-0.08, 51.5],
+    ]
+    // Different start and end piers, and a small bend into a pier on one.
+    const long: LngLat[] = [
+      [-0.15, 51.5],
+      [-0.09, 51.5],
+    ]
+    const short: LngLat[] = [
+      [-0.1333, 51.5],
+      [-0.125, 51.5003],
+      [-0.1, 51.5],
+    ]
+    const a = routeArrowPoints(long, undefined, { grid })
+    const b = routeArrowPoints(short, undefined, { grid, phase: 0.5 })
+    assert.ok(a.length > 5 && b.length > 3)
+    for (const point of b) {
+      const nearest = Math.min(
+        ...a.map((other) => metres(other.coordinate, point.coordinate))
+      )
+      assert.ok(nearest > 100, "never on top of the other route's arrow")
+    }
+    for (const point of [...a, ...b]) assert.ok(Math.abs(point.rotate) < 5)
   })
 })
