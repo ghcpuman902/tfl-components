@@ -819,21 +819,34 @@ html.board-glance .board-glance {
 }
 
 /*
- * Search view and Customise editor maps: MapLibre's zoom control and
- * attribution ship rounded; square them there, like those maps' own corners.
- * Every other map keeps MapLibre's rounding (DROP SQUARE).
+ * Search view and Customise editor maps: MapLibre's zoom control ships
+ * rounded; square it there, like those maps' own corners. Every other map
+ * keeps MapLibre's rounding (DROP SQUARE).
  */
 [data-search-map] .maplibregl-ctrl-group,
 [data-search-map] .maplibregl-ctrl-group button,
-[data-search-map] .maplibregl-ctrl-attrib,
-[data-search-map] .maplibregl-ctrl-attrib.maplibregl-compact,
-[data-search-map] .maplibregl-ctrl-attrib-button,
 [data-customise-editor-map] .maplibregl-ctrl-group,
-[data-customise-editor-map] .maplibregl-ctrl-group button,
-[data-customise-editor-map] .maplibregl-ctrl-attrib,
-[data-customise-editor-map] .maplibregl-ctrl-attrib.maplibregl-compact,
-[data-customise-editor-map] .maplibregl-ctrl-attrib-button {
+[data-customise-editor-map] .maplibregl-ctrl-group button {
   border-radius: 0 !important;
+}
+
+/*
+ * Map credits on every map: a pill with fully rounded ends when open, a
+ * circle around the (i) when collapsed. When the credits wrap on a narrow
+ * map, the text keeps clear of the rounded ends and the (i) stays centred.
+ */
+.maplibregl-ctrl-attrib.maplibregl-compact,
+.maplibregl-ctrl-attrib.maplibregl-compact-show,
+.maplibregl-ctrl-attrib-button {
+  border-radius: 9999px !important;
+}
+.maplibregl-ctrl-bottom-right > .maplibregl-ctrl-attrib.maplibregl-compact-show,
+.maplibregl-ctrl-top-right > .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  padding-left: 12px;
+}
+.maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 /* MapLibre controls follow the theme in dark mode. */
