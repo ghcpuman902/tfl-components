@@ -6,6 +6,7 @@ import { MAP_SEARCH_RADIUS_METERS, TRAFALGAR_SQUARE } from "@/lib/tfl/geo"
 import {
   BROWSE_CAP,
   browseRows,
+  stationsInFrame,
   busStopDots,
   dotKey,
   fitFor,
@@ -92,6 +93,20 @@ describe("search frame", () => {
     const rows = browseRows(kit, london)
     assert.equal(rows.filter((r) => r.kind === "station").length, BROWSE_CAP)
     assert.equal(rows.filter((r) => r.kind === "bus").length, BROWSE_CAP)
+  })
+
+  it("gives the map every station in a wide frame, not only the list cap", () => {
+    const london: Frame = {
+      center: { lat: 51.507, lon: -0.128 },
+      bounds: { west: -0.35, south: 51.4, east: 0.1, north: 51.62 },
+    }
+    const stations = stationsInFrame(kit, london)
+    assert.ok(stations.length > BROWSE_CAP)
+    assert.ok(stations.every((r) => inFrame(r, london)))
+    const listed = new Set(stations.map((r) => r.id))
+    assert.ok(
+      stations.every((r) => !r.hubId || !listed.has(r.hubId))
+    )
   })
 
   it("keeps typed matches in the frame in their ranked order", () => {

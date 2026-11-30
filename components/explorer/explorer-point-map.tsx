@@ -13,6 +13,7 @@ import {
   TRANSIT_GEOMETRY_PUBLIC_ASSETS,
 } from "@/lib/tfl/geography-credits"
 import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
+import { applyBasemapFills } from "@/lib/tfl/basemap-fills"
 import { provideMissingStyleImages } from "@/components/tfl/maps/provide-missing-style-images"
 import { TFL_MODAL_COLOURS } from "@/lib/tfl/brand-colours"
 import {
@@ -34,7 +35,35 @@ import {
   type Disc,
   type Obstacle,
 } from "@/lib/tfl/map-marker-geometry"
+import { stationCircleColors } from "@/lib/tfl/station-circle-paint"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
+import {
+  ROUTE_ARROW_CHEVRONS,
+  ROUTE_ARROW_COLLISION,
+  ROUTE_ARROW_SIZE,
+  routeArrowPoints,
+  RIVER_ROUTE_WIDTH_STOPS,
+  riverParallelOffsetPx,
+  type RiverRouteLine,
+} from "@/lib/tfl/river-route-map"
+import {
+  anchorsFrom,
+  editorLabelAnchorOffsets,
+  estimateLabelBox,
+  fittingAnchors,
+  type LabelAnchor,
+} from "@/lib/tfl/customise-editor-map"
+import {
+  MARKER_SCALE_VAR,
+  MIN_TAP_TARGET_PX,
+  LABEL_RANK_BUS,
+  hitRadiusPx,
+  labelRank,
+  labelZoomCurve,
+  markerScaleAtZoom,
+  thinMarkers,
+  zoomScaledSize,
+} from "@/lib/tfl/map-zoom-scale"
 
 const LONDON_CENTER: [number, number] = [-0.128, 51.508]
 const FALLBACK_ZOOM = 12
@@ -42,6 +71,8 @@ const SELECTED_ZOOM = MAP_SELECTED_ZOOM
 const SEARCH_FIT_MAX_ZOOM = 17
 const SOURCE_ID = "explorer-points"
 const LAYER_ID = "explorer-points-circle"
+/** Invisible circles under the station marks: a 44 px tap target at every zoom. */
+const HIT_LAYER_ID = "explorer-points-hit"
 const LABEL_LAYER_ID = "explorer-points-label"
 const SELECTED_LABEL_LAYER_ID = "explorer-points-label-selected"
 const SEARCH_SOURCE_ID = "explorer-search-circle"
@@ -51,10 +82,28 @@ const BUS_RED = TFL_MODAL_COLOURS.buses.hex
 const BUS_RED_DARK = "#ff4d3d"
 const RAIL_SOURCE_ID = "explorer-rail-lines"
 const RAIL_LAYER_ID = "explorer-rail-lines-core"
+const ROUTE_SOURCE_ID = "explorer-river-routes"
+const ROUTE_SOLID_LAYER_ID = "explorer-river-routes-solid"
+const ROUTE_DASHED_LAYER_ID = "explorer-river-routes-dashed"
+const ROUTE_ARROW_LAYER_ID = "explorer-river-routes-arrows"
 /** The map's bus pin: the registry StopLetterBadge at `sm` (16 px), a little smaller than a station circle. */
 const BUS_PIN_RADIUS = 8
 const BUS_DOTS_SOURCE_ID = "explorer-bus-dots"
 const BUS_DOTS_LAYER_ID = "explorer-bus-dots-circle"
+/**
+ * Bus dot radii, px. Fixed sizes: the station circle is now derived from the
+ * label's x-height (STATION_MARK), so the dots no longer scale off it.
+ * Light: 3 px across at z11 to 4 px at z14.
+ */
+export const BUS_DOT_R_MIN = 1.5
+export const BUS_DOT_R_MAX = 2
+/** Dark bus dot: one step larger (4 to 5 px across) so it reads on the dark base. */
+export const BUS_DOT_R_DARK_MIN = 2
+export const BUS_DOT_R_DARK_MAX = 2.5
+/** Invisible box the size of a station circle: names give way to it. */
+const STATION_COLLISION_IMAGE_ID = "explorer-station-collision"
+const STATION_COLLISION_LAYER_ID = "explorer-points-collision"
+const THINNED_STATE = "thinned"
 const CYCLE_MARKER_SIZE = 32
 const CYCLE_SELECTED_SIZE = 44
 const MARKER_Z_SELECTED = "4"
@@ -109,6 +158,47 @@ type ExplorerPointMapProps = {
   pinMinZoom?: number
   /** Bus pins that stay pins below `pinMinZoom` (the typed search's results). */
   alwaysPinIds?: ReadonlySet<string>
+  /**
+   * Once points with coordinates are ready, fit the camera to all of them
+   * (no animation). Used by short Customise editor maps. Read when points change.
+   */
+  fitToPoints?: boolean
+  /**
+   * Fit the camera to this box (no animation) instead of every point.
+   * Used by the River editor so the default view stays on the central Thames.
+   */
+  fitBounds?: { west: number; east: number; south: number; north: number }
+  /** Padding passed to fitBounds when `fitToPoints` or `fitBounds` is on. */
+  fitPadding?:
+    number | { top: number; right: number; bottom: number; left: number }
+  /**
+   * Fill for station-style circles on this map only. The River editor passes
+   * the London River Services hex so piers are not tube-station black/white.
+   */
+  stationCircleFill?: string
+  /**
+   * Optional route polylines drawn under the markers. The River editor passes
+   * one line per service; other maps omit this, so they stay unchanged.
+   */
+  routeLines?: readonly RiverRouteLine[]
+  /** Label drawn on the map instead of `point.name`. */
+  pointLabel?: (point: ExplorerPoint) => string
+  /**
+   * Name priority on this map instead of the default (lower places first).
+   * The River editor ranks termini and busier piers first.
+   */
+  pointLabelRank?: (point: ExplorerPoint) => number | undefined
+  /**
+   * Hide labels that would clip at the viewport edge, and let them flip around
+   * the marker. Off on the search map so that view stays as approved.
+   * Read once at mount.
+   */
+  symbolAvoidEdges?: boolean
+  /**
+   * Start MapLibre's compact attribution as the (i) button, still openable.
+   * The default compact control begins expanded. Read once at mount.
+   */
+  collapseAttribution?: boolean
 }
 
 export type MapView = {
@@ -142,6 +232,14 @@ type PointFeatureProperties = {
   marker: "bus" | "cycle" | "station"
   stopLetter: string
   bearing?: number
+  /** Editor maps only: the side towards the frame's centre, tried first. */
+  anchor?: string
+  /** Editor maps only: which sides fit inside the frame (see applyEditorLabelPlacement). */
+  anchorKey?: string
+  /** Lower places first when names collide (labelRank). */
+  labelRank: number
+  /** A cycle dock thinned out of a crowded zoomed-out view: no name either. */
+  thinned?: boolean
 }
 
 const prefersReducedMotion = (): boolean => {
@@ -269,26 +367,54 @@ const STATION_MARK = stationMarkerGeometry(STATION_LABEL_PX)
 const STATION_MARK_SELECTED = stationMarkerGeometry(STATION_LABEL_SELECTED_PX)
 
 /**
- * Tube interchange circle: white with a black ring in both themes, ring and
- * diameter derived from the label's x-height (lib/tfl/map-marker-geometry.ts).
+ * Tube interchange circle. Light: white disc, black ring. Dark: black disc,
+ * white ring, matching TfL Go. Ring and diameter come from the label's
+ * x-height (lib/tfl/map-marker-geometry.ts) and do not change with theme.
  */
-const stationCirclePaint = () =>
-  ({
-    "circle-radius": [
-      "case",
-      ["boolean", ["get", "selected"], false],
-      STATION_MARK_SELECTED.circleRadius,
-      STATION_MARK.circleRadius,
-    ],
-    "circle-color": "#ffffff",
-    "circle-stroke-width": [
-      "case",
-      ["boolean", ["get", "selected"], false],
-      STATION_MARK_SELECTED.ring,
-      STATION_MARK.ring,
-    ],
-    "circle-stroke-color": "#000000",
-  }) as maplibregl.CircleLayerSpecification["paint"]
+const stationCirclePaint = (
+  dark: boolean,
+  fillOverride?: string,
+  zoomScaled = false
+) => {
+  const { fill, stroke } = stationCircleColors(dark)
+  const radius = [
+    "case",
+    ["boolean", ["get", "selected"], false],
+    STATION_MARK_SELECTED.circleRadius,
+    STATION_MARK.circleRadius,
+  ]
+  const ring = [
+    "case",
+    ["boolean", ["get", "selected"], false],
+    STATION_MARK_SELECTED.ring,
+    STATION_MARK.ring,
+  ]
+  // Zoomed out, radius and ring shrink together (the 1:6 ratio holds), then
+  // stop at the curve's floor (lib/tfl/map-zoom-scale.ts).
+  return {
+    "circle-radius": zoomScaled ? zoomScaledSize(radius) : radius,
+    "circle-color": fillOverride ?? fill,
+    "circle-stroke-width": zoomScaled ? zoomScaledSize(ring) : ring,
+    "circle-stroke-color": fillOverride ? "#ffffff" : stroke,
+  } as maplibregl.CircleLayerSpecification["paint"]
+}
+
+/** Station marks: zoom-scaled unless the map paints its own circle fill (River piers stay as approved). */
+const stationMarksZoomScaled = (stationFill?: string) =>
+  stationFill === undefined
+
+/**
+ * Which labels win when they would overlap: lower keys place first.
+ * Stations first, interchanges before single-line stations (more lines and
+ * modes rank higher), then cycle docks, then bus stops. The selected label has
+ * its own layer and ignores collisions.
+ */
+
+const LABEL_SORT_KEY = [
+  "coalesce",
+  ["get", "labelRank"],
+  LABEL_RANK_BUS,
+] as unknown as maplibregl.ExpressionSpecification
 
 const stationLabelPaint = (dark: boolean) =>
   ({
@@ -297,31 +423,115 @@ const stationLabelPaint = (dark: boolean) =>
     "text-halo-width": 1.6,
   }) as maplibregl.SymbolLayerSpecification["paint"]
 
+/** Name offset from its mark's centre, ems, by marker kind. */
+const LABEL_OFFSET_EM = {
+  station: 1.15,
+  bus: 1.5,
+  cycle: 1.55,
+  cycleSelected: 2.05,
+} as const
+
+const IS_SELECTED_CYCLE: maplibregl.ExpressionSpecification = [
+  "all",
+  ["==", ["get", "marker"], "cycle"],
+  ["boolean", ["get", "selected"], false],
+]
+
+/**
+ * Editor maps: the inward side first (so a name stays on the short frame),
+ * then every other side, so a name that meets another name moves before it
+ * hides. Offsets follow the marker kind, as `text-radial-offset` does.
+ */
+const editorAnchorOffsets = (): maplibregl.ExpressionSpecification => {
+  const forInward = (inward: LabelAnchor) => [
+    "case",
+    IS_SELECTED_CYCLE,
+    [
+      "literal",
+      editorLabelAnchorOffsets(
+        anchorsFrom(inward),
+        LABEL_OFFSET_EM.cycleSelected
+      ),
+    ],
+    ["==", ["get", "marker"], "cycle"],
+    [
+      "literal",
+      editorLabelAnchorOffsets(anchorsFrom(inward), LABEL_OFFSET_EM.cycle),
+    ],
+    ["==", ["get", "marker"], "bus"],
+    [
+      "literal",
+      editorLabelAnchorOffsets(anchorsFrom(inward), LABEL_OFFSET_EM.bus),
+    ],
+    [
+      "literal",
+      editorLabelAnchorOffsets(anchorsFrom(inward), LABEL_OFFSET_EM.station),
+    ],
+  ]
+  return [
+    "match",
+    ["coalesce", ["get", "anchor"], "top"],
+    "left",
+    forInward("left"),
+    "right",
+    forInward("right"),
+    "bottom",
+    forInward("bottom"),
+    forInward("top"),
+  ] as unknown as maplibregl.ExpressionSpecification
+}
+
+/** Names shrink with their marks down to LABEL_MIN_PX, never smaller. */
+const LABEL_CURVE = labelZoomCurve(STATION_LABEL_PX)
+
 const labelLayout = (
-  selected: boolean
+  selected: boolean,
+  avoidEdges = false,
+  zoomScaled = false
 ): maplibregl.SymbolLayerSpecification["layout"] => ({
   "text-field": ["coalesce", ["get", "name"], ""],
   "text-font": ["Noto Sans Regular"],
-  "text-size": selected ? STATION_LABEL_SELECTED_PX : STATION_LABEL_PX,
-  // Prefer below the pin; flip above when the bottom strip / other labels collide.
-  "text-variable-anchor": ["top", "bottom"],
-  "text-radial-offset": [
-    "case",
-    [
-      "all",
-      ["==", ["get", "marker"], "cycle"],
-      ["boolean", ["get", "selected"], false],
-    ],
-    2.05,
-    ["==", ["get", "marker"], "cycle"],
-    1.55,
-    ["==", ["get", "marker"], "bus"],
-    1.5,
-    1.15,
-  ],
+  "text-size": zoomScaled
+    ? (zoomScaledSize(
+        selected ? STATION_LABEL_SELECTED_PX : STATION_LABEL_PX,
+        LABEL_CURVE
+      ) as maplibregl.ExpressionSpecification)
+    : selected
+      ? STATION_LABEL_SELECTED_PX
+      : STATION_LABEL_PX,
+  ...(selected ? {} : { "symbol-sort-key": LABEL_SORT_KEY }),
+  // Below the mark first, then above, left, right and the corners: a name hides only
+  // when every side meets another name or a station circle.
+  ...(avoidEdges
+    ? {
+        "text-variable-anchor-offset": editorAnchorOffsets(),
+        "symbol-avoid-edges": true,
+      }
+    : {
+        "text-variable-anchor": [
+          "top",
+          "bottom",
+          "left",
+          "right",
+          "top-left",
+          "top-right",
+          "bottom-left",
+          "bottom-right",
+        ] as LabelAnchor[],
+        "text-radial-offset": [
+          "case",
+          IS_SELECTED_CYCLE,
+          LABEL_OFFSET_EM.cycleSelected,
+          ["==", ["get", "marker"], "cycle"],
+          LABEL_OFFSET_EM.cycle,
+          ["==", ["get", "marker"], "bus"],
+          LABEL_OFFSET_EM.bus,
+          LABEL_OFFSET_EM.station,
+        ] as maplibregl.ExpressionSpecification,
+      }),
   "text-justify": "auto",
   "text-max-width": 8,
-  "text-padding": 2,
+  "text-padding": 1,
   "text-optional": !selected,
   "text-allow-overlap": selected,
   "text-ignore-placement": selected,
@@ -349,11 +559,24 @@ const STATION_ONLY: maplibregl.FilterSpecification = [
   "station",
 ]
 
+/** A transparent square the size of an unselected station circle. */
+const addStationCollisionImage = (map: maplibregl.Map) => {
+  if (map.hasImage(STATION_COLLISION_IMAGE_ID)) return
+  const px = Math.ceil(STATION_MARK.outerRadius * 2)
+  map.addImage(STATION_COLLISION_IMAGE_ID, {
+    width: px,
+    height: px,
+    data: new Uint8Array(px * px * 4),
+  })
+}
+
 const addExplorerLayers = (
   map: maplibregl.Map,
   dark: boolean,
   busLabels = true,
-  pinMinZoom?: number
+  pinMinZoom?: number,
+  avoidEdges = false,
+  stationFill?: string
 ) => {
   if (!map.getSource(SEARCH_SOURCE_ID)) {
     map.addSource(SEARCH_SOURCE_ID, {
@@ -365,6 +588,8 @@ const addExplorerLayers = (
     map.addSource(SOURCE_ID, {
       type: "geojson",
       data: emptyCollection,
+      // String ids as feature ids, so a thinned dock's name can be hidden by state.
+      promoteId: "id",
     })
   }
 
@@ -393,19 +618,55 @@ const addExplorerLayers = (
     })
   }
   if (pinMinZoom !== undefined && !map.getLayer(BUS_DOTS_LAYER_ID)) {
+    // Every stop in view, one plain dot each at its real position. Added
+    // before the station circles and names, so they always draw on top.
     map.addLayer({
       id: BUS_DOTS_LAYER_ID,
       type: "circle",
       source: BUS_DOTS_SOURCE_ID,
       maxzoom: pinMinZoom,
       paint: {
-        // Diameter 3 px at z11 to 4 px at z14 on light; 4 to 5 px on dark, brighter, with a thin light halo.
+        // Scales with zoom from z14 down to z11, then holds (BUS_DOT_R_*);
+        // dark is larger and brighter with a thin light halo.
         "circle-radius": dark
-          ? ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 2.5]
-          : ["interpolate", ["linear"], ["zoom"], 11, 1.5, 14, 2],
+          ? [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              11,
+              BUS_DOT_R_DARK_MIN,
+              14,
+              BUS_DOT_R_DARK_MAX,
+            ]
+          : [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              11,
+              BUS_DOT_R_MIN,
+              14,
+              BUS_DOT_R_MAX,
+            ],
         "circle-color": dark ? BUS_RED_DARK : BUS_RED,
         "circle-stroke-width": dark ? 0.75 : 0.5,
         "circle-stroke-color": dark ? "rgba(255,255,255,0.6)" : "#ffffff",
+      },
+    })
+  }
+
+  const zoomScaled = stationMarksZoomScaled(stationFill)
+
+  if (!map.getLayer(HIT_LAYER_ID)) {
+    map.addLayer({
+      id: HIT_LAYER_ID,
+      type: "circle",
+      source: SOURCE_ID,
+      filter: STATION_ONLY,
+      paint: {
+        "circle-radius": hitRadiusPx(STATION_MARK_SELECTED.outerRadius),
+        "circle-color": "#000000",
+        "circle-opacity": 0,
+        "circle-stroke-width": 0,
       },
     })
   }
@@ -416,7 +677,7 @@ const addExplorerLayers = (
       type: "circle",
       source: SOURCE_ID,
       filter: ["==", ["get", "marker"], "station"],
-      paint: stationCirclePaint(),
+      paint: stationCirclePaint(dark, stationFill, zoomScaled),
       layout: {
         "circle-sort-key": [
           "case",
@@ -436,8 +697,17 @@ const addExplorerLayers = (
       filter: busLabels
         ? ["!", ["boolean", ["get", "selected"], false]]
         : ["all", STATION_ONLY, ["!", ["boolean", ["get", "selected"], false]]],
-      layout: labelLayout(false),
-      paint: stationLabelPaint(dark),
+      layout: labelLayout(false, avoidEdges, zoomScaled),
+      paint: {
+        ...stationLabelPaint(dark),
+        // A dock thinned out of a crowded view takes its name with it.
+        "text-opacity": [
+          "case",
+          ["boolean", ["feature-state", THINNED_STATE], false],
+          0,
+          1,
+        ],
+      },
     })
   }
 
@@ -449,29 +719,90 @@ const addExplorerLayers = (
       filter: busLabels
         ? ["boolean", ["get", "selected"], false]
         : ["all", STATION_ONLY, ["boolean", ["get", "selected"], false]],
-      layout: labelLayout(true),
+      layout: labelLayout(true, avoidEdges, zoomScaled),
       paint: {
         ...stationLabelPaint(dark),
         "text-halo-width": 2,
       },
     })
   }
+
+  // Top layer, so it places first: an invisible box over every station circle
+  // that is always placed and blocks what comes after it, so another stop's
+  // name never covers a station. River piers keep their look.
+  if (zoomScaled && !map.getLayer(STATION_COLLISION_LAYER_ID)) {
+    addStationCollisionImage(map)
+    map.addLayer({
+      id: STATION_COLLISION_LAYER_ID,
+      type: "symbol",
+      source: SOURCE_ID,
+      filter: STATION_ONLY,
+      layout: {
+        "icon-image": STATION_COLLISION_IMAGE_ID,
+        "icon-size": zoomScaledSize([
+          "case",
+          ["boolean", ["get", "selected"], false],
+          STATION_MARK_SELECTED.outerRadius / STATION_MARK.outerRadius,
+          1,
+        ]) as maplibregl.ExpressionSpecification,
+        "icon-padding": 0,
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": false,
+      },
+      paint: { "icon-opacity": 0 },
+    })
+  }
+}
+
+/**
+ * One tap, one point: the station whose centre is nearest the tap among the
+ * 44 px hit circles under it, else a placed name label. Hidden labels are not
+ * placed, so they take no taps.
+ */
+const pointIdAtTap = (
+  map: maplibregl.Map,
+  at: maplibregl.Point
+): string | undefined => {
+  const layers = [HIT_LAYER_ID, SELECTED_LABEL_LAYER_ID, LABEL_LAYER_ID].filter(
+    (id) => map.getLayer(id)
+  )
+  if (layers.length === 0) return undefined
+  const features = map.queryRenderedFeatures(at, { layers })
+  let nearest: { id: string; d: number } | undefined
+  const live = features.filter((feature) => !feature.state?.[THINNED_STATE])
+  for (const feature of live) {
+    if (feature.layer.id !== HIT_LAYER_ID) continue
+    if (feature.geometry.type !== "Point") continue
+    const id = feature.properties?.id as string | undefined
+    if (!id) continue
+    const [lon, lat] = feature.geometry.coordinates as [number, number]
+    const centre = map.project([lon, lat])
+    const d = Math.hypot(centre.x - at.x, centre.y - at.y)
+    if (!nearest || d < nearest.d) nearest = { id, d }
+  }
+  if (nearest) return nearest.id
+  return live.find((feature) => feature.properties?.id)?.properties?.id as
+    string | undefined
 }
 
 const selectPointFromEvent = (
-  event: maplibregl.MapLayerMouseEvent,
+  event: maplibregl.MapMouseEvent,
   points: readonly ExplorerPoint[],
   onSelect: (point: ExplorerPoint) => void
 ) => {
-  const id = event.features?.[0]?.properties?.id as string | undefined
-  if (!id) return
+  const id = pointIdAtTap(event.target, event.point)
+  if (!id) return false
   const point = points.find((entry) => entry.id === id)
-  if (point) onSelect(point)
+  if (!point) return false
+  onSelect(point)
+  return true
 }
 
 const toExplorerGeojson = (
   points: readonly ExplorerPoint[],
-  selectedId?: string | null
+  selectedId?: string | null,
+  pointLabel?: (point: ExplorerPoint) => string,
+  pointLabelRank?: (point: ExplorerPoint) => number | undefined
 ) => ({
   type: "FeatureCollection" as const,
   features: points
@@ -481,12 +812,14 @@ const toExplorerGeojson = (
     .map((point) => {
       const bus = isBusPoint(point)
       const cycle = isCyclePoint(point)
+      const marker = bus ? "bus" : cycle ? "cycle" : "station"
       const properties: PointFeatureProperties = {
         id: point.id,
-        name: point.name,
+        name: pointLabel ? pointLabel(point) : point.name,
         selected: point.id === selectedId,
-        marker: bus ? "bus" : cycle ? "cycle" : "station",
+        marker,
         stopLetter: bus ? (point.stopLetter ?? "") : "",
+        labelRank: pointLabelRank?.(point) ?? labelRank({ ...point, marker }),
       }
       if (bus && point.compassBearingDegrees !== undefined) {
         properties.bearing = point.compassBearingDegrees
@@ -502,6 +835,19 @@ const toExplorerGeojson = (
       }
     }),
 })
+
+/**
+ * DOM markers read the zoom scale from one CSS variable on the map container,
+ * so a zoom writes one style, and only when the quantised step changes.
+ */
+const applyMarkerScale = (map: maplibregl.Map, container: HTMLElement) => {
+  const next = String(markerScaleAtZoom(map.getZoom()))
+  if (container.style.getPropertyValue(MARKER_SCALE_VAR) === next) return
+  container.style.setProperty(MARKER_SCALE_VAR, next)
+}
+
+/** Inline style for the drawn part of a DOM marker: scaled about its centre, taps ignored (the hit box is its unscaled parent). */
+const SCALED_MARK_STYLE = `transform: scale(var(${MARKER_SCALE_VAR}, 1)); transform-origin: center;`
 
 /** React roots of the bus pins' StopLetterBadges, unmounted when the marker goes. */
 const busPinRoots = new WeakMap<HTMLElement, Root>()
@@ -543,13 +889,14 @@ const spreadBusPins = (
   points: readonly ExplorerPoint[]
 ) => {
   const discs: Disc[] = []
+  const scale = markerScaleAtZoom(map.getZoom())
   for (const [id, marker] of markers) {
     if (marker.getElement().style.display === "none") {
       marker.setOffset([0, 0])
       continue
     }
     const at = map.project(marker.getLngLat())
-    discs.push({ id, x: at.x, y: at.y, r: BUS_PIN_RADIUS })
+    discs.push({ id, x: at.x, y: at.y, r: BUS_PIN_RADIUS * scale })
   }
   if (discs.length === 0) return
   const obstacles: Obstacle[] = []
@@ -557,8 +904,16 @@ const spreadBusPins = (
     if (isBusPoint(point) || isCyclePoint(point)) continue
     if (typeof point.lat !== "number" || typeof point.lon !== "number") continue
     const at = map.project([point.lon, point.lat])
-    obstacles.push({ kind: "circle", x: at.x, y: at.y, r: STATION_MARK.outerRadius })
-    if (point.name) obstacles.push(stationLabelBox(at.x, at.y, point.name, STATION_LABEL_PX))
+    obstacles.push({
+      kind: "circle",
+      x: at.x,
+      y: at.y,
+      r: STATION_MARK.outerRadius * scale,
+    })
+    if (point.name)
+      obstacles.push(
+        stationLabelBox(at.x, at.y, point.name, STATION_LABEL_PX * scale)
+      )
   }
   const offsets = spreadDiscs(discs, obstacles)
   for (const [id, { dx, dy }] of offsets) markers.get(id)?.setOffset([dx, dy])
@@ -571,8 +926,17 @@ const createBusStopMarkerElement = (
 ): HTMLButtonElement => {
   const button = document.createElement("button")
   button.type = "button"
+  // The button is the unscaled 44 px tap target; the pin and arrow inside it
+  // keep their 36 px box and shrink with zoom.
   button.className =
-    "relative flex size-9 cursor-pointer items-center justify-center overflow-visible border-0 bg-transparent p-0"
+    "relative flex cursor-pointer items-center justify-center overflow-visible border-0 bg-transparent p-0"
+  button.style.width = `${MIN_TAP_TARGET_PX}px`
+  button.style.height = `${MIN_TAP_TARGET_PX}px`
+  const mark = document.createElement("span")
+  mark.className =
+    "pointer-events-none relative flex size-9 items-center justify-center overflow-visible"
+  mark.setAttribute("style", SCALED_MARK_STYLE)
+  button.append(mark)
   const letter = point.stopLetter ?? ""
   button.setAttribute(
     "aria-label",
@@ -600,19 +964,22 @@ const createBusStopMarkerElement = (
         <g stroke="${BUS_RED}" stroke-width="2">${LUCIDE_MARS_ARROW_PATHS}</g>
       </g>
     `
-    button.append(svg)
+    mark.append(svg)
   }
 
   // The registry StopLetterBadge (always a true circle), not a DOM copy of it.
   const pin = document.createElement("span")
   pin.className = "relative z-1 inline-flex"
-  button.append(pin)
+  mark.append(pin)
   const root = createRoot(pin)
   root.render(
     <StopLetterBadge
       letter={letter}
       size="sm"
-      className={cn("shadow-[0_0_0_1.5px_white]", selected && "ring-2 ring-foreground")}
+      className={cn(
+        "shadow-[0_0_0_1.5px_white]",
+        selected && "ring-2 ring-foreground"
+      )}
     />
   )
   busPinRoots.set(button, root)
@@ -633,7 +1000,9 @@ let railLinesLoad: Promise<RailLines | null> | undefined
 const fetchLines = (url: string): Promise<RailLines["features"]> =>
   fetch(url)
     .then((res) => (res.ok ? res.json() : null))
-    .then((bundle: { lines?: RailLines } | null) => bundle?.lines?.features ?? [])
+    .then(
+      (bundle: { lines?: RailLines } | null) => bundle?.lines?.features ?? []
+    )
 
 /**
  * Every rail mode's centreline, bottom to top in TRANSIT_GEOMETRY_PUBLIC_ASSETS order.
@@ -698,21 +1067,273 @@ const addRailLines = (
   )
 }
 
+/** Halo behind arrows and labels, so they read on the route line. */
+const routeArrowHalo = (dark: boolean) => (dark ? "#111827" : "#ffffff")
+
+const routeArrowImageId = (color: string, dark: boolean, oneWay = false) =>
+  `river-route-arrow${oneWay ? "-one-way" : ""}-${dark ? "dark" : "light"}-${color}`
+
+/** Route line width by zoom, from the shared river width stops. */
+const ROUTE_LINE_WIDTH: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flat(),
+] as unknown as maplibregl.ExpressionSpecification
+
+/**
+ * Screen-space parallel offset for routes that share the river centreline:
+ * `side` (-1, 0 or 1) times half a line plus half the gap at each width stop,
+ * so two routes run side by side with an even gap and never overlap.
+ */
+const ROUTE_LINE_OFFSET: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flatMap(([zoom, width]) => [
+    zoom,
+    ["*", ["get", "side"], riverParallelOffsetPx(width)],
+  ]),
+] as unknown as maplibregl.ExpressionSpecification
+
+/** The same offset for arrows, which MapLibre turns with the icon (+y is right of travel). */
+const ROUTE_ARROW_OFFSET: maplibregl.ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  ...RIVER_ROUTE_WIDTH_STOPS.flatMap(([zoom, width]) => [
+    zoom,
+    [
+      "case",
+      ["<", ["get", "side"], 0],
+      ["literal", [0, -riverParallelOffsetPx(width)]],
+      [">", ["get", "side"], 0],
+      ["literal", [0, riverParallelOffsetPx(width)]],
+      ["literal", [0, 0]],
+    ],
+  ]),
+] as unknown as maplibregl.ExpressionSpecification
+
+const ROUTE_ARROW_RATIO = 2
+
+/**
+ * One route arrow: two small chevrons along +x, one pointing back and one
+ * forward (ROUTE_ARROW_CHEVRONS), so every arrow reads as two-way travel.
+ * `oneWay` draws one forward chevron, for piers served in one direction only.
+ * In `color`, with a halo so it reads on the route line.
+ */
+const addRouteArrowImage = (
+  map: maplibregl.Map,
+  color: string,
+  dark: boolean,
+  oneWay = false
+) => {
+  const id = routeArrowImageId(color, dark, oneWay)
+  if (map.hasImage(id) || typeof document === "undefined") return
+  const { width, height } = ROUTE_ARROW_SIZE
+  const canvas = document.createElement("canvas")
+  canvas.width = width * ROUTE_ARROW_RATIO
+  canvas.height = height * ROUTE_ARROW_RATIO
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return
+  ctx.scale(ROUTE_ARROW_RATIO, ROUTE_ARROW_RATIO)
+  ctx.lineCap = "round"
+  ctx.lineJoin = "round"
+  const chevrons = () => {
+    // A one-way arrow is a single forward chevron in the middle.
+    const marks = oneWay
+      ? [{ tipX: width / 2 + 1.75, direction: 1 }]
+      : ROUTE_ARROW_CHEVRONS
+    for (const { tipX, direction } of marks) {
+      ctx.beginPath()
+      ctx.moveTo(tipX - direction * 3.5, height / 2 - 3)
+      ctx.lineTo(tipX, height / 2)
+      ctx.lineTo(tipX - direction * 3.5, height / 2 + 3)
+      ctx.stroke()
+    }
+  }
+  ctx.strokeStyle = routeArrowHalo(dark)
+  ctx.lineWidth = 4
+  chevrons()
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1.75
+  chevrons()
+  map.addImage(id, ctx.getImageData(0, 0, canvas.width, canvas.height), {
+    pixelRatio: ROUTE_ARROW_RATIO,
+  })
+}
+
+const routeLinesData = (lines: readonly RiverRouteLine[], dark: boolean) => ({
+  type: "FeatureCollection" as const,
+  features: lines.flatMap((line) => {
+    const color = mapLineColorForBasemap(line.color, dark)
+    const route = {
+      type: "Feature" as const,
+      properties: {
+        id: line.id,
+        kind: "line",
+        color,
+        dash: line.dashed ? "yes" : "no",
+        side: line.side ?? 0,
+      },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: line.coordinates.map((point) => [point[0], point[1]]),
+      },
+    }
+    if (line.arrows === false) return [route]
+    const arrows = routeArrowPoints(line.coordinates, undefined, {
+      phase: line.arrowPhase,
+      grid: line.arrowGrid,
+      oneWayPiers: line.oneWayPiers,
+    }).map((point) => ({
+      type: "Feature" as const,
+      properties: {
+        id: line.id,
+        kind: "arrow",
+        color,
+        oneWay: point.oneWay === true,
+        arrow: routeArrowImageId(color, dark, point.oneWay === true),
+        rotate: point.rotate,
+        level: point.level,
+        dash: "no",
+        side: line.side ?? 0,
+      },
+      geometry: {
+        type: "Point" as const,
+        coordinates: [point.coordinate[0], point.coordinate[1]],
+      },
+    }))
+    return [route, ...arrows]
+  }),
+})
+
+/**
+ * Zooms at which one more arrow level shows (ROUTE_ARROW_STEP_METERS doubles
+ * per level): every 8th arrow below zoom 11, then every 4th, every 2nd, and
+ * all of them from zoom 13, about 55 to 110 px apart on screen.
+ */
+const ROUTE_ARROW_LEVEL_ZOOMS = [11, 12, 13] as const
+
+const routeArrowImageByZoom = (): maplibregl.ExpressionSpecification => {
+  const atLevel = (min: number) => [
+    "case",
+    [">=", ["get", "level"], min],
+    ["get", "arrow"],
+    "",
+  ]
+  const top = ROUTE_ARROW_LEVEL_ZOOMS.length
+  return [
+    "step",
+    ["zoom"],
+    atLevel(top),
+    ...ROUTE_ARROW_LEVEL_ZOOMS.flatMap((zoom, i) => [
+      zoom,
+      atLevel(top - 1 - i),
+    ]),
+  ] as unknown as maplibregl.ExpressionSpecification
+}
+
+const IS_ROUTE_LINE: maplibregl.ExpressionSpecification = [
+  "==",
+  ["get", "kind"],
+  "line",
+]
+
+/**
+ * River route lines and their direction arrows sit under the pier markers.
+ * Arrows draw below the pier circles and names and never block a name.
+ * No-op when the prop is omitted.
+ */
+const syncRouteLines = (
+  map: maplibregl.Map,
+  lines: readonly RiverRouteLine[] | undefined,
+  dark: boolean
+) => {
+  if (lines === undefined && !map.getSource(ROUTE_SOURCE_ID)) return
+  const data = routeLinesData(lines ?? [], dark)
+  for (const feature of data.features) {
+    if (feature.properties.kind === "arrow") {
+      addRouteArrowImage(
+        map,
+        feature.properties.color,
+        dark,
+        "oneWay" in feature.properties && feature.properties.oneWay === true
+      )
+    }
+  }
+  if (!map.getSource(ROUTE_SOURCE_ID)) {
+    map.addSource(ROUTE_SOURCE_ID, {
+      type: "geojson",
+      data: data as unknown as GeoJSON.FeatureCollection,
+    })
+    const before = map.getLayer(LAYER_ID) ? LAYER_ID : undefined
+    map.addLayer(
+      {
+        id: ROUTE_SOLID_LAYER_ID,
+        type: "line",
+        source: ROUTE_SOURCE_ID,
+        filter: ["all", IS_ROUTE_LINE, ["==", ["get", "dash"], "no"]],
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ROUTE_LINE_WIDTH,
+          "line-offset": ROUTE_LINE_OFFSET,
+        },
+      },
+      before
+    )
+    map.addLayer(
+      {
+        id: ROUTE_DASHED_LAYER_ID,
+        type: "line",
+        source: ROUTE_SOURCE_ID,
+        filter: ["all", IS_ROUTE_LINE, ["==", ["get", "dash"], "yes"]],
+        layout: { "line-join": "round", "line-cap": "butt" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ROUTE_LINE_WIDTH,
+          "line-offset": ROUTE_LINE_OFFSET,
+          "line-dasharray": [2, 1.5],
+        },
+      },
+      before
+    )
+    map.addLayer(
+      {
+        id: ROUTE_ARROW_LAYER_ID,
+        type: "symbol",
+        source: ROUTE_SOURCE_ID,
+        filter: ["==", ["get", "kind"], "arrow"],
+        layout: {
+          // Further out, only higher arrow levels show, so the arrows keep
+          // about the same gap on screen at every zoom.
+          "icon-image": routeArrowImageByZoom(),
+          "icon-rotate": ["get", "rotate"],
+          "icon-offset": ROUTE_ARROW_OFFSET,
+          "icon-rotation-alignment": "map",
+          "icon-keep-upright": false,
+          "icon-padding": 2,
+          ...ROUTE_ARROW_COLLISION,
+        },
+      },
+      before
+    )
+    return
+  }
+  const source = map.getSource(ROUTE_SOURCE_ID) as
+    maplibregl.GeoJSONSource | undefined
+  source?.setData(data as unknown as GeoJSON.FeatureCollection)
+}
+
+/** One point per bus stop dot. */
 const busDotsData = (dots: readonly (readonly [number, number])[]) => ({
   type: "FeatureCollection" as const,
-  features:
-    dots.length === 0
-      ? []
-      : [
-          {
-            type: "Feature" as const,
-            properties: {},
-            geometry: {
-              type: "MultiPoint" as const,
-              coordinates: dots.map(([lon, lat]) => [lon, lat]),
-            },
-          },
-        ],
+  features: dots.map(([lon, lat]) => ({
+    type: "Feature" as const,
+    properties: {},
+    geometry: { type: "Point" as const, coordinates: [lon, lat] },
+  })),
 })
 
 const paintBusDots = (
@@ -805,14 +1426,26 @@ const ExplorerCyclePin = ({
   selected: boolean
 }) => {
   const size = selected ? CYCLE_SELECTED_SIZE : CYCLE_MARKER_SIZE
+  const hit = Math.max(size, MIN_TAP_TARGET_PX)
+  // The button keeps a 44 px tap target; only the drawn ring scales with zoom.
   return (
     <button
       type="button"
       aria-label={point.name}
-      className="relative block cursor-pointer border-0 bg-transparent p-0"
-      style={{ width: size, height: size }}
+      className="relative flex cursor-pointer items-center justify-center border-0 bg-transparent p-0"
+      style={{ width: hit, height: hit }}
     >
-      <CycleHireDockMarker dock={toCycleDock(point)} size={size} />
+      <span
+        className="pointer-events-none block"
+        style={{
+          width: size,
+          height: size,
+          transform: `scale(var(${MARKER_SCALE_VAR}, 1))`,
+          transformOrigin: "center",
+        }}
+      >
+        <CycleHireDockMarker dock={toCycleDock(point)} size={size} />
+      </span>
     </button>
   )
 }
@@ -885,6 +1518,60 @@ const syncCycleMarkers = (
 }
 
 /**
+ * Below the working zoom, docks that would collide give way instead of piling
+ * up: the selected dock always shows, then docks in list order (nearest
+ * first), each only where it clears the docks already shown and the station
+ * circles (thinMarkers). A thinned dock hides its pin and its name.
+ */
+const thinCycleMarkers = (
+  map: maplibregl.Map,
+  markers: Map<string, CycleMarkerEntry>,
+  points: readonly ExplorerPoint[],
+  selectedId: string | null | undefined
+) => {
+  if (markers.size === 0) return
+  const scale = markerScaleAtZoom(map.getZoom())
+  let visible: Set<string> | null = null
+  if (scale < 1) {
+    const ranked = []
+    const obstacles = []
+    for (const point of points) {
+      if (typeof point.lat !== "number" || typeof point.lon !== "number")
+        continue
+      const at = map.project([point.lon, point.lat])
+      if (isCyclePoint(point)) {
+        if (!markers.has(point.id)) continue
+        const selected = point.id === selectedId
+        ranked.push({
+          id: point.id,
+          x: at.x,
+          y: at.y,
+          r: ((selected ? CYCLE_SELECTED_SIZE : CYCLE_MARKER_SIZE) / 2) * scale,
+          keep: selected,
+        })
+      } else if (!isBusPoint(point)) {
+        obstacles.push({
+          x: at.x,
+          y: at.y,
+          r: STATION_MARK.outerRadius * scale,
+        })
+      }
+    }
+    visible = thinMarkers(ranked, obstacles)
+  }
+  for (const [id, entry] of markers) {
+    const show = visible === null || visible.has(id)
+    const el = entry.marker.getElement()
+    const display = show ? "" : "none"
+    const changed = el.style.display !== display
+    if (changed) el.style.display = display
+    // Re-set while hidden: a theme swap rebuilds the source and drops state.
+    if ((changed || !show) && map.getSource(SOURCE_ID))
+      map.setFeatureState({ source: SOURCE_ID, id }, { [THINNED_STATE]: !show })
+  }
+}
+
+/**
  * Explorer-owned MapLibre adapter.
  * Station points use circle + name layers. Bus stops use a red letter disc and
  * a Lucide Mars arrow aimed at the stop bearing. Cycle docks use the occupancy
@@ -892,6 +1579,164 @@ const syncCycleMarkers = (
  * always paints. Name labels prefer below, then flip above on collision.
  * Panning does not fetch — Search here asks the parent to query 400m.
  */
+const defaultFitPadding = (width: number, height: number) => ({
+  top: Math.max(28, Math.min(44, Math.round(height * 0.15))),
+  right: Math.max(36, Math.min(72, Math.round(width * 0.2))),
+  bottom: Math.max(28, Math.min(44, Math.round(height * 0.15))),
+  left: Math.max(36, Math.min(72, Math.round(width * 0.2))),
+})
+
+/** A name's offset from its mark, ems, as the label layers place it. */
+const labelOffsetEm = (marker: string, selected: boolean) =>
+  marker === "cycle"
+    ? selected
+      ? LABEL_OFFSET_EM.cycleSelected
+      : LABEL_OFFSET_EM.cycle
+    : marker === "bus"
+      ? LABEL_OFFSET_EM.bus
+      : LABEL_OFFSET_EM.station
+
+const editorAnchorSignature = new WeakMap<maplibregl.Map, string>()
+
+/**
+ * Point labels on a short editor map: each name may take any side of its mark
+ * that stays inside the frame (the inward side first), so a name that meets
+ * another name moves before it hides and never runs off the canvas. A name is
+ * dropped only if its mark itself is off the canvas.
+ */
+const applyEditorLabelPlacement = (
+  collection: ReturnType<typeof toExplorerGeojson>,
+  map: maplibregl.Map
+) => {
+  const width = map.getCanvas().clientWidth
+  const height = map.getCanvas().clientHeight
+  if (width < 2 || height < 2) return collection
+  const choices = new Map<string, { anchors: LabelAnchor[]; em: number }>()
+  const placed = {
+    ...collection,
+    features: collection.features.map((feature) => {
+      const coords = feature.geometry.coordinates
+      const point = map.project([coords[0]!, coords[1]!])
+      const off =
+        point.x < 4 ||
+        point.x > width - 4 ||
+        point.y < 4 ||
+        point.y > height - 4
+      let anchor: LabelAnchor = "top"
+      if (point.x < width * 0.28) anchor = "left"
+      else if (point.x > width * 0.72) anchor = "right"
+      else if (point.y > height * 0.78) anchor = "bottom"
+      else if (point.y < height * 0.22) anchor = "top"
+      const { marker, selected, name } = feature.properties
+      const px = selected ? STATION_LABEL_SELECTED_PX : STATION_LABEL_PX
+      const em = labelOffsetEm(marker, Boolean(selected))
+      const anchors = fittingAnchors(
+        point,
+        { width, height },
+        estimateLabelBox(name, px),
+        em * px,
+        anchor
+      )
+      const anchorKey = `${em}:${anchors.join(",")}`
+      choices.set(anchorKey, { anchors, em })
+      return {
+        ...feature,
+        properties: {
+          ...feature.properties,
+          name: off ? "" : name,
+          anchor,
+          anchorKey,
+        },
+      }
+    }),
+  }
+  const signature = [...choices.keys()].sort().join("|")
+  const current = map.getLayer(LABEL_LAYER_ID)
+    ? map.getLayoutProperty(LABEL_LAYER_ID, "text-variable-anchor-offset")
+    : undefined
+  const keyed =
+    Array.isArray(current) &&
+    JSON.stringify(current[1]) === JSON.stringify(["get", "anchorKey"])
+  if (!keyed || editorAnchorSignature.get(map) !== signature) {
+    editorAnchorSignature.set(map, signature)
+    const cases = [...choices].flatMap(([key, { anchors, em }]) => [
+      key,
+      ["literal", editorLabelAnchorOffsets(anchors, em)],
+    ])
+    const expression = (
+      cases.length > 0
+        ? ["match", ["get", "anchorKey"], ...cases, editorAnchorOffsets()]
+        : editorAnchorOffsets()
+    ) as maplibregl.ExpressionSpecification
+    for (const id of [LABEL_LAYER_ID, SELECTED_LABEL_LAYER_ID]) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, "text-variable-anchor-offset", expression)
+      }
+    }
+  }
+  return placed
+}
+
+const collapseMapAttribution = (map: maplibregl.Map) => {
+  const el = map.getContainer().querySelector(".maplibregl-ctrl-attrib")
+  if (!el) return
+  el.classList.remove("maplibregl-compact-show")
+  el.removeAttribute("open")
+}
+
+const fitMapToBoundsBox = (
+  map: maplibregl.Map,
+  box: { west: number; east: number; south: number; north: number },
+  padding: number | { top: number; right: number; bottom: number; left: number }
+) => {
+  map.fitBounds(
+    [
+      [box.west, box.south],
+      [box.east, box.north],
+    ],
+    { padding, maxZoom: 16, animate: false }
+  )
+}
+
+const fitBoundsSignature = (box: {
+  west: number
+  east: number
+  south: number
+  north: number
+}) => `bounds:${box.west},${box.east},${box.south},${box.north}`
+
+const fitMapToPoints = (
+  map: maplibregl.Map,
+  points: readonly ExplorerPoint[],
+  padding: number | { top: number; right: number; bottom: number; left: number }
+) => {
+  const coords = points.filter(
+    (point): point is ExplorerPoint & { lat: number; lon: number } =>
+      typeof point.lat === "number" && typeof point.lon === "number"
+  )
+  if (coords.length === 0) return
+  const bounds = new maplibregl.LngLatBounds()
+  for (const point of coords) bounds.extend([point.lon, point.lat])
+  if (
+    bounds.getNorth() === bounds.getSouth() ||
+    bounds.getEast() === bounds.getWest()
+  ) {
+    const first = coords[0]!
+    bounds.extend([first.lon + 0.001, first.lat + 0.001])
+    bounds.extend([first.lon - 0.001, first.lat - 0.001])
+  }
+  map.fitBounds(bounds, { padding, maxZoom: 16, animate: false })
+}
+
+const pointsFitSignature = (points: readonly ExplorerPoint[]) =>
+  points
+    .filter(
+      (point) => typeof point.lat === "number" && typeof point.lon === "number"
+    )
+    .map((point) => point.id)
+    .sort()
+    .join(",")
+
 export const ExplorerPointMap = ({
   points,
   selectedId,
@@ -911,9 +1756,20 @@ export const ExplorerPointMap = ({
   railLines = false,
   pinMinZoom,
   alwaysPinIds,
+  fitToPoints = false,
+  fitBounds,
+  fitPadding,
+  pointLabel,
+  pointLabelRank,
+  symbolAvoidEdges = false,
+  collapseAttribution = false,
+  stationCircleFill,
+  routeLines,
 }: ExplorerPointMapProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const stationCircleFillRef = useRef(stationCircleFill)
+  const routeLinesRef = useRef(routeLines)
   const onSelectRef = useRef(onSelect)
   const busStopLabelsRef = useRef(busStopLabels)
   const pinMinZoomRef = useRef(pinMinZoom)
@@ -924,6 +1780,11 @@ export const ExplorerPointMap = ({
   const onViewChangeRef = useRef(onViewChange)
   const pointsRef = useRef(points)
   const selectedIdRef = useRef(selectedId)
+  const pointLabelRef = useRef(pointLabel)
+  const symbolAvoidEdgesRef = useRef(symbolAvoidEdges)
+  const collapseAttributionRef = useRef(collapseAttribution)
+  const [mapEpoch, setMapEpoch] = useState(0)
+  const lastFitSignatureRef = useRef("")
   const geojsonRef = useRef<ReturnType<typeof toExplorerGeojson> | null>(null)
   const busMarkersRef = useRef(new Map<string, maplibregl.Marker>())
   const cycleMarkersRef = useRef(new Map<string, CycleMarkerEntry>())
@@ -980,9 +1841,27 @@ export const ExplorerPointMap = ({
     searchRadiusRef.current = searchRadiusMeters
   }, [searchRadiusMeters])
 
+  useEffect(() => {
+    pointLabelRef.current = pointLabel
+  }, [pointLabel])
+
+  useEffect(() => {
+    stationCircleFillRef.current = stationCircleFill
+  }, [stationCircleFill])
+
+  useEffect(() => {
+    routeLinesRef.current = routeLines
+  }, [routeLines])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !map.getSource(SOURCE_ID)) return
+    syncRouteLines(map, routeLines, dark)
+  }, [routeLines, mapEpoch, dark])
+
   const geojson = useMemo(
-    () => toExplorerGeojson(points, selectedId),
-    [points, selectedId]
+    () => toExplorerGeojson(points, selectedId, pointLabel, pointLabelRank),
+    [points, selectedId, pointLabel, pointLabelRank]
   )
 
   useEffect(() => {
@@ -1028,8 +1907,13 @@ export const ExplorerPointMap = ({
       new maplibregl.NavigationControl({ showCompass: false }),
       "top-right"
     )
+    if (collapseAttributionRef.current) {
+      collapseMapAttribution(map)
+      map.on("load", () => collapseMapAttribution(map))
+    }
+    setMapEpoch((epoch) => epoch + 1)
 
-    const handlePointClick = (event: maplibregl.MapLayerMouseEvent) => {
+    const handlePointClick = (event: maplibregl.MapMouseEvent) => {
       selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
     }
 
@@ -1058,6 +1942,22 @@ export const ExplorerPointMap = ({
 
     const handleMoveEnd = () => {
       reportView(userGestureRef.current && !programmaticMoveRef.current)
+      // Editor maps: once the view settles, offer each name only the sides
+      // that fit the new frame, so a panned name never runs off the edge.
+      if (
+        symbolAvoidEdgesRef.current &&
+        lastFitSignatureRef.current &&
+        geojsonRef.current
+      ) {
+        const source = map.getSource(SOURCE_ID) as
+          maplibregl.GeoJSONSource | undefined
+        source?.setData(
+          applyEditorLabelPlacement(
+            geojsonRef.current,
+            map
+          ) as unknown as GeoJSON.FeatureCollection
+        )
+      }
       if (programmaticMoveRef.current) {
         programmaticMoveRef.current = false
         skipFollowSelectedRef.current = false
@@ -1090,16 +1990,26 @@ export const ExplorerPointMap = ({
     const cycleMarkers = cycleMarkersRef.current
 
     map.on("load", () => {
+      applyBasemapFills(map, dark)
       addExplorerLayers(
         map,
         dark,
         busStopLabelsRef.current,
-        pinMinZoomRef.current
+        pinMinZoomRef.current,
+        symbolAvoidEdgesRef.current,
+        stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
+      syncRouteLines(map, routeLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
-      if (geojsonRef.current) source?.setData(geojsonRef.current)
+      if (geojsonRef.current) {
+        const data =
+          symbolAvoidEdgesRef.current && lastFitSignatureRef.current
+            ? applyEditorLabelPlacement(geojsonRef.current, map)
+            : geojsonRef.current
+        source?.setData(data)
+      }
       paintBusDots(map, busDotsRef.current ?? [])
       syncBusMarkers(
         map,
@@ -1117,6 +2027,12 @@ export const ExplorerPointMap = ({
         onSelectRef.current,
         cycleMarkers
       )
+      thinCycleMarkers(
+        map,
+        cycleMarkers,
+        pointsRef.current,
+        selectedIdRef.current
+      )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
         previewAtCenter: false,
@@ -1124,19 +2040,27 @@ export const ExplorerPointMap = ({
         points: pointsRef.current,
         radiusMeters: searchRadiusRef.current,
       })
-      map.on("click", LAYER_ID, handlePointClick)
-      map.on("click", LABEL_LAYER_ID, handlePointClick)
-      map.on("click", SELECTED_LABEL_LAYER_ID, handlePointClick)
-      map.on("mouseenter", LAYER_ID, handleEnter)
+      map.on("click", handlePointClick)
+      map.on("mouseenter", HIT_LAYER_ID, handleEnter)
       map.on("mouseenter", LABEL_LAYER_ID, handleEnter)
       map.on("mouseenter", SELECTED_LABEL_LAYER_ID, handleEnter)
-      map.on("mouseleave", LAYER_ID, handleLeave)
+      map.on("mouseleave", HIT_LAYER_ID, handleLeave)
       map.on("mouseleave", LABEL_LAYER_ID, handleLeave)
       map.on("mouseleave", SELECTED_LABEL_LAYER_ID, handleLeave)
       map.on("movestart", handleMoveStart)
       map.on("move", handleMove)
       map.on("moveend", handleMoveEnd)
+      applyMarkerScale(map, container)
+      map.on("zoomend", () => {
+        thinCycleMarkers(
+          map,
+          cycleMarkers,
+          pointsRef.current,
+          selectedIdRef.current
+        )
+      })
       map.on("zoom", () => {
+        applyMarkerScale(map, container)
         showBusPins(
           map,
           busMarkers,
@@ -1183,16 +2107,26 @@ export const ExplorerPointMap = ({
     }
 
     const applyStyle = () => {
+      applyBasemapFills(map, dark)
       addExplorerLayers(
         map,
         dark,
         busStopLabelsRef.current,
-        pinMinZoomRef.current
+        pinMinZoomRef.current,
+        symbolAvoidEdgesRef.current,
+        stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
+      syncRouteLines(map, routeLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
-      if (geojsonRef.current) source?.setData(geojsonRef.current)
+      if (geojsonRef.current) {
+        const data =
+          symbolAvoidEdgesRef.current && lastFitSignatureRef.current
+            ? applyEditorLabelPlacement(geojsonRef.current, map)
+            : geojsonRef.current
+        source?.setData(data)
+      }
       paintBusDots(map, busDotsRef.current ?? [])
       syncBusMarkers(
         map,
@@ -1209,6 +2143,12 @@ export const ExplorerPointMap = ({
         selectedIdRef.current,
         onSelectRef.current,
         cycleMarkersRef.current
+      )
+      thinCycleMarkers(
+        map,
+        cycleMarkersRef.current,
+        pointsRef.current,
+        selectedIdRef.current
       )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
@@ -1233,7 +2173,11 @@ export const ExplorerPointMap = ({
     const updateSource = () => {
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
-      source?.setData(geojson)
+      const data =
+        symbolAvoidEdgesRef.current && lastFitSignatureRef.current
+          ? applyEditorLabelPlacement(geojson, map)
+          : geojson
+      source?.setData(data)
       syncBusMarkers(
         map,
         points,
@@ -1250,6 +2194,7 @@ export const ExplorerPointMap = ({
         onSelectRef.current,
         cycleMarkersRef.current
       )
+      thinCycleMarkers(map, cycleMarkersRef.current, points, selectedId)
     }
 
     // Our layers are there once the style has loaded; tiles still streaming in after a move must not hold the pins back.
@@ -1275,6 +2220,39 @@ export const ExplorerPointMap = ({
       radiusMeters: searchRadiusMeters,
     })
   }, [points, searchOrigin, searchRadiusMeters, onSearchHere, showSearchHere])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || (!fitToPoints && !fitBounds)) return
+    const signature = fitBounds
+      ? fitBoundsSignature(fitBounds)
+      : pointsFitSignature(points)
+    if (!signature || signature === lastFitSignatureRef.current) return
+    const paddingForMap = () => {
+      const box = map.getContainer()
+      return fitPadding ?? defaultFitPadding(box.clientWidth, box.clientHeight)
+    }
+    const apply = () => {
+      lastFitSignatureRef.current = signature
+      skipFollowSelectedRef.current = true
+      programmaticMoveRef.current = true
+      if (fitBounds) fitMapToBoundsBox(map, fitBounds, paddingForMap())
+      else fitMapToPoints(map, points, paddingForMap())
+      if (symbolAvoidEdgesRef.current && geojsonRef.current) {
+        const source = map.getSource(SOURCE_ID) as
+          maplibregl.GeoJSONSource | undefined
+        source?.setData(applyEditorLabelPlacement(geojsonRef.current, map))
+      }
+    }
+    if (map.getSource(SOURCE_ID) || map.isStyleLoaded()) {
+      apply()
+      return
+    }
+    map.once("idle", apply)
+    return () => {
+      map.off("idle", apply)
+    }
+  }, [points, fitToPoints, fitBounds, fitPadding, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

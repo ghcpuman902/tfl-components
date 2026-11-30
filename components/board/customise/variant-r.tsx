@@ -1,7 +1,9 @@
 "use client"
 
 import {
+  useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type DOMAttributes,
   type ReactNode,
@@ -17,6 +19,7 @@ import {
 } from "@/components/board/customise/drag-order"
 import {
   CycleEditor,
+  RiverEditor,
   StatusEditor,
   TrainsEditor,
 } from "@/components/board/customise/editors"
@@ -38,8 +41,9 @@ import {
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
-import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
+import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
+import { StationName } from "@/components/tfl/station-name"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
   CUSTOMISE_PANEL_LABEL,
@@ -87,48 +91,123 @@ const CycleSummary = ({ api }: { api: CustomiseController }) => {
   )
 }
 
-/** Buses: the stops' names with a letter per stop, then the routes shown. */
+/**
+ * Room beside the stop-letter badges, so the name can abbreviate then wrap
+ * at full size, the same way search result names do.
+ */
+const useNameRoom = () => {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [room, setRoom] = useState<number>()
+  useLayoutEffect(() => {
+    const row = ref.current?.parentElement
+    if (!row) return
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0
+      const siblings = [...row.children].filter(
+        (child) => child !== ref.current
+      )
+      const taken = siblings.reduce(
+        (sum, child) => sum + child.getBoundingClientRect().width + gap,
+        0
+      )
+      setRoom(Math.max(0, Math.floor(row.clientWidth - taken)))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, room }
+}
+
+const BusesStopName = ({ name }: { name: string }) => {
+  const { ref, room } = useNameRoom()
+  useLayoutEffect(() => {
+    const slot = ref.current
+    if (!slot) return
+    slot.style.width = ""
+    const frame = requestAnimationFrame(() => {
+      if (room === undefined) return
+      const widest = Math.ceil(widestPaintedLine(slot))
+      if (widest > 0 && widest < room) slot.style.width = `${widest + 1}px`
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [name, room, ref])
+  return (
+    <span ref={ref} className="min-w-0 flex-initial" aria-hidden>
+      <StationName
+        name={name.replace(/\s+/g, " ")}
+        layout="auto"
+        maxWidth={room}
+        maxLines={1}
+        allowAbbreviation
+        allowScaleDown={false}
+        nowrap={false}
+      />
+    </span>
+  )
+}
+
+const widestPaintedLine = (el: HTMLElement) => {
+  const left = el.getBoundingClientRect().left
+  let widest = 0
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node as Text
+      if (!text.textContent?.trim()) return
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0.5) widest = Math.max(widest, rect.right - left)
+      }
+      return
+    }
+    for (const child of node.childNodes) walk(child)
+  }
+  walk(el)
+  return widest
+}
+
+/** Buses: the stops' names with a letter per stop. Chips sit in BusesChips. */
 const BusesSummary = ({ api }: { api: CustomiseController }) => {
-  const { stops, routes, ready } = useBusStops(api.busStops)
+  const { stops, ready } = useBusStops(api.busStops)
+  // Keep the name line's height while the stops are read.
+  if (!ready) return <span className={SUB}>{" "}</span>
+  return (
+    <span className={cn(SUB, "flex-wrap gap-y-0")}>
+      {stopsByName(stops).map((group) => (
+        <span
+          key={group.name}
+          className="inline-flex max-w-full min-w-0 items-start gap-1.5"
+        >
+          <BusesStopName name={group.name} />
+          {group.letters.map((letter) => (
+            <StopLetterBadge
+              key={letter}
+              letter={letter}
+              size="sm"
+              className="shrink-0"
+            />
+          ))}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** Route chips for the Buses row, indented like the Trains text column. */
+const BusesChips = ({ api }: { api: CustomiseController }) => {
+  const { routes, ready } = useBusStops(api.busStops)
   const shown = routes.filter(
     (route) => !api.busRoutes || api.busRoutes.includes(route)
   )
-  // Both lines keep their height while the stops are read.
-  if (!ready)
-    return (
-      <>
-        <span className={SUB}>{" "}</span>
-        <span aria-hidden className="mt-1 mb-1 block h-5" />
-      </>
-    )
+  if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
+  if (shown.length === 0) return null
   return (
-    <>
-      <span className={cn(SUB, "flex-wrap gap-y-0")}>
-        {stopsByName(stops).map((group) => (
-          <span
-            key={group.name}
-            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
-          >
-            <span className="min-w-0 truncate">{group.name}</span>
-            {group.letters.map((letter) => (
-              <StopLetterBadge
-                key={letter}
-                letter={letter}
-                size="sm"
-                className="shrink-0"
-              />
-            ))}
-          </span>
-        ))}
-      </span>
-      {shown.length > 0 ? (
-        <span className="mt-1 mb-1 flex flex-wrap gap-1">
-          {shown.map((route) => (
-            <BusNumberChip key={route} label={route} />
-          ))}
-        </span>
-      ) : null}
-    </>
+    <RouteChipColumn
+      routes={shown}
+      className="mt-1 mb-1 w-full justify-start"
+    />
   )
 }
 
@@ -187,51 +266,66 @@ const PartRow = ({
   return (
     <li
       ref={rowRef}
-      className={cn("border-b border-border last:border-b-0", motion?.className)}
+      className={cn(
+        "border-b border-border last:border-b-0",
+        motion?.className
+      )}
       style={motion?.style}
       data-panel={kind}
     >
-      <div className={cn("flex items-center", PRESS_SURFACE)} {...press}>
+      <div className={cn("flex items-start", PRESS_SURFACE)} {...press}>
         {grip ?? <span aria-hidden className={GRIP_SLOT} />}
-        <button
-          type="button"
-          className={cn(
-            "flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left",
-            off && "text-muted-foreground"
-          )}
-          onClick={() => api.openEditor(kind)}
-        >
-          <PanelRoundel kind={kind} />
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">
-              {label}
-              {api.layout.solo === kind ? " · only this" : ""}
-            </span>
-            <RowSummary api={api} kind={kind} off={off} />
-          </span>
-        </button>
-        {off ? (
-          <button
-            type="button"
-            aria-label={`Add ${label} to the board`}
-            className={ICON_BUTTON}
-            onClick={() => api.setPanelOn(kind, true)}
-          >
-            <PlusIcon className="size-5" aria-hidden />
-          </button>
-        ) : (
-          <>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start">
             <button
               type="button"
-              aria-label={`Edit ${label}`}
-              className={ICON_BUTTON}
+              className={cn(
+                "flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left",
+                off && "text-muted-foreground"
+              )}
               onClick={() => api.openEditor(kind)}
             >
-              <PencilIcon className="size-5" aria-hidden />
+              <PanelRoundel kind={kind} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">
+                  {label}
+                  {api.layout.solo === kind ? " · only this" : ""}
+                </span>
+                <RowSummary api={api} kind={kind} off={off} />
+              </span>
             </button>
-            <PanelMenu api={api} kind={kind} takeOff />
-          </>
-        )}
+            {off ? (
+              <button
+                type="button"
+                aria-label={`Add ${label} to the board`}
+                className={ICON_BUTTON}
+                onClick={() => api.setPanelOn(kind, true)}
+              >
+                <PlusIcon className="size-5" aria-hidden />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Edit ${label}`}
+                  className={ICON_BUTTON}
+                  onClick={() => api.openEditor(kind)}
+                >
+                  <PencilIcon className="size-5" aria-hidden />
+                </button>
+                <PanelMenu api={api} kind={kind} takeOff />
+              </>
+            )}
+          </div>
+          {!off && kind === "bus" && api.busStops.length > 0 ? (
+            <div className="flex min-w-0">
+              <span className="flex min-w-0 flex-1 gap-2">
+                <span className="size-4 shrink-0" aria-hidden />
+                <BusesChips api={api} />
+              </span>
+            </div>
+          ) : null}
+        </div>
       </div>
     </li>
   )
@@ -320,6 +414,7 @@ export const CustomiseVariantR = ({ api }: { api: CustomiseController }) => {
   if (api.editing === "rail") return <TrainsEditor api={api} />
   if (api.editing === "bus") return <BusEditor api={api} />
   if (api.editing === "cycle") return <CycleEditor api={api} />
+  if (api.editing === "river") return <RiverEditor api={api} />
   if (api.editing === "status") return <StatusEditor api={api} />
   if (api.editing) return <PanelBody api={api} kind={api.editing} />
   return (

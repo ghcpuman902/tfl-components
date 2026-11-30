@@ -10,6 +10,22 @@
  * parent; the parent owns aspect / max-height so mobile pages can scroll past.
  */
 
+import {
+  MARKER_ZOOM_CURVE,
+  type MarkerZoomCurve,
+} from "@/lib/tfl/map-zoom-scale"
+
+/**
+ * Zoom curve for dock pins. The docks map fits its docks, often a little
+ * below zoom 15, so pins stay full size down to 14, then shrink with their
+ * names and hold at 0.6 from 11.5 (lib/tfl/map-zoom-scale.ts).
+ */
+export const CYCLE_HIRE_MAP_ZOOM_CURVE: MarkerZoomCurve = {
+  ...MARKER_ZOOM_CURVE,
+  fullZoom: 14,
+  floorZoom: 11.5,
+}
+
 /** Map pin label box — fit policy measures against this width. */
 export const CYCLE_HIRE_MAP_LABEL_WIDTH_PX = 112
 export const CYCLE_HIRE_MAP_LABEL_FONT_SIZE_PX = 11
@@ -96,21 +112,26 @@ export const estimateCycleHirePinExtent = (
   }
 }
 
+/**
+ * Screen box of a dock's name label. `scale` is the zoom scale of the whole
+ * pin (marker and label shrink together about the pin centre); default 1.
+ */
 export const cycleHireLabelRect = (
   pin: CycleHireScreenPin,
   side: CycleHireLabelSide,
-  markerSize: number
+  markerSize: number,
+  scale = 1
 ): LabelBox => {
-  const radius = markerSize / 2
-  const height = cycleHireLabelHeightPx()
+  const radius = (markerSize / 2) * scale
+  const height = cycleHireLabelHeightPx() * scale
+  const gap = CYCLE_HIRE_MAP_PIN_LABEL_GAP_PX * scale
+  const width = CYCLE_HIRE_MAP_LABEL_WIDTH_PX * scale
   const top =
-    side === "below"
-      ? pin.y + radius + CYCLE_HIRE_MAP_PIN_LABEL_GAP_PX
-      : pin.y - radius - CYCLE_HIRE_MAP_PIN_LABEL_GAP_PX - height
+    side === "below" ? pin.y + radius + gap : pin.y - radius - gap - height
   return {
-    left: pin.x - CYCLE_HIRE_MAP_LABEL_WIDTH_PX / 2,
+    left: pin.x - width / 2,
     top,
-    width: CYCLE_HIRE_MAP_LABEL_WIDTH_PX,
+    width,
     height,
   }
 }
@@ -145,15 +166,18 @@ export const resolveCycleHireLabelSides = (
     mapWidth: number
     mapHeight: number
     attributionHeight?: number
+    /** Zoom scale of the pins and labels (default 1). */
+    scale?: number
   }
 ): Map<string, CycleHireLabelSide> => {
   const sides = new Map<string, CycleHireLabelSide>()
-  const radius = options.markerSize / 2
+  const scale = options.scale ?? 1
+  const radius = (options.markerSize / 2) * scale
   const mapBottom = options.mapHeight - (options.attributionHeight ?? 0)
   const placed: LabelBox[] = []
 
   const fits = (pin: CycleHireScreenPin, side: CycleHireLabelSide): boolean => {
-    const box = cycleHireLabelRect(pin, side, options.markerSize)
+    const box = cycleHireLabelRect(pin, side, options.markerSize, scale)
     if (box.top < 0 || box.top + box.height > mapBottom) return false
     if (box.left < 0 || box.left + box.width > options.mapWidth) return false
     if (
@@ -172,9 +196,49 @@ export const resolveCycleHireLabelSides = (
     const side: CycleHireLabelSide =
       fits(pin, "below") || !fits(pin, "above") ? "below" : "above"
     sides.set(pin.id, side)
-    placed.push(cycleHireLabelRect(pin, side, options.markerSize))
+    placed.push(cycleHireLabelRect(pin, side, options.markerSize, scale))
   }
   return sides
+}
+
+/**
+ * Which dock names stay visible once pins crowd (zoomed out). Every pin stays;
+ * only names give way. Order: names shown on the last pass (so they do not
+ * flicker), then the docks' own order (nearest first), each kept if it fits.
+ * A pin blocks the names of docks ranked below it, never above.
+ */
+export const resolveCycleHireLabelsShown = (
+  pins: readonly CycleHireScreenPin[],
+  sides: ReadonlyMap<string, CycleHireLabelSide>,
+  options: { markerSize: number; scale?: number },
+  previouslyShown: ReadonlySet<string> = new Set()
+): Set<string> => {
+  const scale = options.scale ?? 1
+  const radius = (options.markerSize / 2) * scale
+  const ranked = pins
+    .map((pin, index) => ({ pin, index }))
+    .sort(
+      (a, b) =>
+        Number(previouslyShown.has(b.pin.id)) -
+          Number(previouslyShown.has(a.pin.id)) || a.index - b.index
+    )
+  const shown = new Set<string>()
+  const placed: LabelBox[] = []
+  ranked.forEach(({ pin }, rank) => {
+    const box = cycleHireLabelRect(
+      pin,
+      sides.get(pin.id) ?? "below",
+      options.markerSize,
+      scale
+    )
+    const blockedByPin = ranked
+      .slice(0, rank)
+      .some(({ pin: above }) => circleHitsBox(above.x, above.y, radius, box))
+    if (blockedByPin || placed.some((other) => boxesOverlap(box, other))) return
+    shown.add(pin.id)
+    placed.push(box)
+  })
+  return shown
 }
 
 /**

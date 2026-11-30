@@ -87,6 +87,7 @@ export const BusArrivalsBoardSkeleton = ({
 } = {}) => (
   <ArrivalsBoardSkeleton
     mode="bus"
+    shell="rail"
     className={className}
     stopName={stopName}
     stopLetter={stopLetter}

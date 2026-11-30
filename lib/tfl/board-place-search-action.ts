@@ -17,6 +17,10 @@ import {
   normaliseBikePoint,
   type ExplorerPoint,
 } from "@/lib/tfl/explorer-point-normalise"
+import {
+  busStopToExplorerPoint,
+  riverPierToExplorerPoint,
+} from "@/lib/tfl/customise-editor-map"
 import { distanceMeters } from "@/lib/tfl/geo"
 
 export type BoardPlaceKind = "bus" | "river" | "cycle"
@@ -83,6 +87,65 @@ export async function getBoardRiverPiers(): Promise<SearchBoardPlacesResult> {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not load piers."
+    return { ok: false, error: message }
+  }
+}
+
+export type BoardRiverPiersMapResult =
+  | { ok: true; piers: ExplorerPoint[] }
+  | { ok: false; error: string }
+
+/** Every river pier with coordinates, for the Customise River boats map. */
+export async function getBoardRiverPiersWithCoords(): Promise<BoardRiverPiersMapResult> {
+  try {
+    const piers = await getExplorerRiverPiers()
+    return {
+      ok: true,
+      piers: piers
+        .map(riverPierToExplorerPoint)
+        .filter(
+          (pier) =>
+            typeof pier.lat === "number" && typeof pier.lon === "number"
+        ),
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Could not load piers."
+    return { ok: false, error: message }
+  }
+}
+
+export type BoardBusStopsMapResult =
+  | { ok: true; stops: ExplorerPoint[] }
+  | { ok: false; error: string }
+
+/** Bus stops already on the board, with coordinates, for the Customise map. */
+export async function getBoardBusStopsWithCoords(
+  ids: readonly string[]
+): Promise<BoardBusStopsMapResult> {
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+  if (unique.length === 0) return { ok: true, stops: [] }
+  try {
+    const client = getTflClient()
+    const details = await Promise.all(
+      unique.map((id) => client.stopPoint.get([id]).catch(() => null))
+    )
+    const stops: ExplorerPoint[] = []
+    for (const [index, raw] of details.entries()) {
+      const id = unique[index]
+      if (!id || !isBoardableBusStopId(id) || !raw) continue
+      const detail = Array.isArray(raw) ? raw[0] : raw
+      const stop = detail
+        ? mapStopPoint(findStopPointNode(detail, id))
+        : null
+      if (!stop || typeof stop.lat !== "number" || typeof stop.lon !== "number")
+        continue
+      stops.push(busStopToExplorerPoint(stop))
+    }
+    return { ok: true, stops }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Could not load these stops."
     return { ok: false, error: message }
   }
 }
