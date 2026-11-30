@@ -111,23 +111,6 @@ const pointAt = (
   return line[line.length - 1]!
 }
 
-const sliceLine = (
-  line: readonly XY[],
-  along: readonly number[],
-  from: number,
-  to: number
-): XY[] => {
-  if (to <= from) return []
-  const out: XY[] = [pointAt(line, along, from)]
-  for (let i = 0; i < line.length; i++) {
-    const d = along[i]!
-    if (d <= from || d >= to) continue
-    out.push(line[i]!)
-  }
-  out.push(pointAt(line, along, to))
-  return out
-}
-
 export type ProjectedPoint = {
   along: number
   closest: XY
@@ -442,24 +425,88 @@ export const traceRouteAlongLane = (
 /** Arrows stop this far short of a terminus, clear of the pier and its labels. */
 const ARROW_END_MARGIN_METERS = 150
 
+/** Arrows sit this far apart along a route at the closest zoom. */
+export const ROUTE_ARROW_STEP_METERS = 300
+/** Coarsest arrow level: every 16th arrow, shown at every zoom. */
+export const ROUTE_ARROW_MAX_LEVEL = 4
+
+export type RouteArrowPoint = {
+  coordinate: LngLat
+  /** Clockwise degrees from east: the route's direction at this point. */
+  rotate: number
+  /**
+   * 0 to ROUTE_ARROW_MAX_LEVEL: the further out the view, the higher the
+   * level an arrow needs to show, so arrows stay about as far apart on
+   * screen at every zoom (each level doubles the gap).
+   */
+  level: number
+}
+
 /**
- * Halves of a route for its direction arrows: from the middle out to each
- * end, so arrows on either half point towards that half's terminus. Each
- * half stops short of its terminus so no arrow sits on the end pier.
+ * Arrow positions along a route: every ROUTE_ARROW_STEP_METERS from one end
+ * to the other, stopping short of each terminus so no arrow sits on an end
+ * pier. Boats run both ways, so each arrow is a pair of chevrons
+ * (ROUTE_ARROW_CHEVRONS), one pointing to each end.
  */
-export const routeArrowPaths = (coordinates: readonly LngLat[]): LngLat[][] => {
+export const routeArrowPoints = (
+  coordinates: readonly LngLat[],
+  stepMeters = ROUTE_ARROW_STEP_METERS
+): RouteArrowPoint[] => {
   if (coordinates.length < 2) return []
   const line = coordinates.map(toXY)
   const along = cumulative(line)
   const total = along[along.length - 1] ?? 0
-  const mid = total / 2
   const margin = Math.min(ARROW_END_MARGIN_METERS, total / 4)
-  const toEnd = sliceLine(line, along, mid, total - margin)
-  const toStart = sliceLine(line, along, margin, mid).reverse()
-  return [toEnd, toStart]
-    .filter((half) => half.length >= 2)
-    .map((half) => half.map(toLngLat))
+  const usable = total - 2 * margin
+  if (usable <= 0) return []
+  const count = Math.floor(usable / stepMeters) + 1
+  // Centre the arrows between the two margins.
+  const start = margin + (usable - (count - 1) * stepMeters) / 2
+  const points: RouteArrowPoint[] = []
+  for (let i = 0; i < count; i++) {
+    const d = start + i * stepMeters
+    const a = pointAt(line, along, Math.max(0, d - 10))
+    const b = pointAt(line, along, Math.min(total, d + 10))
+    let level = 0
+    while (level < ROUTE_ARROW_MAX_LEVEL && i % 2 ** (level + 1) === 0) level++
+    points.push({
+      coordinate: toLngLat(pointAt(line, along, d)),
+      rotate: Number(
+        ((-Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI).toFixed(1)
+      ),
+      level,
+    })
+  }
+  return points
 }
+
+/**
+ * Collision settings for the route arrows: an arrow never blocks anything,
+ * so pier names place as if it were not there, and it draws beneath the
+ * names and pier circles, so names never give way to arrows.
+ */
+export const ROUTE_ARROW_COLLISION = {
+  "icon-allow-overlap": true,
+  "icon-ignore-placement": true,
+} as const
+
+/** Width and height of one route arrow, px: a pair of chevrons along the line. */
+export const ROUTE_ARROW_SIZE = { width: 20, height: 10 } as const
+
+/**
+ * The chevrons in one route arrow, in its own box (x runs along the line).
+ * One points back along the route and one forward, so every arrow shows
+ * travel in both directions, towards each end.
+ */
+export const ROUTE_ARROW_CHEVRONS: readonly {
+  /** Tip x, px. */
+  tipX: number
+  /** +1 points forward along the line, -1 points back. */
+  direction: 1 | -1
+}[] = [
+  { tipX: 3, direction: -1 },
+  { tipX: 17, direction: 1 },
+]
 
 const riverLineStationIds = (lineId: string): string[] => {
   const sequence = Object.values(LINE_STATION_SEQUENCES).find(
@@ -657,4 +704,41 @@ export const buildRiverRouteLines = (
     })
   }
   return lines
+}
+
+/**
+ * Pier label priority for the River editor map: lower places first. Termini
+ * and piers served by more routes win when two names cannot both fit.
+ */
+export const riverPierLabelRanks = (
+  piers: readonly ExplorerPoint[]
+): Map<string, number> => {
+  const coords = coordsById(piers)
+  const routes = new Map<string, number>()
+  const termini = new Set<string>()
+  const lanes = [
+    ["rb1", THAMES_LANE_ONE_THIRD],
+    ["rb4", THAMES_LANE_ONE_THIRD],
+    ["rb6", THAMES_LANE_TWO_THIRDS],
+  ] as const
+  for (const [lineId, lane] of lanes) {
+    const ordered = orderPiersAlongLane(
+      riverLineStationIds(lineId),
+      coords,
+      lane
+    )
+    for (const pier of ordered) {
+      routes.set(pier.id, (routes.get(pier.id) ?? 0) + 1)
+    }
+    const first = ordered[0]
+    const last = ordered[ordered.length - 1]
+    if (first) termini.add(first.id)
+    if (last) termini.add(last.id)
+  }
+  const ranks = new Map<string, number>()
+  for (const id of coords.keys()) {
+    const served = routes.get(id) ?? 0
+    ranks.set(id, 10 - 2 * served - (termini.has(id) ? 3 : 0))
+  }
+  return ranks
 }

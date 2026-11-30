@@ -727,6 +727,11 @@
           "target": "components/tfl/cycle-hire/cycle-hire-map-camera.ts"
         },
         {
+          "path": "lib/tfl/map-zoom-scale.ts",
+          "type": "registry:lib",
+          "target": "lib/tfl/map-zoom-scale.ts"
+        },
+        {
           "path": "registry/tfl/cycle-hire/cycle-hire-docks-context.tsx",
           "type": "registry:component",
           "target": "components/tfl/cycle-hire/cycle-hire-docks-context.tsx"

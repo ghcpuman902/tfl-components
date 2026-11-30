@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useCallback, useMemo, useState, type ReactNode } from "react"
 import { Search, Undo2Icon } from "lucide-react"
 import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
@@ -45,7 +45,10 @@ import {
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
-import { buildRiverRouteLines } from "@/lib/tfl/river-route-map"
+import {
+  buildRiverRouteLines,
+  riverPierLabelRanks,
+} from "@/lib/tfl/river-route-map"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
@@ -279,6 +282,11 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   }
   const heading = query.trim() ? "Matching piers" : "Piers, nearest first"
   const routeLines = useMemo(() => buildRiverRouteLines(piers), [piers])
+  const pierRanks = useMemo(() => riverPierLabelRanks(piers), [piers])
+  const pierLabelRank = useCallback(
+    (point: ExplorerPoint) => pierRanks.get(point.id),
+    [pierRanks]
+  )
   return (
     <>
       <div className="-mt-4">
@@ -306,6 +314,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             fitBounds={CENTRAL_THAMES_BOUNDS}
             symbolAvoidEdges
             pointLabel={(point) => pierMapLabel(point.name)}
+            pointLabelRank={pierLabelRank}
             stationCircleFill={RIVER_SERVICES_HEX}
             routeLines={routeLines}
             onSelect={(point) => pick(point.id)}

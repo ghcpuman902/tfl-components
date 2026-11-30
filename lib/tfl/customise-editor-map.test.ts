@@ -2,6 +2,11 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
   BOARD_STOP_MAP_ZOOM,
+  LABEL_ANCHORS,
+  anchorsFrom,
+  editorLabelAnchorOffsets,
+  estimateLabelBox,
+  fittingAnchors,
   CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
   RIVER_SERVICES_HEX,
@@ -212,5 +217,59 @@ describe("customise editor map fit", () => {
     assert.equal(pierMapLabel("Blackfriars Pier"), "Blackfriars")
     assert.equal(pierMapLabel("Tower"), "Tower")
     assert.equal(pierMapLabel("  "), "  ")
+  })
+})
+
+describe("editor map name placement", () => {
+  const frame = { width: 356, height: 286 }
+  const box = { w: 60, h: 14 }
+
+  it("offers every side, inward first, when the mark sits in the middle", () => {
+    const anchors = fittingAnchors({ x: 178, y: 143 }, frame, box, 14, "top")
+    assert.equal(anchors[0], "top")
+    assert.equal(anchors.length, LABEL_ANCHORS.length)
+  })
+
+  it("never offers a side that would run past the frame", () => {
+    const anchors = fittingAnchors({ x: 10, y: 143 }, frame, box, 14, "left")
+    assert.ok(anchors.includes("left"))
+    for (const anchor of [
+      "right",
+      "top-right",
+      "bottom-right",
+      "top",
+      "bottom",
+    ]) {
+      assert.ok(!anchors.includes(anchor as never), anchor)
+    }
+  })
+
+  it("keeps the inward side when nothing fits", () => {
+    assert.deepEqual(
+      fittingAnchors(
+        { x: 5, y: 5 },
+        { width: 40, height: 20 },
+        box,
+        14,
+        "left"
+      ),
+      ["left"]
+    )
+  })
+
+  it("pairs each anchor with an offset on the same radius", () => {
+    const list = editorLabelAnchorOffsets(anchorsFrom("left"), 1)
+    assert.equal(list[0], "left")
+    assert.deepEqual(list[1], [1, 0])
+    assert.equal(list.length, LABEL_ANCHORS.length * 2)
+  })
+
+  it("wraps long names into lines like the map does", () => {
+    const one = estimateLabelBox("Bankside", 12)
+    const two = estimateLabelBox("Vauxhall St George Wharf", 12)
+    assert.ok(two.h > one.h)
+    assert.ok(
+      two.w <= 8 * 12 + 1e-9 || two.w <= 0.6 * 12 * "Vauxhall".length * 2
+    )
   })
 })

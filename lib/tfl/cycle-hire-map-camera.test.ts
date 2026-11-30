@@ -7,6 +7,7 @@ import {
   cycleHireFitPadding,
   estimateCycleHirePinExtent,
   resolveCycleHireLabelSides,
+  resolveCycleHireLabelsShown,
 } from "@/components/tfl/cycle-hire/cycle-hire-map-camera"
 
 describe("cycleHireFitPadding", () => {
@@ -96,5 +97,55 @@ describe("resolveCycleHireLabelSides", () => {
       attributionHeight: 28,
     })
     assert.equal(sides.get("edge"), "above")
+  })
+})
+
+describe("resolveCycleHireLabelsShown", () => {
+  const sides = new Map<string, "below" | "above">()
+
+  it("keeps every name when pins sit apart", () => {
+    const pins = [
+      { id: "a", x: 60, y: 60 },
+      { id: "b", x: 260, y: 60 },
+    ]
+    const shown = resolveCycleHireLabelsShown(pins, sides, { markerSize: 48 })
+    assert.deepEqual([...shown].sort(), ["a", "b"])
+  })
+
+  it("lets the lower-ranked name give way when two would overlap", () => {
+    const pins = [
+      { id: "near", x: 100, y: 100 },
+      { id: "far", x: 130, y: 104 },
+    ]
+    const shown = resolveCycleHireLabelsShown(pins, sides, {
+      markerSize: 48,
+      scale: 0.6,
+    })
+    assert.deepEqual([...shown], ["near"])
+  })
+
+  it("keeps a name that was showing, so labels do not flicker", () => {
+    const pins = [
+      { id: "near", x: 100, y: 100 },
+      { id: "far", x: 130, y: 104 },
+    ]
+    const shown = resolveCycleHireLabelsShown(
+      pins,
+      sides,
+      { markerSize: 48, scale: 0.6 },
+      new Set(["far"])
+    )
+    assert.deepEqual([...shown], ["far"])
+  })
+
+  it("a lower-ranked pin never hides a higher-ranked name", () => {
+    // "far" sits right where "near"'s name goes, but ranks below it.
+    const pins = [
+      { id: "near", x: 100, y: 100 },
+      { id: "far", x: 100, y: 110 },
+    ]
+    const shown = resolveCycleHireLabelsShown(pins, sides, { markerSize: 48 })
+    assert.ok(shown.has("near"))
+    assert.ok(!shown.has("far"))
   })
 })

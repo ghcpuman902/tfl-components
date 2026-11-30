@@ -244,3 +244,126 @@ export const trainsMapStations = (
       (point) => typeof point.lat === "number" && typeof point.lon === "number"
     )
 }
+
+export type LabelAnchor =
+  | "top"
+  | "bottom"
+  | "left"
+  | "right"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right"
+
+/** Every place a name may sit around its mark, most wanted first after the inward one. */
+export const LABEL_ANCHORS: readonly LabelAnchor[] = [
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right",
+]
+
+/** The inward anchor first, then every other side in LABEL_ANCHORS order. */
+export const anchorsFrom = (inward: LabelAnchor): LabelAnchor[] => [
+  inward,
+  ...LABEL_ANCHORS.filter((anchor) => anchor !== inward),
+]
+
+/**
+ * MapLibre `text-variable-anchor-offset` list: each anchor with its offset in
+ * ems from the mark's centre (corners sit on the same radius).
+ */
+export const editorLabelAnchorOffsets = (
+  anchors: readonly LabelAnchor[],
+  offsetEm: number
+): (LabelAnchor | [number, number])[] => {
+  const d = Number((offsetEm * Math.SQRT1_2).toFixed(3))
+  const offset: Record<LabelAnchor, [number, number]> = {
+    top: [0, offsetEm],
+    bottom: [0, -offsetEm],
+    left: [offsetEm, 0],
+    right: [-offsetEm, 0],
+    "top-left": [d, d],
+    "top-right": [-d, d],
+    "bottom-left": [d, -d],
+    "bottom-right": [-d, -d],
+  }
+  return anchors.flatMap((anchor) => [anchor, offset[anchor]])
+}
+
+/** Rough average glyph width of the map font, in ems (kept on the wide side). */
+const GLYPH_EM = 0.6
+const LINE_EM = 1.2
+
+/**
+ * A name's box on screen, px, wrapped the way the map wraps it (whole words
+ * into lines of at most `maxWidthEm`). An estimate on the generous side, so a
+ * side that only just fits is not offered.
+ */
+export const estimateLabelBox = (
+  name: string,
+  px: number,
+  maxWidthEm = 8
+): { w: number; h: number } => {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return { w: 0, h: 0 }
+  const lines: number[] = []
+  let line = 0
+  for (const word of words) {
+    const len = word.length
+    const next = line === 0 ? len : line + 1 + len
+    if (line > 0 && next * GLYPH_EM > maxWidthEm) {
+      lines.push(line)
+      line = len
+    } else {
+      line = next
+    }
+  }
+  lines.push(line)
+  return {
+    w: Math.max(...lines) * GLYPH_EM * px,
+    h: lines.length * LINE_EM * px,
+  }
+}
+
+/**
+ * The sides a name can take around its mark without running past the frame
+ * (by `margin` px): the inward one first, then the rest. When none fits, the
+ * inward side alone, as before.
+ */
+export const fittingAnchors = (
+  at: { x: number; y: number },
+  frame: { width: number; height: number },
+  box: { w: number; h: number },
+  offsetPx: number,
+  inward: LabelAnchor,
+  margin = 2
+): LabelAnchor[] => {
+  const { w, h } = box
+  const d = offsetPx * Math.SQRT1_2
+  const spans: Record<LabelAnchor, [number, number, number, number]> = {
+    top: [at.x - w / 2, at.y + offsetPx, at.x + w / 2, at.y + offsetPx + h],
+    bottom: [at.x - w / 2, at.y - offsetPx - h, at.x + w / 2, at.y - offsetPx],
+    left: [at.x + offsetPx, at.y - h / 2, at.x + offsetPx + w, at.y + h / 2],
+    right: [at.x - offsetPx - w, at.y - h / 2, at.x - offsetPx, at.y + h / 2],
+    "top-left": [at.x + d, at.y + d, at.x + d + w, at.y + d + h],
+    "top-right": [at.x - d - w, at.y + d, at.x - d, at.y + d + h],
+    "bottom-left": [at.x + d, at.y - d - h, at.x + d + w, at.y - d],
+    "bottom-right": [at.x - d - w, at.y - d - h, at.x - d, at.y - d],
+  }
+  const fits = (anchor: LabelAnchor) => {
+    const [x0, y0, x1, y1] = spans[anchor]
+    return (
+      x0 >= margin &&
+      y0 >= margin &&
+      x1 <= frame.width - margin &&
+      y1 <= frame.height - margin
+    )
+  }
+  const anchors = anchorsFrom(inward).filter(fits)
+  return anchors.length > 0 ? anchors : [inward]
+}

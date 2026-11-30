@@ -19,14 +19,21 @@ import {
   CYCLE_HIRE_MAP_FRAME_CLASSNAME,
   CYCLE_HIRE_MAP_LABEL_FONT_SIZE_PX,
   CYCLE_HIRE_MAP_LABEL_WIDTH_PX,
+  CYCLE_HIRE_MAP_ZOOM_CURVE,
   clampCycleHireFitPadding,
   cycleHireFitPadding,
   resolveCycleHireLabelSides,
+  resolveCycleHireLabelsShown,
   type CycleHireLabelSide,
   type CycleHireMapEdgePadding,
 } from "@/components/tfl/cycle-hire/cycle-hire-map-camera"
 import { provideMissingStyleImages } from "@/components/tfl/maps/provide-missing-style-images"
 import { StationName } from "@/components/tfl/station-name"
+import {
+  MARKER_SCALE_VAR,
+  markerScaleAtZoom,
+  thinMarkers,
+} from "@/lib/tfl/map-zoom-scale"
 
 /** OpenFreeMap vector styles — inlined so the registry stays self-contained. */
 const OPENFREEMAP_POSITRON_STYLE_URL =
@@ -74,6 +81,8 @@ type MarkerEntry = {
   root: Root
   dock: CycleHireDock & { lat: number; lon: number }
   labelSide: CycleHireLabelSide
+  /** False once the collision pass gives this name way to a higher-ranked one. */
+  labelShown: boolean
 }
 
 /** Defer createRoot unmount — sync unmount during React render/cleanup races. */
@@ -96,19 +105,33 @@ const DockMapPin = ({
   dock,
   size,
   labelSide,
+  labelShown,
 }: {
   dock: CycleHireDock
   size: number
   labelSide: CycleHireLabelSide
+  labelShown: boolean
 }) => (
-  <div className="relative" style={{ width: size, height: size }}>
+  // Zoomed out, the pin and its name shrink together about the pin centre
+  // (scale from the map container's CSS variable; lib/tfl/map-zoom-scale.ts).
+  <div
+    className="relative"
+    style={{
+      width: size,
+      height: size,
+      transform: `scale(var(${MARKER_SCALE_VAR}, 1))`,
+      transformOrigin: "center",
+    }}
+  >
     <CycleHireDockMarker dock={dock} size={size} />
     <div
       className={cn(
-        "absolute left-1/2 z-1 -translate-x-1/2 bg-background/90 leading-none shadow-sm",
-        labelSide === "below" ? "top-full mt-0.5" : "bottom-full mb-0.5"
+        "absolute left-1/2 z-1 -translate-x-1/2 bg-background/90 leading-none shadow-sm transition-opacity duration-150",
+        labelSide === "below" ? "top-full mt-0.5" : "bottom-full mb-0.5",
+        !labelShown && "opacity-0"
       )}
       style={{ width: CYCLE_HIRE_MAP_LABEL_WIDTH_PX }}
+      aria-hidden={labelShown ? undefined : true}
     >
       <StationName
         name={dock.name}
@@ -131,6 +154,7 @@ const paintPin = (entry: MarkerEntry, markerSize: number) => {
       dock={entry.dock}
       size={markerSize}
       labelSide={entry.labelSide}
+      labelShown={entry.labelShown}
     />
   )
 }
@@ -320,6 +344,7 @@ export const CycleHireDocksMap = ({
             root,
             dock,
             labelSide: "below",
+            labelShown: true,
           }
           if (!hasFittedRef.current) {
             flushSync(() => {
@@ -336,27 +361,70 @@ export const CycleHireDocksMap = ({
       return located
     }
 
+    const applyMarkerScale = () => {
+      const scale = markerScaleAtZoom(map.getZoom(), CYCLE_HIRE_MAP_ZOOM_CURVE)
+      const next = String(scale)
+      if (container.style.getPropertyValue(MARKER_SCALE_VAR) !== next) {
+        container.style.setProperty(MARKER_SCALE_VAR, next)
+      }
+      return scale
+    }
+
     const applyLabelSides = () => {
       if (cancelled) return
+      const scale = applyMarkerScale()
       const canvas = map.getCanvas()
-      const sides = resolveCycleHireLabelSides(
-        markersRef.current.map((entry) => {
-          const point = map.project([entry.dock.lon, entry.dock.lat])
-          return { id: entry.dock.id, x: point.x, y: point.y }
-        }),
-        {
-          markerSize,
-          mapWidth: canvas.clientWidth,
-          mapHeight: canvas.clientHeight,
-          attributionHeight: measureAttributionHeight(container),
-        }
+      const allPins = markersRef.current.map((entry) => {
+        const point = map.project([entry.dock.lon, entry.dock.lat])
+        return { id: entry.dock.id, x: point.x, y: point.y }
+      })
+      // Below full size, docks that would collide give way (nearest first,
+      // the first dock always shows); at full size every dock shows.
+      const visible =
+        scale < 1
+          ? thinMarkers(
+              allPins.map((pin, index) => ({
+                ...pin,
+                r: (markerSize / 2) * scale,
+                keep: index === 0,
+              }))
+            )
+          : null
+      for (const entry of markersRef.current) {
+        const display =
+          visible === null || visible.has(entry.dock.id) ? "" : "none"
+        const el = entry.marker.getElement()
+        if (el.style.display !== display) el.style.display = display
+      }
+      const pins = visible
+        ? allPins.filter((pin) => visible.has(pin.id))
+        : allPins
+      const sides = resolveCycleHireLabelSides(pins, {
+        markerSize,
+        mapWidth: canvas.clientWidth,
+        mapHeight: canvas.clientHeight,
+        attributionHeight: measureAttributionHeight(container),
+        scale,
+      })
+      const shown = resolveCycleHireLabelsShown(
+        pins,
+        sides,
+        { markerSize, scale },
+        new Set(
+          markersRef.current
+            .filter((entry) => entry.labelShown)
+            .map((entry) => entry.dock.id)
+        )
       )
       let flippedUp = false
       for (const entry of markersRef.current) {
         const nextSide = sides.get(entry.dock.id) ?? "below"
+        const nextShown = shown.has(entry.dock.id)
         if (nextSide === "above") flippedUp = true
-        if (entry.labelSide === nextSide) continue
+        if (entry.labelSide === nextSide && entry.labelShown === nextShown)
+          continue
         entry.labelSide = nextSide
+        entry.labelShown = nextShown
         paintPin(entry, markerSize)
       }
       return flippedUp
@@ -427,13 +495,18 @@ export const CycleHireDocksMap = ({
       if (!hasFittedRef.current) return
       applyLabelSides()
     }
+    const handleZoom = () => {
+      applyMarkerScale()
+    }
     map.on("moveend", handleMoveEnd)
+    map.on("zoom", handleZoom)
 
     return () => {
       cancelled = true
       observer?.disconnect()
       map.off("load", run)
       map.off("moveend", handleMoveEnd)
+      map.off("zoom", handleZoom)
     }
   }, [docks, markerSize, fitPadding, showNavigation])
 

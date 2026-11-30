@@ -5,14 +5,19 @@ import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
   BATTERSEA_POWER_STATION_PIER_ID,
   RIVER_ROUTE_MAP_COLOURS,
+  ROUTE_ARROW_CHEVRONS,
+  ROUTE_ARROW_COLLISION,
+  ROUTE_ARROW_SIZE,
   THAMES_LANE_ONE_THIRD,
   THAMES_LANE_TWO_THIRDS,
   THAMES_RIVER_LANES_ATTRIBUTION,
   WESTMINSTER_PIER_ID,
   buildRiverRouteLines,
+  riverPierLabelRanks,
   riverRouteUnderlineColour,
   riverRouteUnderlineVars,
-  routeArrowPaths,
+  ROUTE_ARROW_MAX_LEVEL,
+  routeArrowPoints,
   smoothThamesLane,
   splitRb1AtWestminster,
   traceRouteAlongLane,
@@ -165,22 +170,84 @@ describe("smoothThamesLane", () => {
   })
 })
 
-describe("routeArrowPaths", () => {
-  it("splits a route in the middle so each half runs out towards its own terminus", () => {
-    const route: LngLat[] = [
-      [-0.13, 51.5],
-      [-0.12, 51.5],
-      [-0.11, 51.5],
+describe("routeArrowPoints", () => {
+  const route: LngLat[] = [
+    [-0.13, 51.5],
+    [-0.12, 51.5],
+    [-0.11, 51.5],
+  ]
+
+  it("spaces arrows along the whole route, short of both end piers", () => {
+    const points = routeArrowPoints(route)
+    assert.ok(points.length > 3)
+    const first = points[0]!.coordinate
+    const last = points[points.length - 1]!.coordinate
+    assert.ok(metres(first, route[0]!) > 100, "clear of the start pier")
+    assert.ok(metres(last, route[2]!) > 100, "clear of the end pier")
+    // Heading due east: no rotation.
+    for (const point of points) assert.ok(Math.abs(point.rotate) < 1)
+  })
+
+  it("keeps at least one arrow at every zoom and doubles the gap per level", () => {
+    const points = routeArrowPoints(route)
+    assert.equal(points[0]!.level, ROUTE_ARROW_MAX_LEVEL)
+    const atLevel = (n: number) => points.filter((p) => p.level >= n).length
+    for (let n = 1; n <= ROUTE_ARROW_MAX_LEVEL; n++) {
+      assert.ok(atLevel(n) >= 1)
+      assert.ok(atLevel(n) <= Math.ceil(atLevel(n - 1) / 2))
+    }
+  })
+
+  it("follows the route's heading", () => {
+    const north: LngLat[] = [
+      [-0.12, 51.49],
+      [-0.12, 51.51],
     ]
-    const [toEnd, toStart] = routeArrowPaths(route)
-    assert.ok(toEnd && toStart)
-    assert.ok(Math.abs(toEnd[0]![0] - -0.12) < 1e-9)
-    assert.ok(Math.abs(toStart[0]![0] - -0.12) < 1e-9)
-    // Each half heads to its own end but stops short of the end pier.
-    const endGap = metres(toEnd[toEnd.length - 1]!, route[2]!)
-    const startGap = metres(toStart[toStart.length - 1]!, route[0]!)
-    assert.ok(endGap > 100 && endGap < 200, `end gap ${endGap}`)
-    assert.ok(startGap > 100 && startGap < 200, `start gap ${startGap}`)
+    for (const point of routeArrowPoints(north)) {
+      assert.ok(Math.abs(Math.abs(point.rotate) - 90) < 1)
+    }
+  })
+})
+
+describe("route arrows show both directions", () => {
+  it("draws every arrow as a pair of chevrons, one pointing to each end", () => {
+    const directions = ROUTE_ARROW_CHEVRONS.map((c) => c.direction).sort()
+    assert.deepEqual(directions, [-1, 1])
+    const back = ROUTE_ARROW_CHEVRONS.find((c) => c.direction === -1)!
+    const forward = ROUTE_ARROW_CHEVRONS.find((c) => c.direction === 1)!
+    // The pair points outwards (towards each end), inside the arrow's box.
+    assert.ok(back.tipX < forward.tipX)
+    for (const { tipX } of ROUTE_ARROW_CHEVRONS) {
+      assert.ok(tipX > 0 && tipX < ROUTE_ARROW_SIZE.width)
+    }
+  })
+})
+
+describe("pier names never give way to arrows", () => {
+  it("arrows block nothing, so every name places as if they were not there", () => {
+    assert.equal(ROUTE_ARROW_COLLISION["icon-ignore-placement"], true)
+    // Arrows still show where a name sits; the name draws over them.
+    assert.equal(ROUTE_ARROW_COLLISION["icon-allow-overlap"], true)
+  })
+})
+
+describe("riverPierLabelRanks", () => {
+  it("places termini and piers on more routes first", () => {
+    const piers = [
+      { id: "930GBSE", name: "Cadogan Pier", lat: 51.4826, lon: -0.1695 },
+      { id: "930GEMB", name: "Embankment Pier", lat: 51.5073, lon: -0.1225 },
+      {
+        id: "930GWMP",
+        name: "London Eye Waterloo Pier",
+        lat: 51.5031,
+        lon: -0.1197,
+      },
+    ] as unknown as ExplorerPoint[]
+    const ranks = riverPierLabelRanks(piers)
+    assert.equal(ranks.size, 3)
+    for (const rank of ranks.values()) assert.ok(Number.isFinite(rank))
+    // Embankment is on more routes than Cadogan (an RB6-only stop), so it ranks first.
+    assert.ok(ranks.get("930GEMB")! <= ranks.get("930GBSE")!)
   })
 })
 
