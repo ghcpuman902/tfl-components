@@ -36,7 +36,7 @@ import {
 } from "@/lib/tfl/map-marker-geometry"
 import { stationCircleColors } from "@/lib/tfl/station-circle-paint"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
-import type { RiverRouteLine } from "@/lib/tfl/river-route-map"
+import { routeArrowPaths, type RiverRouteLine } from "@/lib/tfl/river-route-map"
 
 const LONDON_CENTER: [number, number] = [-0.128, 51.508]
 const FALLBACK_ZOOM = 12
@@ -56,6 +56,7 @@ const RAIL_LAYER_ID = "explorer-rail-lines-core"
 const ROUTE_SOURCE_ID = "explorer-river-routes"
 const ROUTE_SOLID_LAYER_ID = "explorer-river-routes-solid"
 const ROUTE_DASHED_LAYER_ID = "explorer-river-routes-dashed"
+const ROUTE_ARROW_LAYER_ID = "explorer-river-routes-arrows"
 /** The map's bus pin: the registry StopLetterBadge at `sm` (16 px), a little smaller than a station circle. */
 const BUS_PIN_RADIUS = 8
 const BUS_DOTS_SOURCE_ID = "explorer-bus-dots"
@@ -797,29 +798,109 @@ const addRailLines = (
   )
 }
 
-const routeLinesData = (lines: readonly RiverRouteLine[]) => ({
+/** Halo behind arrows and labels, so they read on the route line. */
+const routeArrowHalo = (dark: boolean) => (dark ? "#111827" : "#ffffff")
+
+const routeArrowImageId = (color: string, dark: boolean) =>
+  `river-route-arrow-${dark ? "dark" : "light"}-${color}`
+
+const ROUTE_ARROW_PX = 10
+const ROUTE_ARROW_RATIO = 2
+
+/** A small chevron pointing along +x (the line's direction), in `color` with a halo. */
+const addRouteArrowImage = (
+  map: maplibregl.Map,
+  color: string,
+  dark: boolean
+) => {
+  const id = routeArrowImageId(color, dark)
+  if (map.hasImage(id) || typeof document === "undefined") return
+  const size = ROUTE_ARROW_PX * ROUTE_ARROW_RATIO
+  const canvas = document.createElement("canvas")
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return
+  ctx.scale(ROUTE_ARROW_RATIO, ROUTE_ARROW_RATIO)
+  ctx.lineCap = "round"
+  ctx.lineJoin = "round"
+  const chevron = () => {
+    ctx.beginPath()
+    ctx.moveTo(3.5, 2)
+    ctx.lineTo(7, 5)
+    ctx.lineTo(3.5, 8)
+    ctx.stroke()
+  }
+  ctx.strokeStyle = routeArrowHalo(dark)
+  ctx.lineWidth = 4
+  chevron()
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1.75
+  chevron()
+  map.addImage(id, ctx.getImageData(0, 0, size, size), {
+    pixelRatio: ROUTE_ARROW_RATIO,
+  })
+}
+
+const routeLinesData = (lines: readonly RiverRouteLine[], dark: boolean) => ({
   type: "FeatureCollection" as const,
-  features: lines.map((line) => ({
-    type: "Feature" as const,
-    properties: {
-      id: line.id,
-      color: line.color,
-      dash: line.dashed ? "yes" : "no",
-    },
-    geometry: {
-      type: "LineString" as const,
-      coordinates: line.coordinates.map((point) => [point[0], point[1]]),
-    },
-  })),
+  features: lines.flatMap((line) => {
+    const color = mapLineColorForBasemap(line.color, dark)
+    const route = {
+      type: "Feature" as const,
+      properties: {
+        id: line.id,
+        kind: "line",
+        color,
+        dash: line.dashed ? "yes" : "no",
+      },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: line.coordinates.map((point) => [point[0], point[1]]),
+      },
+    }
+    if (line.arrows === false) return [route]
+    const arrows = routeArrowPaths(line.coordinates).map((half) => ({
+      type: "Feature" as const,
+      properties: {
+        id: line.id,
+        kind: "arrow",
+        color,
+        arrow: routeArrowImageId(color, dark),
+        dash: "no",
+      },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: half.map((point) => [point[0], point[1]]),
+      },
+    }))
+    return [route, ...arrows]
+  }),
 })
 
-/** River route lines sit under the pier markers. No-op when the prop is omitted. */
+const IS_ROUTE_LINE: maplibregl.ExpressionSpecification = [
+  "==",
+  ["get", "kind"],
+  "line",
+]
+
+/**
+ * River route lines and their direction arrows sit under the pier markers.
+ * Arrows are symbols below the pier labels, so labels win any collision.
+ * No-op when the prop is omitted.
+ */
 const syncRouteLines = (
   map: maplibregl.Map,
-  lines: readonly RiverRouteLine[] | undefined
+  lines: readonly RiverRouteLine[] | undefined,
+  dark: boolean
 ) => {
   if (lines === undefined && !map.getSource(ROUTE_SOURCE_ID)) return
-  const data = routeLinesData(lines ?? [])
+  const data = routeLinesData(lines ?? [], dark)
+  for (const feature of data.features) {
+    if (feature.properties.kind === "arrow") {
+      addRouteArrowImage(map, feature.properties.color, dark)
+    }
+  }
   if (!map.getSource(ROUTE_SOURCE_ID)) {
     map.addSource(ROUTE_SOURCE_ID, {
       type: "geojson",
@@ -831,7 +912,7 @@ const syncRouteLines = (
         id: ROUTE_SOLID_LAYER_ID,
         type: "line",
         source: ROUTE_SOURCE_ID,
-        filter: ["==", ["get", "dash"], "no"],
+        filter: ["all", IS_ROUTE_LINE, ["==", ["get", "dash"], "no"]],
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
           "line-color": ["get", "color"],
@@ -845,12 +926,29 @@ const syncRouteLines = (
         id: ROUTE_DASHED_LAYER_ID,
         type: "line",
         source: ROUTE_SOURCE_ID,
-        filter: ["==", ["get", "dash"], "yes"],
+        filter: ["all", IS_ROUTE_LINE, ["==", ["get", "dash"], "yes"]],
         layout: { "line-join": "round", "line-cap": "butt" },
         paint: {
           "line-color": ["get", "color"],
           "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 14, 3.5],
           "line-dasharray": [2, 1.5],
+        },
+      },
+      before
+    )
+    map.addLayer(
+      {
+        id: ROUTE_ARROW_LAYER_ID,
+        type: "symbol",
+        source: ROUTE_SOURCE_ID,
+        filter: ["==", ["get", "kind"], "arrow"],
+        layout: {
+          "symbol-placement": "line",
+          "symbol-spacing": 120,
+          "icon-image": ["get", "arrow"],
+          "icon-rotation-alignment": "map",
+          "icon-keep-upright": false,
+          "icon-padding": 2,
         },
       },
       before
@@ -1279,8 +1377,8 @@ export const ExplorerPointMap = ({
   useEffect(() => {
     const map = mapRef.current
     if (!map || !map.getSource(SOURCE_ID)) return
-    syncRouteLines(map, routeLines)
-  }, [routeLines, mapEpoch])
+    syncRouteLines(map, routeLines, dark)
+  }, [routeLines, mapEpoch, dark])
 
   const geojson = useMemo(
     () => toExplorerGeojson(points, selectedId, pointLabel),
@@ -1406,7 +1504,7 @@ export const ExplorerPointMap = ({
         stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
-      syncRouteLines(map, routeLinesRef.current)
+      syncRouteLines(map, routeLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
       if (geojsonRef.current) {
@@ -1508,7 +1606,7 @@ export const ExplorerPointMap = ({
         stationCircleFillRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
-      syncRouteLines(map, routeLinesRef.current)
+      syncRouteLines(map, routeLinesRef.current, dark)
       const source = map.getSource(SOURCE_ID) as
         maplibregl.GeoJSONSource | undefined
       if (geojsonRef.current) {

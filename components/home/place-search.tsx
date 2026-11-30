@@ -95,7 +95,7 @@ import { StationName } from "@/components/tfl/station-name"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
-import { riverRouteUnderlineColour } from "@/lib/tfl/river-route-map"
+import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { cn } from "@/lib/utils"
 
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
@@ -1294,16 +1294,10 @@ export const SearchResultRow = ({
               <RiverRouteChip lineId={route} />
               <span
                 data-line=""
-                style={
-                  {
-                    "--line-raw": riverRouteUnderlineColour(route),
-                  } as CSSProperties
-                }
+                className="[--line-raw:var(--river-line-day)] dark:[--line-raw:var(--river-line-night)]"
+                style={riverRouteUnderlineVars(route) as CSSProperties}
               >
-                <LineColorBar
-                  color={riverRouteUnderlineColour(route)}
-                  heightClass="h-1"
-                />
+                <LineColorBar heightClass="h-1" />
               </span>
             </span>
           )}

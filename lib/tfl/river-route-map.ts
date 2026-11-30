@@ -7,6 +7,7 @@
  */
 
 import { LINE_STATION_SEQUENCES } from "tfl-ts"
+import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import thamesRiverLanes from "../../data/geography/thames-river-lanes.json"
 
@@ -31,6 +32,8 @@ export type RiverRouteLine = {
   id: string
   color: string
   dashed?: boolean
+  /** Direction arrows along the line; off for short ferry crossings. */
+  arrows?: boolean
   coordinates: LngLat[]
 }
 
@@ -170,88 +173,292 @@ export const projectPointOnLine = (
   return best
 }
 
-const quadratic = (start: XY, control: XY, end: XY, steps: number): XY[] => {
+const distanceToSegment = (point: XY, a: XY, b: XY): number => {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const len2 = dx * dx + dy * dy
+  if (len2 === 0) return hypot(point, a)
+  const t = Math.min(
+    1,
+    Math.max(0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / len2)
+  )
+  return hypot(point, [a[0] + dx * t, a[1] + dy * t])
+}
+
+/** Douglas–Peucker: drop vertices within `tolerance` metres of the chord. */
+const simplifyLine = (line: readonly XY[], tolerance: number): XY[] => {
+  if (line.length < 3) return [...line]
+  const keep = new Uint8Array(line.length)
+  keep[0] = 1
+  keep[line.length - 1] = 1
+  const stack: [number, number][] = [[0, line.length - 1]]
+  while (stack.length > 0) {
+    const [from, to] = stack.pop()!
+    let worst = 0
+    let index = -1
+    for (let i = from + 1; i < to; i++) {
+      const d = distanceToSegment(line[i]!, line[from]!, line[to]!)
+      if (d > worst) {
+        worst = d
+        index = i
+      }
+    }
+    if (index > 0 && worst > tolerance) {
+      keep[index] = 1
+      stack.push([from, index], [index, to])
+    }
+  }
+  return line.filter((_, i) => keep[i] === 1)
+}
+
+/** Chaikin corner cutting; keeps both end points. */
+const chaikin = (line: readonly XY[], iterations: number): XY[] => {
+  let current = [...line]
+  for (let round = 0; round < iterations && current.length > 2; round++) {
+    const next: XY[] = [current[0]!]
+    for (let i = 0; i < current.length - 1; i++) {
+      next.push(lerp(current[i]!, current[i + 1]!, 0.25))
+      next.push(lerp(current[i]!, current[i + 1]!, 0.75))
+    }
+    next.push(current[current.length - 1]!)
+    current = next
+  }
+  return current
+}
+
+/** Evenly spaced points along `line`, about `step` metres apart. */
+const resampleLine = (line: readonly XY[], step: number): XY[] => {
+  const along = cumulative(line)
+  const total = along[along.length - 1] ?? 0
+  const count = Math.max(1, Math.ceil(total / step))
   const out: XY[] = []
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps
-    const u = 1 - t
-    out.push([
-      u * u * start[0] + 2 * u * t * control[0] + t * t * end[0],
-      u * u * start[1] + 2 * u * t * control[1] + t * t * end[1],
-    ])
+  let segment = 1
+  for (let i = 0; i <= count; i++) {
+    const target = (total * i) / count
+    while (segment < line.length - 1 && along[segment]! < target) segment++
+    const span = along[segment]! - along[segment - 1]!
+    const t = span <= 0 ? 0 : (target - along[segment - 1]!) / span
+    out.push(
+      lerp(line[segment - 1]!, line[segment]!, Math.min(1, Math.max(0, t)))
+    )
   }
   return out
 }
 
-const pushUnique = (path: XY[], points: readonly XY[]) => {
-  for (const point of points) {
-    const last = path[path.length - 1]
-    if (last && hypot(last, point) < 0.5) continue
-    path.push(point)
+/**
+ * Gaussian blur along an evenly spaced line, `sigma` in samples. The window
+ * shrinks symmetrically near the ends so both end points stay put.
+ */
+const gaussianSmooth = (line: readonly XY[], sigma: number): XY[] => {
+  const reach = Math.ceil(sigma * 3)
+  const weights = Array.from({ length: reach + 1 }, (_, k) =>
+    Math.exp(-(k * k) / (2 * sigma * sigma))
+  )
+  return line.map((point, i) => {
+    const r = Math.min(reach, i, line.length - 1 - i)
+    if (r === 0) return point
+    let x = 0
+    let y = 0
+    let total = 0
+    for (let k = -r; k <= r; k++) {
+      const w = weights[Math.abs(k)]!
+      const q = line[i + k]!
+      x += q[0] * w
+      y += q[1] * w
+      total += w
+    }
+    return [x / total, y / total]
+  })
+}
+
+const LANE_SIMPLIFY_METERS = 6
+const LANE_CHAIKIN_ROUNDS = 3
+const LANE_STEP_METERS = 10
+/** Blur radius (one sigma) along the lane: irons out short OSM jogs. */
+const LANE_BLUR_METERS = 35
+
+type SmoothLane = {
+  points: XY[]
+  along: number[]
+  normals: XY[]
+}
+
+const smoothLaneCache = new WeakMap<readonly LngLat[], SmoothLane>()
+
+/**
+ * The OSM lane with its polyline corners removed: simplified, Chaikin-smoothed,
+ * resampled every few metres and blurred, with a unit normal at each sample.
+ */
+const smoothLaneOf = (lane: readonly LngLat[]): SmoothLane => {
+  const cached = smoothLaneCache.get(lane)
+  if (cached) return cached
+  const points = gaussianSmooth(
+    resampleLine(
+      chaikin(
+        simplifyLine(lane.map(toXY), LANE_SIMPLIFY_METERS),
+        LANE_CHAIKIN_ROUNDS
+      ),
+      LANE_STEP_METERS
+    ),
+    LANE_BLUR_METERS / LANE_STEP_METERS
+  )
+  const normals = points.map((_, i): XY => {
+    const a = points[Math.max(0, i - 1)]!
+    const b = points[Math.min(points.length - 1, i + 1)]!
+    const len = hypot(a, b) || 1
+    return [-(b[1] - a[1]) / len, (b[0] - a[0]) / len]
+  })
+  const smooth = { points, along: cumulative(points), normals }
+  smoothLaneCache.set(lane, smooth)
+  return smooth
+}
+
+/** Smoothed lane as lon/lat, for tests and debugging. */
+export const smoothThamesLane = (lane: readonly LngLat[]): LngLat[] =>
+  smoothLaneOf(lane).points.map(toLngLat)
+
+const laneFrameAt = (lane: SmoothLane, s: number) => {
+  const { points, along, normals } = lane
+  const total = along[along.length - 1] ?? 0
+  const target = Math.min(Math.max(s, 0), total)
+  let lo = 1
+  let hi = points.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (along[mid]! < target) lo = mid + 1
+    else hi = mid
+  }
+  const span = along[lo]! - along[lo - 1]!
+  const t = span <= 0 ? 0 : (target - along[lo - 1]!) / span
+  const normal = lerp(normals[lo - 1]!, normals[lo]!, t)
+  const len = Math.hypot(normal[0], normal[1]) || 1
+  return {
+    point: lerp(points[lo - 1]!, points[lo]!, t),
+    normal: [normal[0] / len, normal[1] / len] as XY,
   }
 }
 
+const offsetPoint = (lane: SmoothLane, s: number, d: number): XY => {
+  const { point, normal } = laneFrameAt(lane, s)
+  return [point[0] + normal[0] * d, point[1] + normal[1] * d]
+}
+
+/** Signed distance of `point` from the smoothed lane, and where it projects. */
+const laneCoordinates = (lane: SmoothLane, point: XY) => {
+  const at = projectPointOnLine(lane.points, lane.along, point)
+  const { normal } = laneFrameAt(lane, at.along)
+  const d =
+    (point[0] - at.closest[0]) * normal[0] +
+    (point[1] - at.closest[1]) * normal[1]
+  return { s: at.along, d }
+}
+
+const smoothstep = (t: number) => t * t * (3 - 2 * t)
+
+/** How far along the lane a route takes to bend in to a pier `offset` metres away. */
+export const pierRampMeters = (offset: number) =>
+  Math.min(450, Math.max(160, Math.abs(offset) * 3))
+
+export type RouteStop = {
+  coord: LngLat
+  /**
+   * Bend length along the lane. Pass the same value to every route that
+   * serves the pier so their bends stay parallel and never cross.
+   */
+  ramp?: number
+}
+
 /**
- * Follow `lane` and, near each pier, peel off along a quadratic to touch the
- * pier, then rejoin the lane.
+ * Draw a route along a smoothed Thames lane from its first pier to its last.
+ *
+ * The route's sideways offset from the lane is eased (smoothstep) between
+ * key points: zero on open river, the pier's own offset at each pier. So it
+ * starts exactly at its first pier, bends out to the lane, bends in through
+ * each pier it serves (level with the bank as it passes), and stops exactly
+ * at its last pier: no tails past a terminus. Piers too close together to
+ * return to the lane are joined directly; two piers almost facing each other
+ * across the river (a ferry crossing) are joined by a straight line.
  */
-export const traceLaneWithPierApproaches = (
+export const traceRouteAlongLane = (
   lane: readonly LngLat[],
-  piers: readonly LngLat[],
-  approachMeters = 90
+  stops: readonly RouteStop[]
 ): LngLat[] => {
-  if (lane.length < 2) return [...lane]
-  const line = lane.map(toXY)
+  if (lane.length < 2 || stops.length === 0) return []
+  const smooth = smoothLaneOf(lane)
+  const keys: { s: number; d: number; xy: XY; ramp: number }[] = []
+  for (const stop of stops) {
+    const xy = toXY(stop.coord)
+    const { s, d } = laneCoordinates(smooth, xy)
+    const last = keys[keys.length - 1]
+    if (last && hypot(last.xy, xy) < 25) continue
+    keys.push({ s, d, xy, ramp: stop.ramp ?? pierRampMeters(d) })
+  }
+  keys.sort((a, b) => a.s - b.s)
+  if (keys.length === 1) return [toLngLat(keys[0]!.xy)]
+
+  const path: XY[] = [keys[0]!.xy]
+  const push = (point: XY) => {
+    const last = path[path.length - 1]
+    if (last && hypot(last, point) < 0.5) return
+    path.push(point)
+  }
+  const ease = (s0: number, d0: number, s1: number, d1: number) => {
+    const span = s1 - s0
+    if (span <= 0) return
+    const steps = Math.max(12, Math.ceil(span / LANE_STEP_METERS))
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps
+      push(offsetPoint(smooth, s0 + span * t, d0 + (d1 - d0) * smoothstep(t)))
+    }
+  }
+  const follow = (s0: number, s1: number) => {
+    const steps = Math.max(1, Math.ceil((s1 - s0) / LANE_STEP_METERS))
+    for (let i = 1; i <= steps; i++) {
+      push(offsetPoint(smooth, s0 + ((s1 - s0) * i) / steps, 0))
+    }
+  }
+
+  for (let i = 0; i < keys.length - 1; i++) {
+    const from = keys[i]!
+    const to = keys[i + 1]!
+    const gap = to.s - from.s
+    if (gap < 0.6 * Math.abs(to.d - from.d)) {
+      push(to.xy)
+      continue
+    }
+    if (gap > from.ramp + to.ramp + 40) {
+      ease(from.s, from.d, from.s + from.ramp, 0)
+      follow(from.s + from.ramp, to.s - to.ramp)
+      ease(to.s - to.ramp, 0, to.s, to.d)
+    } else {
+      ease(from.s, from.d, to.s, to.d)
+    }
+    // Land exactly on the pier (the eased point is within a metre of it).
+    path[path.length - 1] = to.xy
+  }
+  return simplifyLine(path, 0.5).map(toLngLat)
+}
+
+/** Arrows stop this far short of a terminus, clear of the pier and its labels. */
+const ARROW_END_MARGIN_METERS = 150
+
+/**
+ * Halves of a route for its direction arrows: from the middle out to each
+ * end, so arrows on either half point towards that half's terminus. Each
+ * half stops short of its terminus so no arrow sits on the end pier.
+ */
+export const routeArrowPaths = (coordinates: readonly LngLat[]): LngLat[][] => {
+  if (coordinates.length < 2) return []
+  const line = coordinates.map(toXY)
   const along = cumulative(line)
   const total = along[along.length - 1] ?? 0
-  const projected = piers
-    .map((pier) => {
-      const xy = toXY(pier)
-      const at = projectPointOnLine(line, along, xy)
-      return { xy, ...at }
-    })
-    .filter((row) => row.offset < 800)
-    .sort((a, b) => a.along - b.along)
-  if (projected.length === 0) {
-    return lane.map((point) => [point[0], point[1]] as LngLat)
-  }
-
-  const windowOf = (row: (typeof projected)[number], index: number) => {
-    const before =
-      index === 0 ? row.along : (row.along - projected[index - 1]!.along) / 2
-    const after =
-      index === projected.length - 1
-        ? total - row.along
-        : (projected[index + 1]!.along - row.along) / 2
-    const reach = Math.min(
-      Math.max(approachMeters, row.offset * 1.2),
-      140,
-      Math.max(36, before - 8),
-      Math.max(36, after - 8)
-    )
-    return {
-      leave: Math.max(0, row.along - reach),
-      rejoin: Math.min(total, row.along + reach),
-    }
-  }
-
-  const path: XY[] = []
-  let cursor = Math.max(0, windowOf(projected[0]!, 0).leave)
-  pushUnique(path, [pointAt(line, along, cursor)])
-
-  for (let i = 0; i < projected.length; i++) {
-    const row = projected[i]!
-    const { leave, rejoin } = windowOf(row, i)
-    if (leave > cursor) {
-      pushUnique(path, sliceLine(line, along, cursor, leave))
-    }
-    const leavePt = pointAt(line, along, leave)
-    const rejoinPt = pointAt(line, along, rejoin)
-    pushUnique(path, quadratic(leavePt, row.closest, row.xy, 7))
-    pushUnique(path, quadratic(row.xy, row.closest, rejoinPt, 7))
-    cursor = rejoin
-  }
-  return path.map(toLngLat)
+  const mid = total / 2
+  const margin = Math.min(ARROW_END_MARGIN_METERS, total / 4)
+  const toEnd = sliceLine(line, along, mid, total - margin)
+  const toStart = sliceLine(line, along, margin, mid).reverse()
+  return [toEnd, toStart]
+    .filter((half) => half.length >= 2)
+    .map((half) => half.map(toLngLat))
 }
 
 const riverLineStationIds = (lineId: string): string[] => {
@@ -316,13 +523,33 @@ export const splitRb1AtWestminster = (
   }
 }
 
+/**
+ * One bend length per pier, from its offset to whichever lane is further
+ * away, so every route serving the pier bends in parallel.
+ */
+const pierRamps = (coords: ReadonlyMap<string, LngLat>) => {
+  const lanes = [THAMES_LANE_ONE_THIRD, THAMES_LANE_TWO_THIRDS].map(
+    smoothLaneOf
+  )
+  const ramps = new Map<string, number>()
+  for (const [id, coord] of coords) {
+    const xy = toXY(coord)
+    const offset = Math.max(
+      ...lanes.map((lane) => Math.abs(laneCoordinates(lane, xy).d))
+    )
+    ramps.set(id, pierRampMeters(offset))
+  }
+  return ramps
+}
+
 const pathFor = (
   lane: readonly LngLat[],
-  piers: readonly OrderedPier[]
+  piers: readonly OrderedPier[],
+  ramps: ReadonlyMap<string, number>
 ): LngLat[] =>
-  traceLaneWithPierApproaches(
+  traceRouteAlongLane(
     lane,
-    piers.map((pier) => pier.coord)
+    piers.map((pier) => ({ coord: pier.coord, ramp: ramps.get(pier.id) }))
   )
 
 const woolwichFerryPath = (coords: ReadonlyMap<string, LngLat>): LngLat[] => {
@@ -342,6 +569,21 @@ export const riverRouteUnderlineColour = (lineId: string): string => {
     return RIVER_ROUTE_MAP_COLOURS.woolwichFerry
   }
   return RIVER_ROUTE_MAP_COLOURS.rb1
+}
+
+/**
+ * Chip underline colours as CSS custom properties: the official hex in light
+ * mode and, in dark mode, the same night OKLCH mapping the tube line tokens
+ * and map lines use (`mapLineColorForBasemap`).
+ */
+export const riverRouteUnderlineVars = (
+  lineId: string
+): Record<"--river-line-day" | "--river-line-night", string> => {
+  const day = riverRouteUnderlineColour(lineId)
+  return {
+    "--river-line-day": day,
+    "--river-line-night": mapLineColorForBasemap(day, true),
+  }
 }
 
 /** Route polylines for the River editor map, or an empty list until coords are ready. */
@@ -370,7 +612,8 @@ export const buildRiverRouteLines = (
   const ferry = woolwichFerryPath(coords)
 
   const lines: RiverRouteLine[] = []
-  const dailyPath = pathFor(THAMES_LANE_ONE_THIRD, daily)
+  const ramps = pierRamps(coords)
+  const dailyPath = pathFor(THAMES_LANE_ONE_THIRD, daily, ramps)
   if (dailyPath.length >= 2) {
     lines.push({
       id: "rb1",
@@ -378,7 +621,7 @@ export const buildRiverRouteLines = (
       coordinates: dailyPath,
     })
   }
-  const offPeakPath = pathFor(THAMES_LANE_ONE_THIRD, offPeak)
+  const offPeakPath = pathFor(THAMES_LANE_ONE_THIRD, offPeak, ramps)
   if (offPeakPath.length >= 2) {
     lines.push({
       id: "rb1-off-peak",
@@ -387,15 +630,16 @@ export const buildRiverRouteLines = (
       coordinates: offPeakPath,
     })
   }
-  const rb4Path = pathFor(THAMES_LANE_ONE_THIRD, rb4)
+  const rb4Path = pathFor(THAMES_LANE_ONE_THIRD, rb4, ramps)
   if (rb4Path.length >= 2) {
     lines.push({
       id: "rb4",
       color: RIVER_ROUTE_MAP_COLOURS.rb4,
+      arrows: false,
       coordinates: rb4Path,
     })
   }
-  const rb6Path = pathFor(THAMES_LANE_TWO_THIRDS, rb6)
+  const rb6Path = pathFor(THAMES_LANE_TWO_THIRDS, rb6, ramps)
   if (rb6Path.length >= 2) {
     lines.push({
       id: "rb6",
@@ -408,6 +652,7 @@ export const buildRiverRouteLines = (
       id: "woolwich-ferry",
       color: RIVER_ROUTE_MAP_COLOURS.woolwichFerry,
       dashed: true,
+      arrows: false,
       coordinates: ferry,
     })
   }
