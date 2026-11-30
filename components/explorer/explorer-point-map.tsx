@@ -13,6 +13,7 @@ import {
   TRANSIT_GEOMETRY_PUBLIC_ASSETS,
 } from "@/lib/tfl/geography-credits"
 import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
+import { applyBasemapFills } from "@/lib/tfl/basemap-fills"
 import { provideMissingStyleImages } from "@/components/tfl/maps/provide-missing-style-images"
 import { TFL_MODAL_COLOURS } from "@/lib/tfl/brand-colours"
 import {
@@ -1989,6 +1990,7 @@ export const ExplorerPointMap = ({
     const cycleMarkers = cycleMarkersRef.current
 
     map.on("load", () => {
+      applyBasemapFills(map, dark)
       addExplorerLayers(
         map,
         dark,
@@ -2105,6 +2107,7 @@ export const ExplorerPointMap = ({
     }
 
     const applyStyle = () => {
+      applyBasemapFills(map, dark)
       addExplorerLayers(
         map,
         dark,
