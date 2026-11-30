@@ -60,7 +60,7 @@ describe("homepage search field", () => {
     assert.doesNotMatch(page, /h-\[4\.5rem\][^"]*\brounded/)
   })
 
-  it("squares MapLibre's zoom and credits controls in the search view and Customise editor maps only", () => {
+  it("squares MapLibre's zoom control in the search view and Customise editor maps only", () => {
     const css = read("app/globals.css")
     assert.match(search, /<div data-search-map className=/)
     const squareRules = [...css.matchAll(/([^{}]*maplibregl-ctrl[^{]*)\{[^}]*border-radius:\s*0/g)]
@@ -68,12 +68,7 @@ describe("homepage search field", () => {
       rule[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((part) => part.trim()).filter(Boolean)
     )
     const allowed = /^\[data-(?:search-map|customise-editor-map)\] /
-    for (const control of [
-      ".maplibregl-ctrl-group",
-      ".maplibregl-ctrl-group button",
-      ".maplibregl-ctrl-attrib",
-      ".maplibregl-ctrl-attrib-button",
-    ]) {
+    for (const control of [".maplibregl-ctrl-group", ".maplibregl-ctrl-group button"]) {
       assert.ok(
         selectors.includes(`[data-search-map] ${control}`),
         `search view squares ${control}`
@@ -84,8 +79,25 @@ describe("homepage search field", () => {
       )
     }
     // Everywhere else MapLibre keeps its rounding (DROP SQUARE).
-    for (const selector of selectors)
+    for (const selector of selectors) {
       assert.match(selector, allowed, `unscoped square override: ${selector}`)
+      assert.doesNotMatch(selector, /ctrl-attrib/, `credits squared: ${selector}`)
+    }
+  })
+
+  it("draws the map credits as a pill when open and a circle when collapsed, on every map", () => {
+    const css = read("app/globals.css")
+    const pillRule = [...css.matchAll(/([^{}]*maplibregl-ctrl-attrib[^{]*)\{[^}]*border-radius:\s*9999px/g)]
+    const selectors = pillRule.flatMap((rule) =>
+      rule[1]!.replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((part) => part.trim()).filter(Boolean)
+    )
+    for (const control of [
+      ".maplibregl-ctrl-attrib.maplibregl-compact",
+      ".maplibregl-ctrl-attrib.maplibregl-compact-show",
+      ".maplibregl-ctrl-attrib-button",
+    ]) {
+      assert.ok(selectors.includes(control), `credits pill: ${control}`)
+    }
   })
 
   it("opens the view with the field exactly where it was tapped", () => {

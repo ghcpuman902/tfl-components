@@ -10,7 +10,9 @@ import { cn } from "@/lib/utils"
 import { useDocumentDark } from "@/hooks/use-document-dark"
 import {
   openFreeMapStyleUrl,
+  SHORT_BASEMAP_CREDIT_BELOW_PX,
   TRANSIT_GEOMETRY_PUBLIC_ASSETS,
+  withShortBasemapCredit,
 } from "@/lib/tfl/geography-credits"
 import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
 import { applyBasemapFills } from "@/lib/tfl/basemap-fills"
@@ -1677,6 +1679,16 @@ const applyEditorLabelPlacement = (
   return placed
 }
 
+const basemapStyleOptions = (shortCredit: boolean) =>
+  shortCredit
+    ? {
+        transformStyle: (
+          _previous: maplibregl.StyleSpecification | undefined,
+          next: maplibregl.StyleSpecification
+        ) => withShortBasemapCredit(next),
+      }
+    : undefined
+
 const collapseMapAttribution = (map: maplibregl.Map) => {
   const el = map.getContainer().querySelector(".maplibregl-ctrl-attrib")
   if (!el) return
@@ -1783,6 +1795,7 @@ export const ExplorerPointMap = ({
   const pointLabelRef = useRef(pointLabel)
   const symbolAvoidEdgesRef = useRef(symbolAvoidEdges)
   const collapseAttributionRef = useRef(collapseAttribution)
+  const shortCreditRef = useRef(false)
   const [mapEpoch, setMapEpoch] = useState(0)
   const lastFitSignatureRef = useRef("")
   const geojsonRef = useRef<ReturnType<typeof toExplorerGeojson> | null>(null)
@@ -1893,14 +1906,19 @@ export const ExplorerPointMap = ({
     const container = containerRef.current
     if (!container || mapRef.current) return
 
+    // Narrow maps get the short credit so it stays on one line when open.
+    shortCreditRef.current = container.clientWidth < SHORT_BASEMAP_CREDIT_BELOW_PX
     const map = new maplibregl.Map({
       container,
-      style: openFreeMapStyleUrl(dark),
+      style: shortCreditRef.current ? undefined : openFreeMapStyleUrl(dark),
       center: initialView ? [initialView.lon, initialView.lat] : LONDON_CENTER,
       zoom: initialView?.zoom ?? FALLBACK_ZOOM,
       attributionControl: { compact: true },
       cooperativeGestures,
     })
+    if (shortCreditRef.current) {
+      map.setStyle(openFreeMapStyleUrl(dark), basemapStyleOptions(true))
+    }
     provideMissingStyleImages(map)
 
     map.addControl(
@@ -2159,7 +2177,10 @@ export const ExplorerPointMap = ({
       })
     }
 
-    map.setStyle(openFreeMapStyleUrl(dark))
+    map.setStyle(
+      openFreeMapStyleUrl(dark),
+      basemapStyleOptions(shortCreditRef.current)
+    )
     map.once("style.load", applyStyle)
     return () => {
       map.off("style.load", applyStyle)

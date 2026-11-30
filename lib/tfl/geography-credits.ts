@@ -129,3 +129,49 @@ export const OPENFREEMAP_BASEMAP_CREDIT: GeographyCredit = {
   datasetUrl: "https://tiles.openfreemap.org/",
   attribution: "© OpenStreetMap contributors · © OpenFreeMap",
 }
+
+/**
+ * Short form of the OpenFreeMap style's own credit ("OpenFreeMap © OpenMapTiles
+ * Data from OpenStreetMap"), for maps too narrow to show that on one line.
+ * Same three links. OpenMapTiles and OpenStreetMap keep their names with ©, as
+ * their licences ask; only the "Data from" wording goes.
+ */
+export const OPENFREEMAP_SHORT_ATTRIBUTION_HTML =
+  '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> ' +
+  '<a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> ' +
+  '<a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap</a>'
+
+/**
+ * Maps narrower than this (px) use the short basemap credit: the full line
+ * needs about 380 px of map once open, so phones get the short form and
+ * wider maps keep the full one.
+ */
+export const SHORT_BASEMAP_CREDIT_BELOW_PX = 380
+
+const isOpenFreeMapSource = (source: unknown): boolean => {
+  if (!source || typeof source !== "object") return false
+  const url = (source as { url?: unknown }).url
+  return (
+    typeof url === "string" && url.startsWith("https://tiles.openfreemap.org/")
+  )
+}
+
+/**
+ * Style transform: put the short credit on the OpenFreeMap tile sources.
+ * Explicit source options win over the TileJSON credit in MapLibre.
+ */
+export const withShortBasemapCredit = <
+  T extends { sources: Record<string, unknown> },
+>(
+  style: T
+): T => ({
+  ...style,
+  sources: Object.fromEntries(
+    Object.entries(style.sources).map(([id, source]) => [
+      id,
+      isOpenFreeMapSource(source)
+        ? { ...(source as object), attribution: OPENFREEMAP_SHORT_ATTRIBUTION_HTML }
+        : source,
+    ])
+  ),
+})

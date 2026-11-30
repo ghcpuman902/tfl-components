@@ -33,8 +33,10 @@ import {
   removeLine,
 } from "@/lib/tfl/board-customise"
 import {
-  CENTRAL_THAMES_BOUNDS,
   CENTRAL_THAMES_VIEW,
+  RIVER_EDITOR_OPEN_BOUNDS,
+  RIVER_EDITOR_OPEN_PADDING,
+  RIVER_EDITOR_OPEN_VIEW,
   RIVER_SERVICES_HEX,
   boardStopView,
   nothingNearLine,
@@ -310,8 +312,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
           <CustomiseEditorMap
             points={piers}
             selectedId={api.riverStopId}
-            initialView={CENTRAL_THAMES_VIEW}
-            fitBounds={CENTRAL_THAMES_BOUNDS}
+            initialView={RIVER_EDITOR_OPEN_VIEW}
+            fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
+            fitPadding={RIVER_EDITOR_OPEN_PADDING}
             symbolAvoidEdges
             pointLabel={(point) => pierMapLabel(point.name)}
             pointLabelRank={pierLabelRank}
