@@ -16,6 +16,16 @@ import {
 } from "@/lib/tfl/geography-credits"
 import { mapLineColorForBasemap } from "@/lib/tfl/dark-line-colours"
 import { applyBasemapFills } from "@/lib/tfl/basemap-fills"
+import {
+  USER_DOT_COLLISION_PX,
+  USER_DOT_HALO_PX,
+  USER_DOT_RADIUS_PX,
+  WALK_RING_LABEL,
+  pickRingLabelSpot,
+  ringLabelCandidates,
+  userLocationPaint,
+  walkRingCollection,
+} from "@/lib/tfl/user-location-ring"
 import { provideMissingStyleImages } from "@/components/tfl/maps/provide-missing-style-images"
 import { TFL_MODAL_COLOURS } from "@/lib/tfl/brand-colours"
 import {
@@ -78,6 +88,15 @@ const HIT_LAYER_ID = "explorer-points-hit"
 const LABEL_LAYER_ID = "explorer-points-label"
 const SELECTED_LABEL_LAYER_ID = "explorer-points-label-selected"
 const SEARCH_SOURCE_ID = "explorer-search-circle"
+const USER_RING_SOURCE_ID = "explorer-user-ring"
+const USER_RING_FILL_ID = "explorer-user-ring-fill"
+const USER_RING_LINE_ID = "explorer-user-ring-line"
+const USER_DOT_SOURCE_ID = "explorer-user-dot"
+const USER_DOT_LAYER_ID = "explorer-user-dot"
+const USER_DOT_COLLISION_ID = "explorer-user-dot-collision"
+const USER_LABEL_SOURCE_ID = "explorer-user-ring-label"
+const USER_LABEL_LAYER_ID = "explorer-user-ring-label"
+const USER_LABEL_PX = 12
 const SEARCH_FILL_ID = "explorer-search-circle-fill"
 const SEARCH_LINE_ID = "explorer-search-circle-line"
 const BUS_RED = TFL_MODAL_COLOURS.buses.hex
@@ -170,6 +189,18 @@ type ExplorerPointMapProps = {
    * Used by the River editor so the default view stays on the central Thames.
    */
   fitBounds?: { west: number; east: number; south: number; north: number }
+  /**
+   * Fly the camera to fit this box (animated unless reduced motion), once per
+   * new box. While set it wins over `fitToPoints`, so a later points update
+   * cannot pull the camera back. Used by "Near me" in the Customise editors.
+   */
+  flyToBounds?: { west: number; east: number; south: number; north: number }
+  /**
+   * "Near me": a red dot where you are and a 10-minute walk ring (800 m,
+   * drawn on the ground so it scales with zoom), named on the ring only
+   * where the name fits clear of the edges and the markers.
+   */
+  userLocation?: { lat: number; lon: number }
   /** Padding passed to fitBounds when `fitToPoints` or `fitBounds` is on. */
   fitPadding?:
     number | { top: number; right: number; bottom: number; left: number }
@@ -1770,6 +1801,8 @@ export const ExplorerPointMap = ({
   alwaysPinIds,
   fitToPoints = false,
   fitBounds,
+  flyToBounds,
+  userLocation,
   fitPadding,
   pointLabel,
   pointLabelRank,
@@ -1798,6 +1831,7 @@ export const ExplorerPointMap = ({
   const shortCreditRef = useRef(false)
   const [mapEpoch, setMapEpoch] = useState(0)
   const lastFitSignatureRef = useRef("")
+  const flyToRef = useRef(flyToBounds != null)
   const geojsonRef = useRef<ReturnType<typeof toExplorerGeojson> | null>(null)
   const busMarkersRef = useRef(new Map<string, maplibregl.Marker>())
   const cycleMarkersRef = useRef(new Map<string, CycleMarkerEntry>())
@@ -2244,7 +2278,7 @@ export const ExplorerPointMap = ({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || (!fitToPoints && !fitBounds)) return
+    if (!map || (!fitToPoints && !fitBounds) || flyToRef.current) return
     const signature = fitBounds
       ? fitBoundsSignature(fitBounds)
       : pointsFitSignature(points)
@@ -2274,6 +2308,215 @@ export const ExplorerPointMap = ({
       map.off("idle", apply)
     }
   }, [points, fitToPoints, fitBounds, fitPadding, mapEpoch])
+
+  const userLat = userLocation?.lat
+  const userLon = userLocation?.lon
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    const container = map.getContainer()
+    const clear = () => {
+      for (const id of [USER_DOT_COLLISION_ID, USER_LABEL_LAYER_ID, USER_DOT_LAYER_ID, USER_RING_LINE_ID, USER_RING_FILL_ID])
+        if (map.getLayer(id)) map.removeLayer(id)
+      for (const id of [USER_LABEL_SOURCE_ID, USER_DOT_SOURCE_ID, USER_RING_SOURCE_ID])
+        if (map.getSource(id)) map.removeSource(id)
+      delete container.dataset.userRing
+      delete container.dataset.userDot
+    }
+    if (userLat == null || userLon == null) {
+      if (map.isStyleLoaded()) clear()
+      return
+    }
+    const paint = userLocationPaint(dark)
+    const placeLabel = () => {
+      const source = map.getSource(USER_LABEL_SOURCE_ID) as
+        maplibregl.GeoJSONSource | undefined
+      if (!source) return
+      const candidates = ringLabelCandidates(userLon, userLat)
+      const canvas = map.getCanvas()
+      const markers = pointsRef.current.flatMap((point) =>
+        typeof point.lat === "number" && typeof point.lon === "number"
+          ? [map.project([point.lon, point.lat])]
+          : []
+      )
+      // A generous estimate of the text box, so a near miss counts as a clash.
+      const label = {
+        width: WALK_RING_LABEL.length * USER_LABEL_PX * 0.62 + 8,
+        height: USER_LABEL_PX * 1.6,
+      }
+      const index = pickRingLabelSpot(
+        candidates.map((spot) => map.project(spot)),
+        { width: canvas.clientWidth, height: canvas.clientHeight },
+        label,
+        [...markers, map.project([userLon, userLat])]
+      )
+      const spot = index >= 0 ? candidates[index] : undefined
+      source.setData({
+        type: "FeatureCollection",
+        features: spot
+          ? [
+              {
+                type: "Feature",
+                properties: {},
+                geometry: { type: "Point", coordinates: spot },
+              },
+            ]
+          : [],
+      })
+      container.dataset.userRingLabel = spot ? "shown" : "hidden"
+    }
+    const apply = () => {
+      clear()
+      const before = map.getLayer(LAYER_ID) ? LAYER_ID : undefined
+      map.addSource(USER_RING_SOURCE_ID, {
+        type: "geojson",
+        data: walkRingCollection(userLon, userLat),
+      })
+      map.addLayer(
+        {
+          id: USER_RING_FILL_ID,
+          type: "fill",
+          source: USER_RING_SOURCE_ID,
+          paint: { "fill-color": paint.ring, "fill-opacity": dark ? 0.05 : 0.035 },
+        },
+        before
+      )
+      map.addLayer(
+        {
+          id: USER_RING_LINE_ID,
+          type: "line",
+          source: USER_RING_SOURCE_ID,
+          paint: {
+            "line-color": paint.ring,
+            "line-width": 1.5,
+            "line-opacity": 0.8,
+            "line-dasharray": [2, 1.5],
+          },
+        },
+        before
+      )
+      map.addSource(USER_DOT_SOURCE_ID, {
+        type: "geojson",
+        data: {
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: [userLon, userLat] },
+        },
+      })
+      map.addLayer({
+        id: USER_DOT_LAYER_ID,
+        type: "circle",
+        source: USER_DOT_SOURCE_ID,
+        paint: {
+          "circle-radius": USER_DOT_RADIUS_PX,
+          "circle-color": paint.dot,
+          "circle-stroke-color": paint.dotStroke,
+          "circle-stroke-width": USER_DOT_HALO_PX,
+        },
+      })
+      map.addSource(USER_LABEL_SOURCE_ID, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      })
+      map.addLayer({
+        id: USER_LABEL_LAYER_ID,
+        type: "symbol",
+        source: USER_LABEL_SOURCE_ID,
+        layout: {
+          "text-field": WALK_RING_LABEL,
+          "text-font": ["Noto Sans Regular"],
+          "text-size": USER_LABEL_PX,
+          "text-allow-overlap": false,
+          "symbol-avoid-edges": true,
+        },
+        paint: {
+          "text-color": paint.label,
+          "text-halo-color": paint.labelHalo,
+          "text-halo-width": 1.5,
+        },
+      })
+      // Top layer, so it places first: an invisible box over the dot and its
+      // halo that stop and dock names must keep clear of, as the station
+      // collision box does for station circles.
+      if (!map.hasImage(USER_DOT_COLLISION_ID)) {
+        map.addImage(USER_DOT_COLLISION_ID, {
+          width: USER_DOT_COLLISION_PX,
+          height: USER_DOT_COLLISION_PX,
+          data: new Uint8Array(USER_DOT_COLLISION_PX * USER_DOT_COLLISION_PX * 4),
+        })
+      }
+      map.addLayer({
+        id: USER_DOT_COLLISION_ID,
+        type: "symbol",
+        source: USER_DOT_SOURCE_ID,
+        layout: {
+          "icon-image": USER_DOT_COLLISION_ID,
+          "icon-padding": 0,
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": false,
+        },
+        paint: { "icon-opacity": 0 },
+      })
+      container.dataset.userRing = "shown"
+      // For tests: the dot's drawn colour.
+      container.dataset.userDot = paint.dot
+      placeLabel()
+    }
+    let applied = false
+    const run = () => {
+      applied = true
+      apply()
+    }
+    if (map.isStyleLoaded()) run()
+    else map.once("idle", run)
+    // Re-place after the camera settles: never during a move.
+    const onMoveEnd = () => placeLabel()
+    map.on("moveend", onMoveEnd)
+    return () => {
+      map.off("idle", run)
+      map.off("moveend", onMoveEnd)
+      if (applied && map.getStyle()) clear()
+    }
+  }, [userLat, userLon, dark, mapEpoch])
+
+  const flySignature = flyToBounds ? fitBoundsSignature(flyToBounds) : ""
+  useEffect(() => {
+    flyToRef.current = flySignature !== ""
+  }, [flySignature])
+  const flyBoxRef = useRef(flyToBounds)
+  useEffect(() => {
+    flyBoxRef.current = flyToBounds
+  })
+  useEffect(() => {
+    const map = mapRef.current
+    const box = flyBoxRef.current
+    if (!map || !flySignature || !box) return
+    const apply = () => {
+      skipFollowSelectedRef.current = true
+      programmaticMoveRef.current = true
+      const container = map.getContainer()
+      map.fitBounds(
+        [
+          [box.west, box.south],
+          [box.east, box.north],
+        ],
+        {
+          padding: fitPadding ??
+            defaultFitPadding(container.clientWidth, container.clientHeight),
+          maxZoom: 16,
+          duration: prefersReducedMotion() ? 0 : 600,
+        }
+      )
+    }
+    if (map.getSource(SOURCE_ID) || map.isStyleLoaded()) {
+      apply()
+      return
+    }
+    map.once("idle", apply)
+    return () => {
+      map.off("idle", apply)
+    }
+  }, [flySignature, fitPadding, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current
