@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { XIcon } from "lucide-react"
 import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { EditorSearch } from "@/components/board/customise/editors"
@@ -17,7 +17,10 @@ import {
   useBusStops,
   type BusStopInfo,
 } from "@/components/board/customise/use-bus-stops"
-import { useBusMapPoints } from "@/components/board/customise/use-editor-map-points"
+import {
+  useBusMapPoints,
+  useNearbyBusMapPoints,
+} from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
@@ -30,7 +33,11 @@ import {
   placeLine,
   removeLine,
 } from "@/lib/tfl/board-customise"
-import { boardStopView } from "@/lib/tfl/customise-editor-map"
+import {
+  boardStopView,
+  nearMeFitBounds,
+  pointsByDistance,
+} from "@/lib/tfl/customise-editor-map"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
@@ -42,13 +49,21 @@ const StopRow = ({
   id,
   stop,
   onRemove,
+  onAdd,
 }: {
   id: string
   stop: BusStopInfo | undefined
-  onRemove: () => void
-}) => (
+  onRemove?: () => void
+  /** In the nearby list: the whole row adds the stop, and there is no remove. */
+  onAdd?: () => void
+}) => {
+  const Body = onAdd ? "button" : "span"
+  return (
   <li className="flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0">
-    <span className="flex min-w-0 flex-1 items-start gap-2">
+    <Body
+      {...(onAdd ? { type: "button" as const, onClick: onAdd } : {})}
+      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
+    >
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start text-lg leading-snug">
           <span className="min-w-0 flex-1 text-pretty">{stop?.name ?? " "}</span>
@@ -68,17 +83,20 @@ const StopRow = ({
         routes={dayRoutes(stop?.routes ?? []).slice(0, 6)}
         className="max-w-[45%] pt-0.5"
       />
-    </span>
-    <button
-      type="button"
-      aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
-      className={`${ICON_BUTTON} -my-1.5 -mr-2.5`}
-      onClick={onRemove}
-    >
-      <XIcon className="size-5" aria-hidden />
-    </button>
+    </Body>
+    {onRemove ? (
+      <button
+        type="button"
+        aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
+        className={`${ICON_BUTTON} -my-1.5 -mr-2.5`}
+        onClick={onRemove}
+      >
+        <XIcon className="size-5" aria-hidden />
+      </button>
+    ) : null}
   </li>
-)
+  )
+}
 
 /**
  * Buses: add a stop (the homepage search, bus stops only), the stops
@@ -88,7 +106,25 @@ const StopRow = ({
 export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.busStops
   const { stops, routes, ready } = useBusStops(ids)
-  const { points } = useBusMapPoints(ids)
+  const { points: boardPoints } = useBusMapPoints(ids)
+  // "Near me": the map flies to you and the nearest stops, in place.
+  const [located, setLocated] = useState<{ lat: number; lon: number }>()
+  // Before "Near me", the stops around the Board's place.
+  const { points: nearby, routes: nearbyRoutes } = useNearbyBusMapPoints(
+    located ?? api.search.near
+  )
+  const nearbyStops = pointsByDistance(
+    // Individual stops a route serves, as the search lists them.
+    nearby.filter(
+      (point) =>
+        !ids.includes(point.id) && (nearbyRoutes.get(point.id)?.length ?? 0) > 0
+    ),
+    located ?? api.search.near ?? { lat: 51.5074, lon: -0.1278 }
+  ).slice(0, 8)
+  const points = useMemo(() => {
+    const seen = new Set(boardPoints.map((point) => point.id))
+    return [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
+  }, [boardPoints, nearby])
   // Only for each route's destination.
   const arrivals = useDualPathArrivals({
     ...busArrivalsRequest(ids.join(",")),
@@ -147,16 +183,40 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
             if (hit.kind === "bus" && !ids.includes(hit.id))
               api.setBusStops([...ids, hit.id])
           }}
+          onLocate={setLocated}
         />
       </div>
       <CustomiseEditorMap
         points={points}
         selectedId={ids[0] ?? null}
         initialView={boardStopView(api.search.near)}
+        flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
+        userLocation={located}
+        fitToPoints={!located && nearby.length > 0}
         onSelect={(point) => {
           if (!ids.includes(point.id)) api.setBusStops([...ids, point.id])
         }}
       />
+      {nearbyStops.length > 0 ? (
+        <section aria-label="Nearby stops" data-nearby-list className="space-y-1">
+          <ul className="border-y border-border">
+            {nearbyStops.map((point) => (
+              <StopRow
+                key={point.id}
+                id={point.id}
+                stop={{
+                  id: point.id,
+                  name: point.name,
+                  letter: point.stopLetter,
+                  context: point.towards ? `towards ${point.towards}` : undefined,
+                  routes: nearbyRoutes.get(point.id) ?? [],
+                }}
+                onAdd={() => api.setBusStops([...ids, point.id])}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section aria-labelledby="customise-bus-stops" className="space-y-1">
         <div className="flex items-center justify-between gap-3">
           <SectionHeading id="customise-bus-stops">Stops</SectionHeading>
