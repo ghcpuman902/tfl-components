@@ -129,6 +129,7 @@ import {
   parseBoardConfig,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
+import { withTidyNames } from "@/lib/tfl/display-name"
 
 const readBoardPanelHeights = (): BoardPanelHeights => {
   try {
@@ -556,6 +557,11 @@ export const BoardDisplay = ({
     enabled: boardReady && showCycle,
     siteScope: "board",
   })
+  // Display only: TfL's names can carry a space before a comma.
+  const cycleDocksShown = useMemo(
+    () => withTidyNames(cyclePoints.data),
+    [cyclePoints.data]
+  )
 
   const keyRejected =
     appKey !== null &&
@@ -1120,7 +1126,7 @@ export const BoardDisplay = ({
         }
         return (
           <CycleHireDocksDisplay
-            data={cyclePoints.data}
+            data={cycleDocksShown}
             tiles={cycleTiles}
             behaviour={panelBehaviour}
             startDelayMs={unattended ? 1200 : undefined}
@@ -1148,7 +1154,7 @@ export const BoardDisplay = ({
       }
       return (
         <CycleHireDocksMap
-          data={cyclePoints.data}
+          data={cycleDocksShown}
           tiles={cycleTiles}
           showNavigation={!unattended}
         />
