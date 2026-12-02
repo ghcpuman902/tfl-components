@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronLeftIcon } from "lucide-react"
+import { useInPhoneOverviewSheet } from "@/components/board/customise/editor-sheet"
 import { SQUARE_BUTTON } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
 import { CUSTOMISE_PANEL_LABEL } from "@/lib/tfl/board-customise"
@@ -40,6 +41,8 @@ export const CustomiseShell = ({
   children: ReactNode
 }) => {
   const inSheet = onDone !== undefined
+  // Phone sheet 1: the drawer is the frame, so no fixed page of its own.
+  const inOverviewSheet = useInPhoneOverviewSheet() && !inSheet
   const [preview, setPreview] = useState(false)
   const heading = useRef<HTMLHeadingElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -70,8 +73,10 @@ export const CustomiseShell = ({
       className={cn(
         inSheet
           ? "flex flex-col"
-          : "fixed inset-0 z-50 flex h-[100svh] flex-col bg-background",
-        !inSheet && "md:static md:z-auto md:h-auto md:bg-transparent"
+          : inOverviewSheet
+            ? "flex min-h-0 flex-1 flex-col"
+            : "fixed inset-0 z-50 flex h-[100svh] flex-col bg-background",
+        !inSheet && !inOverviewSheet && "md:static md:z-auto md:h-auto md:bg-transparent"
       )}
     >
       <div className={cn("flex min-h-12 shrink-0 items-center justify-between border-b border-border", inSheet

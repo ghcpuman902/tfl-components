@@ -15,7 +15,7 @@ import {
 } from "@/components/board/board-preview-mode"
 import { BoardShareCard } from "@/components/board/board-share-card"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
-import { EditorSheet } from "@/components/board/customise/editor-sheet"
+import { EditorSheet, OverviewSheet } from "@/components/board/customise/editor-sheet"
 import type {
   CustomiseController,
   PanelTarget,
@@ -1049,9 +1049,16 @@ export const BoardStagedBuilder = ({
                     />
                   </button>
                 </div>
-                {advancedOpen ? (
-                  <div className="pt-1">
-                    {/* The part list stays on the page; a part's editor opens over it. */}
+                <OverviewSheet
+                  open={advancedOpen}
+                  title="Customise"
+                  onClose={() => {
+                    setEditing(null)
+                    setBusAdding(false)
+                    setAdvancedOpen(false)
+                  }}
+                >
+                    {/* The part list stays on the page (a sheet on a phone); a part's editor opens over it. */}
                     <CustomiseShell
                       api={{ ...controller, editing: null, busAdding: false }}
                       label="Customise"
@@ -1079,8 +1086,7 @@ export const BoardStagedBuilder = ({
                         <CustomiseVariantR api={controller} />
                       </CustomiseShell>
                     </EditorSheet>
-                  </div>
-                ) : null}
+                </OverviewSheet>
               </section>
             </div>
           </div>

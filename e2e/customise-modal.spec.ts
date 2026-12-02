@@ -118,6 +118,27 @@ test.describe("editor modal at 1440px", () => {
 test.describe("editor sheet at 390px", () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
+  test("the overview is sheet 1; a tap outside or Back closes only the top sheet", async ({ page }) => {
+    await openCustomise(page, "Cycle hire")
+    const overview = page.locator('[data-customise-sheet="overview"]')
+    await expect(overview).toHaveCount(1)
+    await openEditor(page, "Cycle hire")
+    await page.mouse.click(195, 40)
+    await expect(page.locator(SHEET)).toHaveCount(0)
+    await expect(overview).toHaveCount(1)
+    await openEditor(page, "Cycle hire")
+    await page.getByRole("button", { name: "Add docks", exact: true }).click()
+    await expect(page.locator('[data-editor-sheet="add"]')).toHaveCount(1)
+    await page.goBack()
+    await expect(page.locator('[data-editor-sheet="add"]')).toHaveCount(0)
+    await expect(page.locator('[data-editor-sheet="drawer"]')).toHaveCount(1)
+    await page.goBack()
+    await expect(page.locator(SHEET)).toHaveCount(0)
+    await expect(overview).toHaveCount(1)
+    await page.goBack()
+    await expect(overview).toHaveCount(0)
+  })
+
   test("a tap outside closes the bottom sheet and keeps the change", async ({ page }) => {
     await openCustomise(page, "Cycle hire")
     await openEditor(page, "Cycle hire")

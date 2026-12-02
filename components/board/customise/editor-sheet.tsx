@@ -60,6 +60,19 @@ const useMediaQuery = (query: string) =>
 const PhoneSheetContext = createContext(false)
 export const useInPhoneEditorSheet = () => useContext(PhoneSheetContext)
 
+/**
+ * A tap outside or Esc closes only the top sheet: a sheet with another open
+ * over it ignores the close (one level per gesture, like Back and swipe).
+ */
+const useTopSheetClose = (onClose: () => void) => {
+  const [popup, setPopup] = useState<HTMLDivElement | null>(null)
+  const onOpenChange = (next: boolean) => {
+    if (next || popup?.hasAttribute("data-nested-drawer-open")) return
+    onClose()
+  }
+  return { setPopup, onOpenChange }
+}
+
 /** The same light scrim as the modal, unblurred. */
 const SHEET_OVERLAY = "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
 
@@ -82,6 +95,7 @@ export const AddStopsSheet = ({
   const [open, setOpen] = useState(false)
   const [inspect, setInspect] = useState(false)
   useBackCloses(open, () => setOpen(false))
+  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() => setOpen(false))
   return (
     <>
       <Button
@@ -98,12 +112,11 @@ export const AddStopsSheet = ({
       </Button>
       <Drawer
         open={open}
-        onOpenChange={(next) => {
-          if (!next) setOpen(false)
-        }}
+        onOpenChange={closeTop}
         showSwipeHandle
       >
         <DrawerContent
+          ref={setPopup}
           data-editor-sheet="add"
           overlayClassName={SHEET_OVERLAY}
           className="[--drawer-height:88svh]"
@@ -151,7 +164,14 @@ const DESKTOP_QUERY = "(min-width: 48rem)"
 /** Two columns from this viewport width up (the modal is then 960 px or more wide). */
 const TWO_COLUMN_QUERY = "(min-width: 64rem)"
 
-/** Close on browser Back while open: one history entry per opening. */
+/** How many sheets are open, so each history entry knows its level. */
+let openSheets = 0
+
+/**
+ * Close on browser Back while open: one history entry per opening. Entries
+ * carry their level, so Back (or a nested sheet giving its entry back) closes
+ * only the sheet whose entry was left.
+ */
 const useBackCloses = (open: boolean, onClose: () => void) => {
   const closeRef = useRef(onClose)
   useEffect(() => {
@@ -159,16 +179,20 @@ const useBackCloses = (open: boolean, onClose: () => void) => {
   })
   useEffect(() => {
     if (!open) return
-    window.history.pushState({ customiseSheet: true }, "")
+    const level = ++openSheets
+    window.history.pushState({ customiseSheet: level }, "")
     let popped = false
-    const onPop = () => {
+    const onPop = (event: PopStateEvent) => {
+      const now = event.state?.customiseSheet
+      if (typeof now === "number" && now >= level) return
       popped = true
       closeRef.current()
     }
     window.addEventListener("popstate", onPop)
     return () => {
       window.removeEventListener("popstate", onPop)
-      if (!popped && window.history.state?.customiseSheet) window.history.back()
+      openSheets = level - 1
+      if (!popped && window.history.state?.customiseSheet === level) window.history.back()
     }
   }, [open])
 }
@@ -196,6 +220,7 @@ export const EditorSheet = ({
   const wide = useMediaQuery(TWO_COLUMN_QUERY)
   const [mapSlot, setMapSlot] = useState<HTMLElement | null>(null)
   useBackCloses(open, onClose)
+  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(onClose)
   useEffect(() => {
     if (!open || !desktop) return
     // A field that handles Esc itself (clearing its text) marks it handled.
@@ -254,12 +279,11 @@ export const EditorSheet = ({
   return (
     <Drawer
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
+      onOpenChange={closeTop}
       showSwipeHandle
     >
       <DrawerContent
+        ref={setPopup}
         data-editor-sheet="drawer"
         // The same light scrim as the modal, unblurred.
         overlayClassName={SHEET_OVERLAY}
@@ -271,6 +295,50 @@ export const EditorSheet = ({
             {children}
           </div>
         </PhoneSheetContext.Provider>
+      </DrawerContent>
+    </Drawer>
+  )
+}
+
+/** True inside the phone's overview sheet (sheet 1). */
+const OverviewSheetContext = createContext(false)
+export const useInPhoneOverviewSheet = () => useContext(OverviewSheetContext)
+
+/**
+ * Phone sheet 1, the Customise overview, over the Board. The editor sheets
+ * nest inside it. From 768 px up the overview stays on the page as before.
+ */
+export const OverviewSheet = ({
+  open,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean
+  title: string
+  onClose: () => void
+  children: ReactNode
+}) => {
+  const desktop = useMediaQuery(DESKTOP_QUERY)
+  useBackCloses(open && !desktop, onClose)
+  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(onClose)
+  if (desktop) return open ? <div className="pt-1">{children}</div> : null
+  return (
+    <Drawer
+      open={open}
+      onOpenChange={closeTop}
+      showSwipeHandle
+    >
+      <DrawerContent
+        ref={setPopup}
+        data-customise-sheet="overview"
+        overlayClassName={SHEET_OVERLAY}
+        className="[--drawer-height:92svh]"
+      >
+        <DrawerTitle className="sr-only">{title}</DrawerTitle>
+        <OverviewSheetContext.Provider value>
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        </OverviewSheetContext.Provider>
       </DrawerContent>
     </Drawer>
   )
