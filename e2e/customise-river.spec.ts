@@ -1,0 +1,151 @@
+import { expect, test, type Page } from "@playwright/test"
+
+const SHEET = "[data-editor-sheet]"
+const RIVER = /^(Edit )?River boats$/
+
+// A click on Customise before hydration does nothing, so retry until the part list shows.
+const openRiver = async (page: Page, hash = "") => {
+  await page.goto(`/board${hash}`)
+  // River boats is listed whether or not it is on the board yet.
+  const buses = page.getByRole("button", { name: /River boats/i }).first()
+  await expect(async () => {
+    if (!(await buses.isVisible())) {
+      await page.getByRole("button", { name: "Customise", exact: true }).click()
+    }
+    await expect(buses).toBeVisible({ timeout: 3_000 })
+  }).toPass({ timeout: 30_000 })
+  const editor = page.getByRole("button", { name: RIVER }).first()
+  if (!(await editor.isVisible())) {
+    await page.getByRole("button", { name: /(Add|Show) River boats/i }).first().click()
+  }
+  await page.getByRole("button", { name: RIVER }).first().click()
+}
+
+const sameBox = async (page: Page, selector: string, act: () => Promise<void>) => {
+  const field = page.locator(selector).first()
+  const before = (await field.boundingBox())!
+  await act()
+  const after = (await field.boundingBox())!
+  for (const key of ["x", "y", "width", "height"] as const) {
+    expect(Math.abs(after[key] - before[key])).toBeLessThanOrEqual(1)
+  }
+}
+
+const settled = async (page: Page, map: ReturnType<Page["locator"]>) =>
+  expect
+    .poll(async () => {
+      const first = await map.getAttribute("data-map-center")
+      await page.waitForTimeout(400)
+      return first === (await map.getAttribute("data-map-center"))
+    }, { timeout: 15_000 })
+    .toBe(true)
+
+test.describe("River boats at 1440px", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("pier search over the map; results frame once, clear returns; rows toggle several piers", async ({
+    page,
+  }) => {
+    await openRiver(page)
+    await expect(page.locator(SHEET)).toHaveAttribute("data-editor-columns", "2")
+    const map = page.locator(`${SHEET} [data-customise-editor-map]`)
+    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    await settled(page, map)
+    const home = await map.getAttribute("data-map-center")
+    const config = (await page.locator("[data-editor-config]").boundingBox())!
+
+    const combobox = `${SHEET} [role=combobox]`
+    await sameBox(page, combobox, async () => {
+      await page.locator(combobox).first().click()
+      await page.locator(combobox).first().fill("Tower")
+      await expect(page.locator("[data-search-results=contained] [role=option]").first()).toBeVisible({ timeout: 20_000 })
+    })
+    const list = (await page.locator("[data-search-results=contained]").boundingBox())!
+    expect(list.x).toBeGreaterThanOrEqual(config.x + config.width - 1)
+    await expect(page.locator(`${SHEET} [data-search-map]`)).toHaveCount(0)
+    await expect.poll(() => map.getAttribute("data-map-center"), { timeout: 10_000 }).not.toBe(home)
+    await settled(page, map)
+    await page.locator(combobox).first().fill("")
+    // Cleared: back to the Thames view it opened on.
+    await expect.poll(() => map.getAttribute("data-map-center"), { timeout: 15_000 }).toBe(home)
+    // Hover never moves the camera.
+    const frame = (await map.boundingBox())!
+    await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.height - 60)
+    await page.waitForTimeout(800)
+    expect(await map.getAttribute("data-map-center")).toBe(home)
+    await page.keyboard.press("Escape")
+
+    // Two piers from the nearest list: both ticked, both on the Board link in order.
+    const rows = page.locator(`${SHEET} [data-nearby-list] li button`)
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 })
+    await rows.nth(0).click()
+    await rows.nth(1).click()
+    await expect(page.locator(`${SHEET} [data-nearby-list] [data-chosen-mark] svg`)).toHaveCount(2)
+    await expect(page.locator('[aria-label="Piers, in board order"] li')).toHaveCount(2)
+    // The builder draft keeps both piers, in the order chosen.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => JSON.parse(localStorage.getItem("tfl-board-setup-draft.v2") ?? "{}").riverStopIds?.length ?? 0
+        )
+      )
+      .toBe(2)
+    // A second click takes the pier off.
+    await rows.nth(0).click()
+    await expect(page.locator('[aria-label="Piers, in board order"] li')).toHaveCount(1)
+  })
+
+  test("an old single-pier link still opens with that pier chosen", async ({ page }) => {
+    await openRiver(page, "#p1=river&r.stop=930GCAW")
+    await expect(page.locator('[aria-label="Piers, in board order"] li')).toHaveCount(1)
+  })
+})
+
+const scrollers = (page: Page, selector: string) =>
+  page.evaluate((selector) => {
+    const sheet = document.querySelector(selector)
+    if (!sheet) return -1
+    return [...sheet.querySelectorAll("*")].filter((element) => {
+      const overflow = getComputedStyle(element).overflowY
+      return (
+        (overflow === "auto" || overflow === "scroll") &&
+        element.scrollHeight > element.clientHeight + 1
+      )
+    }).length
+  }, selector)
+
+test.describe("River boats at 390px", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test("Add piers sheet: the field never moves, one scroller, the framed pier opens its card", async ({
+    page,
+  }) => {
+    await openRiver(page)
+    const config = '[data-editor-sheet="drawer"]'
+    await expect(page.locator(config)).toBeVisible()
+    await expect(page.locator(`${config} [data-customise-editor-map]`)).toHaveCount(0)
+    expect(await scrollers(page, config)).toBeLessThanOrEqual(1)
+
+    await page.getByRole("button", { name: "Add piers", exact: true }).click()
+    const add = '[data-editor-sheet="add"]'
+    const map = page.locator(`${add} [data-customise-editor-map]`)
+    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    await settled(page, map)
+    const home = await map.getAttribute("data-map-center")
+    const combobox = `${add} [role=combobox]`
+    await sameBox(page, combobox, async () => {
+      await page.locator(combobox).first().click()
+      await page.locator(combobox).first().fill("Tower")
+      await expect(page.locator(`${add} [data-search-results=contained] [role=option]`).first()).toBeVisible({ timeout: 20_000 })
+    })
+    expect(await scrollers(page, add)).toBeLessThanOrEqual(1)
+    await expect(page.locator(`${add} [data-search-map]`)).toHaveCount(0)
+    await expect.poll(() => map.getAttribute("data-map-center"), { timeout: 10_000 }).not.toBe(home)
+    await settled(page, map)
+    // The one result sits in the middle of the framed map: tap it.
+    const frame = (await map.boundingBox())!
+    await page.touchscreen.tap(frame.x + frame.width / 2, frame.y + frame.height / 2)
+    await expect(page.locator(`${add} [data-pin-preview]`)).toBeVisible()
+    await expect(page.locator(`${add} [data-pin-preview]`)).toContainText("Tower")
+  })
+})

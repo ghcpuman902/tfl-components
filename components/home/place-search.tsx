@@ -98,6 +98,9 @@ import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { cn } from "@/lib/utils"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
+import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
+import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
 
 /** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
 const pointsWithHover = (event: { pointerType: string }) =>
@@ -406,6 +409,7 @@ const MODE_COPY: Record<SearchMode, { label: string; list: string; all: string; 
   rail: { label: "Search a station", list: "Matching stations", all: "stations", field: "Station" },
   bus: { label: "Search a bus stop", list: "Matching bus stops", all: "stops", field: "Bus stop" },
   cycle: { label: "Search a dock", list: "Matching docks", all: "docks", field: "Dock" },
+  river: { label: "Search a pier", list: "Matching piers", all: "piers", field: "Pier" },
 }
 
 /** Cycle mode: docks by name, or nearest the anchor while the field is empty. */
@@ -486,6 +490,8 @@ export type PlaceSearchProps = {
    * map flies there) instead of opening the search view over the page.
    */
   onLocate?: (at: { lat: number; lon: number }) => void
+  /** River editor: the piers it searches (on this device, no request), nearest first at rest. */
+  piers?: readonly ExplorerPoint[]
 }
 
 /**
@@ -514,6 +520,7 @@ export const PlaceSearch = ({
   contained = false,
   between,
   onResultPoints,
+  piers,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -724,7 +731,22 @@ export const PlaceSearch = ({
   const near =
     located ?? (anchor?.lat != null && anchor.lon != null ? { lat: anchor.lat, lon: anchor.lon } : undefined)
   const dockSearch = useDockSearch(open && mode === "cycle", state.query, near)
-  const docks = dockSearch.docks
+  // Docks and piers list as points, not stop-index rows.
+  const pointsMode = mode === "cycle" || mode === "river"
+  const pierQuery = mode === "river" && open ? state.query : null
+  const pierMatches = useMemo(
+    () =>
+      pierQuery == null || !piers
+        ? []
+        : pointsByDistance(
+            filterExplorerRiverPoints(piers, pierQuery),
+            near ?? { lat: 51.5074, lon: -0.1278 }
+          ),
+    // `near` is read for the order only; it changes with the anchor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pierQuery, piers, near?.lat, near?.lon]
+  )
+  const docks = mode === "river" ? pierMatches : dockSearch.docks
   const chosen = new Set(chosenIds ?? [])
 
   if (!typed && pinnedRange) setPinnedRange(null)
@@ -817,13 +839,13 @@ export const PlaceSearch = ({
     setPinnedRange(range)
   }
   const groups = useMemo(() => groupSearchRows(rows), [rows])
-  const best = mode === "cycle" ? undefined : groups.best
+  const best = pointsMode ? undefined : groups.best
   const shown: { all: boolean } =
     expanded.query === state.query ? expanded : { all: false }
-  const items = mode === "cycle" ? [] : shown.all ? groups.items : groups.items.slice(0, COLLAPSED_ITEMS)
-  const hasMore = mode !== "cycle" && !shown.all && groups.items.length > COLLAPSED_ITEMS
+  const items = pointsMode ? [] : shown.all ? groups.items : groups.items.slice(0, COLLAPSED_ITEMS)
+  const hasMore = !pointsMode && !shown.all && groups.items.length > COLLAPSED_ITEMS
   useEffect(() => {
-    if (mode === "cycle") return
+    if (pointsMode) return
     const listed = rows
       .filter((row) => row.lat != null && row.lon != null)
       .map(pointOfRow)
@@ -837,10 +859,10 @@ export const PlaceSearch = ({
       )
     }
     setStoredMapPoints(pointStoreValues(mapPointStoreRef.current))
-  }, [mode, rows, open, index, frame, mapStoreArmed])
+  }, [pointsMode, rows, open, index, frame, mapStoreArmed])
 
   const points = useMemo(() => {
-    if (mode === "cycle") {
+    if (pointsMode) {
       return docks.filter((dock) => dock.lat != null && dock.lon != null)
     }
     const listed = rows
@@ -849,7 +871,7 @@ export const PlaceSearch = ({
     // Until the user pans or zooms, draw only the current list so the
     // approved search view stays pixel-identical.
     return mapStoreArmed ? storedMapPoints : listed
-  }, [docks, mode, rows, mapStoreArmed, storedMapPoints])
+  }, [docks, pointsMode, rows, mapStoreArmed, storedMapPoints])
 
   // Contained: hand the listed results to the editor's map while typing.
   const resultPointsRef = useRef(onResultPoints)
@@ -864,13 +886,13 @@ export const PlaceSearch = ({
   const listedKey = listedRows.map((row) => row.id).join(",")
   const listedPoints = useMemo(
     () =>
-      mode === "cycle"
+      pointsMode
         ? points
         : listedKey
           ? listedRows.map(pointOfRow)
           : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, points, listedKey]
+    [pointsMode, points, listedKey]
   )
   const shownResults = contained && open && typed ? listedPoints : null
   useEffect(() => {
@@ -925,8 +947,11 @@ export const PlaceSearch = ({
   const pushRow = (row: StopRow) =>
     entries.push({ option: { id: row.id, label: rowLabel(row) }, row })
   if (best) pushRow(best)
-  for (const dock of mode === "cycle" ? docks : [])
-    entries.push({ option: { id: dock.id, label: `${tidyDisplayName(dock.name)}, dock` }, dock })
+  for (const dock of pointsMode ? docks : [])
+    entries.push({
+      option: { id: dock.id, label: `${tidyDisplayName(dock.name)}, ${mode === "river" ? "pier" : "dock"}` },
+      dock,
+    })
   for (const item of items) pushRow(item.row)
   const options = entries.map((entry) => entry.option)
   const active = activeId ? options.findIndex((option) => option.id === activeId) : -1
@@ -940,8 +965,8 @@ export const PlaceSearch = ({
   }
   const rowById = new Map(rows.map((row) => [row.id, row]))
   const dockById = new Map(docks.map((dock) => [dock.id, dock]))
-  // The sticky row holds the best match; in cycle mode, the first dock.
-  const head = best ? entries[0] : mode === "cycle" ? entries[0] : undefined
+  // The sticky row holds the best match; for docks and piers, the first one.
+  const head = best ? entries[0] : pointsMode ? entries[0] : undefined
   const mapSelectedId = entries[active]?.row?.id ?? entries[active]?.dock?.id ?? head?.row?.id ?? head?.dock?.id
 
   const locate = () => {
@@ -952,7 +977,7 @@ export const PlaceSearch = ({
     setLocateNote(undefined)
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        if ((mode === "bus" || mode === "cycle") && onLocate) {
+        if ((mode === "bus" || mode === "cycle" || mode === "river") && onLocate) {
           if (open) close()
           onLocate({ lat: coords.latitude, lon: coords.longitude })
           return
@@ -982,12 +1007,16 @@ export const PlaceSearch = ({
   }
 
   const empty =
-    mode === "cycle"
+    mode === "river"
+      ? docks.length === 0 && Boolean(state.query.trim())
+      : mode === "cycle"
       ? !dockSearch.pending && !dockSearch.error && docks.length === 0 && Boolean(state.query.trim())
       : state.query.trim() && rows.length === 0 && indexReady && (state.status === "ok" || state.status === "idle")
   const nearestNote = mode && !state.query.trim() && entries.length > 0 ? "Nearest first." : null
   const footer =
-    mode === "cycle"
+    mode === "river"
+      ? empty ? noMatchFor(mode) : nearestNote
+      : mode === "cycle"
       ? (dockSearch.error ?? (empty ? noMatchFor(mode) : nearestNote))
       : state.status === "slow"
         ? "Searching bus stops…"
@@ -1048,7 +1077,21 @@ export const PlaceSearch = ({
     )
   }
 
-  const dockBody = (dock: ExplorerPoint) => (
+  const dockBody = (dock: ExplorerPoint) => mode === "river" ? (
+    <>
+      <span className="min-w-[min(100%,12rem)] flex-1">
+        <span className="flex min-w-0 text-lg leading-snug">
+          <ListName name={tidyDisplayName(dock.name)} />
+        </span>
+        {chosen.has(dock.id) ? (
+          <span className="block text-sm text-pretty text-muted-foreground">
+            On the board
+          </span>
+        ) : null}
+      </span>
+      <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} />
+    </>
+  ) : (
     <>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 text-lg leading-snug">
@@ -1273,7 +1316,8 @@ export const PlaceSearch = ({
                         key={entry.option.id}
                         className={cn(
                           listRow,
-                          entry.dock && "items-center",
+                          entry.dock && mode !== "river" && "items-center",
+                          entry.dock && mode === "river" && "flex-wrap gap-y-1",
                           at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
@@ -1332,6 +1376,28 @@ export const PlaceSearch = ({
 }
 
 /** A search result as the station/stop list draws it: name, optional detail, line marks. */
+/** A pier's river routes: the Board's river chips, balanced by the shared chip column. */
+export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
+  routes.length > 0 ? (
+    <RouteChipColumn
+      routes={routes}
+      widen
+      className="min-w-0 justify-start"
+      renderChip={(route) => (
+        <span className="inline-flex flex-col">
+          <RiverRouteChip lineId={route} />
+          <span
+            data-line=""
+            className="[--line-raw:var(--river-line-day)] dark:[--line-raw:var(--river-line-night)]"
+            style={riverRouteUnderlineVars(route) as CSSProperties}
+          >
+            <LineColorBar heightClass="h-1" />
+          </span>
+        </span>
+      )}
+    />
+  ) : null
+
 export const SearchResultRow = ({
   name,
   detail,
@@ -1393,23 +1459,7 @@ export const SearchResultRow = ({
         ) : null}
       </span>
       {routes && routes.length > 0 ? (
-        <RouteChipColumn
-          routes={routes}
-          widen
-          className="min-w-0 justify-start"
-          renderChip={(route) => (
-            <span className="inline-flex flex-col">
-              <RiverRouteChip lineId={route} />
-              <span
-                data-line=""
-                className="[--line-raw:var(--river-line-day)] dark:[--line-raw:var(--river-line-night)]"
-                style={riverRouteUnderlineVars(route) as CSSProperties}
-              >
-                <LineColorBar heightClass="h-1" />
-              </span>
-            </span>
-          )}
-        />
+        <SearchResultRoutes routes={routes} />
       ) : lines && lines.length > 0 ? (
         <span className="max-w-[45%] shrink-0 self-start pt-2">
           <LineMarks lines={lines} />

@@ -3,7 +3,7 @@ import type { StopIndex, StopRow } from "@/lib/tfl/stop-index"
 import { NO_PLACES } from "@/lib/tfl/homepage-live/combined-search"
 
 /** A Board editor's search shows one kind of place; no mode is the homepage's mixed search. */
-export type SearchMode = "rail" | "bus" | "cycle"
+export type SearchMode = "rail" | "bus" | "cycle" | "river"
 
 export const NEAREST_LIMIT = 8
 const NEAREST_RADIUS_METERS = 800
@@ -44,7 +44,9 @@ export const noMatchFor = (mode: SearchMode | undefined) =>
       ? "No bus stops match that."
       : mode === "cycle"
         ? "No docks match that."
-        : NO_PLACES
+        : mode === "river"
+          ? "No piers match that."
+          : NO_PLACES
 
 type NearIndex = Pick<StopIndex, "size" | "stationCount" | "columns" | "at">
 
