@@ -47,13 +47,23 @@ for (const viewport of [
         page,
       }) => {
         await openEditor(page, part)
+        const phone = viewport.width < 768
+        // On a phone the map and the field live in the nested Add sheet.
+        if (phone) {
+          await page
+            .getByRole("button", { name: part === "Buses" ? "Add stops" : "Add docks", exact: true })
+            .click()
+        }
         const map = page.locator("[data-customise-editor-map]")
         await expect(map).toHaveAttribute("data-map-center", /\d/, {
           timeout: 60_000,
         })
         // The editor's top and width; its height follows the nearby list.
         const frame = async () => {
-          const { x, y, width } = await box(page, "[data-editor-sheet] [data-customise]")
+          const { x, y, width } = await box(
+            page,
+            phone ? '[data-editor-sheet="add"]' : "[data-editor-sheet] [data-customise]"
+          )
           return { x, y, width }
         }
         const shell = await frame()

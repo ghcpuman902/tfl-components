@@ -23,6 +23,8 @@ const openEditor = async (page: Page, part: string) => {
     .first()
     .click()
   await expect(page.locator(SHEET)).toHaveCount(1)
+  // On a phone the map lives in the nested Add sheet, not the config sheet.
+  if ((page.viewportSize()?.width ?? 0) < 768) return
   await expect(
     page.locator(`${SHEET} [data-customise-editor-map]`)
   ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
@@ -120,7 +122,13 @@ test.describe("editor sheet at 390px", () => {
     await openCustomise(page, "Cycle hire")
     await openEditor(page, "Cycle hire")
     await expect(page.locator(SHEET)).toHaveAttribute("data-editor-sheet", "drawer")
+    await page.getByRole("button", { name: "Add docks", exact: true }).click()
     const name = await addNearestDock(page)
+    await page
+      .locator('[data-editor-sheet="add"] [data-selection-summary]')
+      .getByRole("button", { name: "Done" })
+      .click()
+    await expect(page.locator('[data-editor-sheet="add"]')).toHaveCount(0)
     await page.mouse.click(195, 40)
     await expectKept(page, name)
   })

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
+import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
 
@@ -54,6 +55,96 @@ const useMediaQuery = (query: string) =>
     () => window.matchMedia(query).matches,
     () => false
   )
+
+/** True inside the phone's mode-config sheet (sheet 2). */
+const PhoneSheetContext = createContext(false)
+export const useInPhoneEditorSheet = () => useContext(PhoneSheetContext)
+
+/** The same light scrim as the modal, unblurred. */
+const SHEET_OVERLAY = "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
+
+/**
+ * Phone sheet 3, "Add stops": nested over the mode config, laid out like the
+ * landing page's open search (field at the top, then the map, then the list,
+ * which is the sheet's one scroller). A compact bar at the foot counts the
+ * whole selection and opens it to inspect and deselect. Back and swipe-down
+ * close only this sheet and return to the same collection.
+ */
+export const AddStopsSheet = ({
+  label,
+  summary,
+  children,
+}: {
+  label: string
+  summary: { count: number; noun: string; items: ReactNode }
+  children: ReactNode
+}) => {
+  const [open, setOpen] = useState(false)
+  const [inspect, setInspect] = useState(false)
+  useBackCloses(open, () => setOpen(false))
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="lg"
+        className="min-h-11 w-full"
+        onClick={() => {
+          setInspect(false)
+          setOpen(true)
+        }}
+      >
+        {label}
+      </Button>
+      <Drawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) setOpen(false)
+        }}
+        showSwipeHandle
+      >
+        <DrawerContent
+          data-editor-sheet="add"
+          overlayClassName={SHEET_OVERLAY}
+          className="[--drawer-height:88svh]"
+        >
+          <DrawerTitle className="sr-only">{label}</DrawerTitle>
+          {/* The search's own root lays out as a column, so only its list scrolls. */}
+          <div className="flex min-h-0 flex-1 flex-col [&>div:first-child]:flex [&>div:first-child]:min-h-0 [&>div:first-child]:flex-col">
+            {inspect ? (
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
+                {summary.items}
+              </div>
+            ) : (
+              children
+            )}
+          </div>
+          <div
+            data-selection-summary
+            className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2"
+          >
+            <button
+              type="button"
+              aria-expanded={inspect}
+              className="min-h-11 border-0 bg-transparent p-0 text-left text-sm underline underline-offset-4"
+              onClick={() => setInspect((shown) => !shown)}
+            >
+              {summary.count} {summary.noun} chosen
+            </button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="min-h-11"
+              onClick={() => setOpen(false)}
+            >
+              Done
+            </Button>
+          </div>
+        </DrawerContent>
+      </Drawer>
+    </>
+  )
+}
 
 /** The modal from md up; a bottom sheet below. */
 const DESKTOP_QUERY = "(min-width: 48rem)"
@@ -171,13 +262,15 @@ export const EditorSheet = ({
       <DrawerContent
         data-editor-sheet="drawer"
         // The same light scrim as the modal, unblurred.
-        overlayClassName="bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
+        overlayClassName={SHEET_OVERLAY}
         className="[--drawer-height:88svh]"
       >
         <DrawerTitle className="sr-only">{title}</DrawerTitle>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
-          {children}
-        </div>
+        <PhoneSheetContext.Provider value>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
+            {children}
+          </div>
+        </PhoneSheetContext.Provider>
       </DrawerContent>
     </Drawer>
   )

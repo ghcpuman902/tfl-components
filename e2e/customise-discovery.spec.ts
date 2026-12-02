@@ -57,3 +57,65 @@ test.describe("Customise discovery at 1440px", () => {
     await expect(page.locator(`${SHEET} [data-search-map]`)).toHaveCount(0)
   })
 })
+
+const scrollers = (page: Page, selector: string) =>
+  page.evaluate((selector) => {
+    const sheet = document.querySelector(selector)
+    if (!sheet) return -1
+    return [...sheet.querySelectorAll("*")].filter((element) => {
+      const overflow = getComputedStyle(element).overflowY
+      return (
+        (overflow === "auto" || overflow === "scroll") &&
+        element.scrollHeight > element.clientHeight + 1
+      )
+    }).length
+  }, selector)
+
+test.describe("Customise discovery at 390px", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test("Add stops opens a nested sheet: the field never moves, one scroller, pins open the preview", async ({
+    page,
+  }) => {
+    await page.goto("/board")
+    const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
+    await expect(async () => {
+      if (!(await editor.isVisible())) {
+        await page.getByRole("button", { name: "Customise", exact: true }).click()
+      }
+      await expect(editor).toBeVisible({ timeout: 3_000 })
+    }).toPass({ timeout: 30_000 })
+    await editor.click()
+    const config = '[data-editor-sheet="drawer"]'
+    await expect(page.locator(config)).toBeVisible()
+    // The config sheet has no map of its own; the map lives in Add stops.
+    await expect(page.locator(`${config} [data-customise-editor-map]`)).toHaveCount(0)
+    expect(await scrollers(page, config)).toBeLessThanOrEqual(1)
+
+    await page.getByRole("button", { name: "Add stops", exact: true }).click()
+    const add = '[data-editor-sheet="add"]'
+    const map = page.locator(`${add} [data-customise-editor-map]`)
+    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+
+    const field = page.locator(`${add} [role=combobox]`).first()
+    const before = await field.boundingBox()
+    await field.click()
+    await field.fill("Tower")
+    const results = page.locator(`${add} [data-search-results=contained]`)
+    await expect(results.locator("[role=option]").first()).toBeVisible({
+      timeout: 20_000,
+    })
+    const after = await field.boundingBox()
+    for (const key of ["x", "y", "width", "height"] as const) {
+      expect(Math.abs(after![key] - before![key])).toBeLessThanOrEqual(1)
+    }
+    expect(await scrollers(page, add)).toBeLessThanOrEqual(1)
+    await expect(page.locator(`${add} [data-search-map]`)).toHaveCount(0)
+
+    await field.fill("")
+    const pin = map.locator(".maplibregl-marker").first()
+    await expect(pin).toBeVisible({ timeout: 20_000 })
+    await pin.tap({ force: true })
+    await expect(page.locator(`${add} [data-pin-preview]`)).toBeVisible()
+  })
+})

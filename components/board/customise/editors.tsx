@@ -2,8 +2,10 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react"
 import {
+  AddStopsSheet,
   EditorDiscovery,
   useEditorMapSlot,
+  useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
 import { Search, Undo2Icon } from "lucide-react"
 import {
@@ -78,6 +80,7 @@ export const EditorSearch = ({
   restingValue,
   onLocate,
   onOpenChange,
+  between,
 }: {
   api: CustomiseController
   mode: SearchMode
@@ -88,10 +91,13 @@ export const EditorSearch = ({
   restingValue?: string
   onLocate?: (at: { lat: number; lon: number }) => void
   onOpenChange?: (open: boolean) => void
+  /** Phone Add stops sheet: the editor's map, between the field and the results. */
+  between?: ReactNode
 }) => (
   <PlaceSearch
-    // Inside the two-column modal the open view stays in the discovery column.
-    contained={useEditorMapSlot() != null}
+    // In the two-column modal and the phone's Add stops sheet the open view stays in its container.
+    contained={useEditorMapSlot() != null || between != null}
+    between={between}
     onOpenChange={onOpenChange}
     stations={api.search.stations}
     hubStationIds={api.search.hubStationIds}
@@ -204,6 +210,8 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Two-column modal: search and nearby rows float over the map on the right.
   const discoveryWide = useEditorMapSlot() != null
+  // Phone: discovery is its own sheet over the mode config (Add stops).
+  const discoverySheet = useInPhoneEditorSheet()
   const [searching, setSearching] = useState(false)
   const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest docks, in place.
@@ -253,7 +261,14 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const nearbyDocksList =
     nearbyDocks.length > 0 ? (
         <section aria-label="Nearby docks" data-nearby-list
-          className={discoveryWide ? "min-h-0 overflow-y-auto overscroll-contain px-4" : "space-y-1"}>
+          className={
+            discoverySheet
+              ? // Takes only the space left under the field and the map, so neither shrinks over it.
+                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+              : discoveryWide
+                ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+                : "space-y-1"
+          }>
           <ul>
             {nearbyDocks.map((dock) => (
               <SearchResultRow
@@ -272,76 +287,91 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           </ul>
         </section>
       ) : null
+  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
+  const dockSummary = {
+    count: ids.length,
+    noun: ids.length === 1 ? "dock" : "docks",
+    items: (
+      <OrderedLineList
+        label="Docks, in board order"
+        ids={ids}
+        flush
+        item={item}
+        onPlace={(id, index) => api.setCycleDocks(placeLine(ids, id, index))}
+        onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
+      />
+    ),
+  }
+  const editorMap = (
+    <CustomiseEditorMap
+      points={points}
+      selectedIds={chosen}
+      hoveredId={hoveredId}
+      onHoverChange={setHoveredId}
+      unavailableIds={noCounts}
+      initialView={boardStopView(api.search.near)}
+      flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
+      userLocation={located}
+      // Once, with the chosen docks and the nearby ones both in.
+      fitToPoints={ready && docksReady}
+      fitOnce
+      symbolAvoidEdges
+      onSelect={(point) => setPreviewId(point.id)}
+      preview={
+        previewDock ? (
+          <PinPreview
+            name={tidyDisplayName(previewDock.name)}
+            chosen={chosen.has(previewDock.id)}
+            onToggle={() => api.toggleCycleDock(previewDock.id)}
+            onClose={() => setPreviewId(null)}
+          >
+            <div className="flex items-start gap-3">
+              <span className="min-w-0 flex-1">
+                <span className="block text-lg leading-snug text-pretty">
+                  {tidyDisplayName(previewDock.name)}
+                </span>
+                <span className="block text-sm text-balance text-muted-foreground">
+                  {dockCounts(previewDock)}
+                </span>
+              </span>
+              <DockMarker dock={previewDock} />
+            </div>
+          </PinPreview>
+        ) : null
+      }
+    />
+  )
+  const field = (between?: ReactNode) => (
+    <EditorSearch
+      between={between}
+      api={api}
+      mode="cycle"
+      placeholder="Add a dock"
+      chosenIds={ids.map(formatBikePointId)}
+      onSelectDock={(dock) => {
+        if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
+      }}
+      onLocate={setLocated}
+      onOpenChange={setSearching}
+    />
+  )
   return (
     <>
-      {discoveryWide ? (
+      {discoverySheet ? (
+        <AddStopsSheet label="Add docks" summary={dockSummary}>
+          {field(editorMap)}
+          {searching ? null : nearbyDocksList}
+        </AddStopsSheet>
+      ) : discoveryWide ? (
         <EditorDiscovery>
-        <EditorSearch
-          api={api}
-          mode="cycle"
-          placeholder="Add a dock"
-          chosenIds={ids.map(formatBikePointId)}
-          onSelectDock={(dock) => {
-            if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
-          }}
-          onLocate={setLocated}
-          onOpenChange={setSearching}
-        />
+          {field()}
           {searching ? null : nearbyDocksList}
         </EditorDiscovery>
       ) : (
-        <div className="-mt-4">
-        <EditorSearch
-          api={api}
-          mode="cycle"
-          placeholder="Add a dock"
-          chosenIds={ids.map(formatBikePointId)}
-          onSelectDock={(dock) => {
-            if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
-          }}
-          onLocate={setLocated}
-          onOpenChange={setSearching}
-        />
-        </div>
+        <div className="-mt-4">{field()}</div>
       )}
-      <CustomiseEditorMap
-        points={points}
-        selectedIds={chosen}
-        hoveredId={hoveredId}
-        onHoverChange={setHoveredId}
-        unavailableIds={noCounts}
-        initialView={boardStopView(api.search.near)}
-        flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
-        userLocation={located}
-        // Once, with the chosen docks and the nearby ones both in.
-        fitToPoints={ready && docksReady}
-        fitOnce
-        symbolAvoidEdges
-        onSelect={(point) => setPreviewId(point.id)}
-        preview={
-          previewDock ? (
-            <PinPreview
-              name={tidyDisplayName(previewDock.name)}
-              chosen={chosen.has(previewDock.id)}
-              onToggle={() => api.toggleCycleDock(previewDock.id)}
-              onClose={() => setPreviewId(null)}
-            >
-              <div className="flex items-start gap-3">
-                <span className="min-w-0 flex-1">
-                  <span className="block text-lg leading-snug text-pretty">
-                    {tidyDisplayName(previewDock.name)}
-                  </span>
-                  <span className="block text-sm text-balance text-muted-foreground">
-                    {dockCounts(previewDock)}
-                  </span>
-                </span>
-                <DockMarker dock={previewDock} />
-              </div>
-            </PinPreview>
-          ) : null
-        }
-      />
-      {discoveryWide ? null : nearbyDocksList}
+      {discoverySheet ? null : editorMap}
+      {discoveryWide || discoverySheet ? null : nearbyDocksList}
       {ids.length > 0 ? (
         <section aria-labelledby="customise-cycle-docks" className="space-y-1">
           <SectionHeading id="customise-cycle-docks">

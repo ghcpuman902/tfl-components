@@ -459,6 +459,8 @@ export type PlaceSearchProps = {
    * covering the page. No second map; the results list is the one scroller.
    */
   contained?: boolean
+  /** Contained only: shown between the field and the results (the phone sheet's map). */
+  between?: ReactNode
   /**
    * Bus or dock editor: "Near me" hands your position to the editor (its own
    * map flies there) instead of opening the search view over the page.
@@ -490,6 +492,7 @@ export const PlaceSearch = ({
   onOpenChange,
   onLocate,
   contained = false,
+  between,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -1132,6 +1135,7 @@ export const PlaceSearch = ({
               </p>
             ) : null}
           </div>
+          {contained && between ? <div className="shrink-0">{between}</div> : null}
           {open ? (
             <>
               {contained ? null : (

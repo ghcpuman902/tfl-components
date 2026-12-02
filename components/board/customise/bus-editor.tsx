@@ -1,9 +1,11 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import {
+  AddStopsSheet,
   EditorDiscovery,
   useEditorMapSlot,
+  useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
 import { XIcon } from "lucide-react"
 import {
@@ -230,6 +232,8 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Two-column modal: search and nearby rows float over the map on the right.
   const discoveryWide = useEditorMapSlot() != null
+  // Phone: discovery is its own sheet over the mode config (Add stops).
+  const discoverySheet = useInPhoneEditorSheet()
   const [searching, setSearching] = useState(false)
   const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest stops, in place.
@@ -292,7 +296,14 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const nearbyStopsList =
     nearbyStops.length > 0 ? (
         <section aria-label="Nearby stops" data-nearby-list
-          className={discoveryWide ? "min-h-0 overflow-y-auto overscroll-contain px-4" : "space-y-1"}>
+          className={
+            discoverySheet
+              ? // Takes only the space left under the field and the map, so neither shrinks over it.
+                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+              : discoveryWide
+                ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+                : "space-y-1"
+          }>
           <ul className="border-y border-border">
             {nearbyStops.map((point) => (
               <StopRow
@@ -309,73 +320,92 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           </ul>
         </section>
       ) : null
+  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
+  const busSummary = {
+    count: ids.length,
+    noun: ids.length === 1 ? "stop" : "stops",
+    items: (
+      <ul className="border-y border-border">
+        {ids.map((id, index) => (
+          <StopRow
+            key={id}
+            id={id}
+            stop={stops[index]}
+            noLiveTimes={noLiveTimes.has(id)}
+            onRemove={() => api.toggleBusStop(id)}
+            hovered={hoveredId === id}
+            onHoverChange={hoverRow(id)}
+          />
+        ))}
+      </ul>
+    ),
+  }
+  const editorMap = (
+    <CustomiseEditorMap
+      points={points}
+      selectedIds={chosenIds}
+      hoveredId={hoveredId}
+      onHoverChange={setHoveredId}
+      unavailableIds={noLiveTimes}
+      initialView={boardStopView(api.search.near)}
+      flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
+      userLocation={located}
+      // Once, with the chosen stops and the nearby ones both in.
+      fitToPoints={!located && boardReady && nearbyReady}
+      fitOnce
+      onSelect={(point) => setPreviewId(point.id)}
+      preview={
+        preview ? (
+          <PinPreview
+            name={`${preview.name}${preview.letter ? ` stop ${preview.letter}` : ""}`}
+            chosen={chosenIds.has(preview.id)}
+            onToggle={() => api.toggleBusStop(preview.id)}
+            onClose={() => setPreviewId(null)}
+          >
+            <div className="flex items-start gap-2">
+              <StopBody
+                stop={preview}
+                noLiveTimes={noLiveTimes.has(preview.id)}
+                allRoutes
+              />
+            </div>
+          </PinPreview>
+        ) : null
+      }
+    />
+  )
+  const field = (between?: ReactNode) => (
+    <EditorSearch
+      between={between}
+      api={api}
+      mode="bus"
+      placeholder="Add a bus stop"
+      chosenIds={ids}
+      onSelect={(hit) => {
+        if (hit.kind === "bus" && !ids.includes(hit.id))
+          api.setBusStops([...ids, hit.id])
+      }}
+      onLocate={setLocated}
+      onOpenChange={setSearching}
+    />
+  )
   return (
     <>
-      {discoveryWide ? (
+      {discoverySheet ? (
+        <AddStopsSheet label="Add stops" summary={busSummary}>
+          {field(editorMap)}
+          {searching ? null : nearbyStopsList}
+        </AddStopsSheet>
+      ) : discoveryWide ? (
         <EditorDiscovery>
-        <EditorSearch
-          api={api}
-          mode="bus"
-          placeholder="Add a bus stop"
-          chosenIds={ids}
-          onSelect={(hit) => {
-            if (hit.kind === "bus" && !ids.includes(hit.id))
-              api.setBusStops([...ids, hit.id])
-          }}
-          onLocate={setLocated}
-          onOpenChange={setSearching}
-        />
+          {field()}
           {searching ? null : nearbyStopsList}
         </EditorDiscovery>
       ) : (
-        <div className="-mt-4">
-        <EditorSearch
-          api={api}
-          mode="bus"
-          placeholder="Add a bus stop"
-          chosenIds={ids}
-          onSelect={(hit) => {
-            if (hit.kind === "bus" && !ids.includes(hit.id))
-              api.setBusStops([...ids, hit.id])
-          }}
-          onLocate={setLocated}
-          onOpenChange={setSearching}
-        />
-        </div>
+        <div className="-mt-4">{field()}</div>
       )}
-      <CustomiseEditorMap
-        points={points}
-        selectedIds={chosenIds}
-        hoveredId={hoveredId}
-        onHoverChange={setHoveredId}
-        unavailableIds={noLiveTimes}
-        initialView={boardStopView(api.search.near)}
-        flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
-        userLocation={located}
-        // Once, with the chosen stops and the nearby ones both in.
-        fitToPoints={!located && boardReady && nearbyReady}
-        fitOnce
-        onSelect={(point) => setPreviewId(point.id)}
-        preview={
-          preview ? (
-            <PinPreview
-              name={`${preview.name}${preview.letter ? ` stop ${preview.letter}` : ""}`}
-              chosen={chosenIds.has(preview.id)}
-              onToggle={() => api.toggleBusStop(preview.id)}
-              onClose={() => setPreviewId(null)}
-            >
-              <div className="flex items-start gap-2">
-                <StopBody
-                  stop={preview}
-                  noLiveTimes={noLiveTimes.has(preview.id)}
-                  allRoutes
-                />
-              </div>
-            </PinPreview>
-          ) : null
-        }
-      />
-      {discoveryWide ? null : nearbyStopsList}
+      {discoverySheet ? null : editorMap}
+      {discoveryWide || discoverySheet ? null : nearbyStopsList}
       <section aria-labelledby="customise-bus-stops" className="space-y-1">
         <div className="flex items-center justify-between gap-3">
           <SectionHeading id="customise-bus-stops">Stops</SectionHeading>
