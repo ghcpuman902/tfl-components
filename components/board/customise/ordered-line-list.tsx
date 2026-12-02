@@ -5,6 +5,7 @@ import { ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
 import {
   DragGrip,
   PRESS_SURFACE,
+  WHOLE_ROW_SURFACE,
   useDragOrder,
 } from "@/components/board/customise/drag-order"
 import {
@@ -33,7 +34,7 @@ const lineItem = (id: string): OrderedItem => ({
 })
 
 /**
- * Vertical priority list. Drag the grip (on touch, hold a row then drag),
+ * Vertical priority list. Drag the row anywhere or its grip (on touch, hold a row then drag),
  * or use ⤒ to move a line to the top, or arrow keys on the grip. ✕ takes a
  * line out. With `hidden`, a row can also be dragged into a Hidden zone
  * below the list; `flush` drops the touch inset so rows start at the edge.
@@ -69,6 +70,7 @@ export const OrderedLineList = ({
     useDragOrder<HTMLOListElement>({
       ids,
       onPlace,
+      wholeRow: true,
       dropZone: hidden
         ? { ref: zoneRef, canDrop: hidden.canHide, onDrop: hidden.onHide }
         : undefined,
@@ -94,6 +96,7 @@ export const OrderedLineList = ({
                 "flex min-h-11 gap-1 border-b border-border last:border-b-0",
                 top ? "items-start" : "items-center",
                 PRESS_SURFACE,
+                ids.length > 1 && WHOLE_ROW_SURFACE,
                 motion.className
               )}
               style={motion.style}
@@ -106,10 +109,12 @@ export const OrderedLineList = ({
                   top && "items-start [&>button]:h-11"
                 )}
               />
+              {/* As wide as the longest number, so the grip sits close to it. */}
               <span
                 className={cn(
                   "shrink-0 text-right text-sm text-muted-foreground tabular-nums",
-                  top ? "w-4 pt-3 leading-5" : "w-6"
+                  ids.length >= 10 ? "w-[2ch]" : "w-[1ch]",
+                  top && "pt-3 leading-5"
                 )}
               >
                 {index + 1}
@@ -149,7 +154,8 @@ export const OrderedLineList = ({
       </ol>
       {footer}
       {hidden ? (
-        <div className="space-y-1 pt-4">
+        // Close under its own list; the space before the next section is the section's.
+        <div className="space-y-1 pt-2">
           <SectionHeading>Hidden</SectionHeading>
           <div
             ref={zoneRef}

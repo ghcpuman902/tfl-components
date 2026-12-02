@@ -322,6 +322,30 @@ export async function searchBoardCycleDocks(
   }
 }
 
+/**
+ * Every dock within `radius` of a point, with its counts: one map cell's
+ * worth for the Cycle hire map as it is panned (lib/tfl/customise-map-viewport).
+ */
+export async function getCycleDocksAround(
+  lat: number,
+  lon: number,
+  radius: number
+): Promise<BoardCycleDocksResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { ok: false, error: "Invalid coordinates." }
+  }
+  try {
+    const { places } = await getTflClient().bikePoint.getByRadius({
+      lat,
+      lon,
+      radius: Math.min(Math.max(radius, 100), 1_000),
+    })
+    return { ok: true, docks: dockPoints(places) }
+  } catch {
+    return { ok: false, error: "Docks are unavailable right now." }
+  }
+}
+
 /** Docks already on the board, with their counts. Capped like the labels. */
 export async function getBoardCycleDocks(
   ids: readonly string[]

@@ -248,6 +248,12 @@ type ExplorerPointMapProps = {
    * The default compact control begins expanded. Read once at mount.
    */
   collapseAttribution?: boolean
+  /**
+   * Corner for the +/- buttons. Editor maps put them bottom-right, above the
+   * (i) credit, so a field over the top of the map keeps its full width.
+   * Read once at mount.
+   */
+  zoomControlsAt?: "top-right" | "bottom-right"
 }
 
 export type MapView = {
@@ -1890,6 +1896,7 @@ export const ExplorerPointMap = ({
   pointLabelRank,
   symbolAvoidEdges = false,
   collapseAttribution = false,
+  zoomControlsAt = "top-right",
   stationCircleFill,
   routeLines,
 }: ExplorerPointMapProps) => {
@@ -2048,7 +2055,7 @@ export const ExplorerPointMap = ({
 
     map.addControl(
       new maplibregl.NavigationControl({ showCompass: false }),
-      "top-right"
+      zoomControlsAt
     )
     if (collapseAttributionRef.current) {
       collapseMapAttribution(map)

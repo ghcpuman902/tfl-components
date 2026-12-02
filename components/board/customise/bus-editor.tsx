@@ -5,6 +5,7 @@ import { getBoardBusStopDestinations } from "@/lib/tfl/board-place-search-action
 import {
   AddStopsSheet,
   EditorDiscovery,
+  useDiscoveryFitPadding,
   useEditorMapSlot,
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
@@ -33,7 +34,9 @@ import {
 } from "@/components/board/customise/use-bus-stops"
 import {
   useBusMapPoints,
+  useBusStopsInView,
   useNearbyBusMapPoints,
+  useSettledUserView,
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
@@ -58,6 +61,8 @@ import {
 import { routesOf } from "@/lib/tfl/customise-selection"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
+import { PIN_MIN_ZOOM } from "@/lib/tfl/homepage-live/search-frame"
+import { ROW_HOVER, SCROLL_GUTTER } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
 
 /** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
@@ -138,7 +143,7 @@ const StopRow = ({
   <li
     className={cn(
       "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
-      hovered && "bg-muted"
+      hovered && ROW_HOVER
     )}
     // A real pointer only: a tap must not leave the row lit (touch has no hover).
     onPointerEnter={(event) => {
@@ -206,7 +211,8 @@ const StopRoutesSection = ({
   const headingId = `customise-bus-routes-${stop.id}`
   const label = `Routes at ${stop.name}${stop.letter ? ` stop ${stop.letter}` : ""}, in board order`
   return (
-    <section aria-labelledby={headingId} className="space-y-1">
+    // The extra foot keeps the Hidden zone with its own stop, apart from the next one.
+    <section aria-labelledby={headingId} className="space-y-1 pb-4">
       <SectionHeading id={headingId}>{label}</SectionHeading>
       <OrderedLineList
         label={label}
@@ -266,14 +272,26 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   ).slice(0, 8)
   // While typing: the search's results, pinned on this map and framed once per result set.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  // Panned or zoomed by the user: every stop in view, with no search.
+  const { view, onViewChange } = useSettledUserView()
+  const inView = useBusStopsInView(view)
   const points = useMemo(() => {
     const seen = new Set(boardPoints.map((point) => point.id))
     const all = [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
     for (const point of all) seen.add(point.id)
-    return results
-      ? [...all, ...results.filter((point) => !seen.has(point.id))]
-      : all
-  }, [boardPoints, nearby, results])
+    const found = results ? results.filter((point) => !seen.has(point.id)) : []
+    for (const point of found) seen.add(point.id)
+    return [...all, ...found, ...inView.points.filter((point) => !seen.has(point.id))]
+  }, [boardPoints, nearby, results, inView.points])
+  // The stops shown before any pan stay pins at every zoom; the rest are dots when zoomed out.
+  const pinnedKey = [...boardPoints, ...nearby, ...(results ?? [])]
+    .map((point) => point.id)
+    .join(",")
+  const pinnedIds = useMemo(
+    () => new Set(pinnedKey ? pinnedKey.split(",") : []),
+    [pinnedKey]
+  )
+  const resultsPadding = useDiscoveryFitPadding(Boolean(results?.length))
   const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
   // After a search, the camera comes back to the stops it framed before.
   const [searched, setSearched] = useState(false)
@@ -315,7 +333,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     name: point.name,
     letter: point.stopLetter,
     context: point.towards ? `towards ${point.towards}` : undefined,
-    routes: nearbyRoutes.get(point.id) ?? [],
+    routes: nearbyRoutes.get(point.id) ?? inView.routes.get(point.id) ?? [],
   })
   const previewPoint = points.find((point) => point.id === previewId)
   const preview = previewPoint
@@ -345,9 +363,9 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           className={
             discoverySheet
               ? // Takes only the space left under the field and the map, so neither shrinks over it.
-                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+                cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
               : discoveryWide
-                ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+                ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
                 : "space-y-1"
           }>
           <ul className="border-y border-border">
@@ -399,17 +417,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
         (located ? nearMeFitBounds(located, nearby) : (homeBounds ?? undefined))
       }
       userLocation={located}
-      // Results frame in the map's open part, below the results panel (60% at most).
-      fitPadding={
-        resultBounds && mapSlot
-          ? {
-              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
-              right: 32,
-              bottom: 32,
-              left: 32,
-            }
-          : undefined
-      }
+      onViewChange={onViewChange}
+      busDots={inView.dots}
+      pinMinZoom={PIN_MIN_ZOOM}
+      alwaysPinIds={pinnedIds}
+      // Results frame and centre in the map's open part, below the results panel.
+      fitPadding={resultsPadding}
       // Once, with the chosen stops and the nearby ones both in.
       fitToPoints={!located && boardReady && nearbyReady}
       fitOnce

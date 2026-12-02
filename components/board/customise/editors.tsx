@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react"
 import {
   AddStopsSheet,
   EditorDiscovery,
+  useDiscoveryFitPadding,
   useEditorMapSlot,
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
@@ -26,15 +27,19 @@ import {
 import type { CustomiseController } from "@/components/board/customise/types"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
 import {
+  useCycleDocksInView,
   useNearbyCycleMapPoints,
+  useSettledUserView,
   useRiverMapPiers,
 } from "@/components/board/customise/use-editor-map-points"
 import {
   DockMarker,
   PlaceSearch,
+  SCROLL_GUTTER,
   SearchResultRow,
   dockCounts,
 } from "@/components/home/place-search"
+import { cn } from "@/lib/utils"
 import {
   addLine,
   moveLineToTop,
@@ -238,13 +243,17 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const { points: basePoints, nearby, ready } = useNearbyCycleMapPoints(origin, docks)
   // While typing: the search's docks, pinned on this map and framed once per result set.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  // Panned or zoomed by the user: every dock in view, with no search.
+  const { view, onViewChange } = useSettledUserView()
+  const inView = useCycleDocksInView(view)
   const points = useMemo(() => {
-    if (!results) return basePoints
     const seen = new Set(basePoints.map((dock) => dock.id))
-    return [...basePoints, ...results.filter((dock) => !seen.has(dock.id))]
-  }, [basePoints, results])
+    const found = results ? results.filter((dock) => !seen.has(dock.id)) : []
+    for (const dock of found) seen.add(dock.id)
+    return [...basePoints, ...found, ...inView.filter((dock) => !seen.has(dock.id))]
+  }, [basePoints, results, inView])
   const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
-  const mapSlot = useEditorMapSlot()
+  const resultsPadding = useDiscoveryFitPadding(Boolean(results?.length))
   // After a search, the camera comes back to the docks it framed before.
   const [searched, setSearched] = useState(false)
   const homeBounds = useMemo(
@@ -276,10 +285,10 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       body: (
         <span className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-base">
+            <span className="block text-base text-pretty">
               {dock ? tidyDisplayName(dock.name) : " "}
             </span>
-            <span className="block truncate text-sm text-muted-foreground">
+            <span className="block text-sm text-pretty text-muted-foreground">
               {dock ? dockCounts(dock) : " "}
             </span>
           </span>
@@ -294,9 +303,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           className={
             discoverySheet
               ? // Takes only the space left under the field and the map, so neither shrinks over it.
-                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+                cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
               : discoveryWide
-                ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+                ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
                 : "space-y-1"
           }>
           <ul>
@@ -345,17 +354,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
         (located ? nearMeFitBounds(located, nearby) : (homeBounds ?? undefined))
       }
       userLocation={located}
-      // Results frame in the map's open part, below the results panel (60% at most).
-      fitPadding={
-        resultBounds && mapSlot
-          ? {
-              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
-              right: 32,
-              bottom: 32,
-              left: 32,
-            }
-          : undefined
-      }
+      onViewChange={onViewChange}
+      // Results frame and centre in the map's open part, below the results panel.
+      fitPadding={resultsPadding}
       // Once, with the chosen docks and the nearby ones both in.
       fitToPoints={ready && docksReady}
       fitOnce

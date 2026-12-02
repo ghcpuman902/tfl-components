@@ -82,7 +82,11 @@ export const PinPreview = ({
       size="lg"
       variant={chosen ? "outline" : "default"}
       className="mt-3 min-h-11 w-full"
-      onClick={onToggle}
+      // After Add the card closes (the pin shows it is chosen); Remove only shows when that pin is tapped again.
+      onClick={() => {
+        onToggle()
+        if (!chosen) onClose()
+      }}
     >
       {chosen ? "Remove" : "Add"}
     </Button>
@@ -150,6 +154,8 @@ export const CustomiseEditorMap = ({
         cooperativeGestures={false}
         followSelected={false}
         collapseAttribution
+        // Bottom right, above the (i) credit: the field over the map keeps its full width.
+        zoomControlsAt="bottom-right"
         pointLabel={pointLabel}
         className={cn(height, "w-full rounded-none", className)}
         onViewChange={(next) => {

@@ -107,6 +107,12 @@ const holdPageDuringDrag = (
 export const GRIP_SLOT =
   "relative flex w-3 shrink-0 self-stretch pointer-coarse:w-3"
 
+/** A row a mouse can drag from anywhere (not only the grip). */
+export const WHOLE_ROW_SURFACE = "pointer-fine:cursor-grab pointer-fine:select-none"
+
+/** What a press on a whole-row drag leaves alone: the row's own controls. */
+const ROW_CONTROLS = "button, a, input, select, textarea, label, [role='button']"
+
 /** Where a finger long-presses: no text selection or callout on the hold. */
 export const PRESS_SURFACE =
   "pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]"
@@ -128,11 +134,14 @@ export const useDragOrder = <T extends HTMLElement>({
   onPlace,
   dropZone,
   adding,
+  wholeRow = false,
 }: {
   ids: readonly string[]
   onPlace: (id: string, index: number) => void
   dropZone?: DropZone
   adding?: AddFrom
+  /** A mouse drags the row from anywhere but its buttons; the grip still takes arrow keys. */
+  wholeRow?: boolean
 }) => {
   const listRef = useRef<T | null>(null)
   const rowRefs = useRef(new Map<string, HTMLElement>())
@@ -410,10 +419,21 @@ export const useDragOrder = <T extends HTMLElement>({
     press: (id: string) => ({
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
         swallowClick.current = false
-        if (!canLift(id) || event.pointerType !== "touch" || drag.current)
+        if (!canLift(id) || drag.current) return
+        if (event.pointerType === "touch") {
+          begin(id, event, "pending")
+          setPressing(id)
           return
-        begin(id, event, "pending")
-        setPressing(id)
+        }
+        // Mouse or pen: the row itself is the handle, its buttons stay buttons.
+        if (
+          !wholeRow ||
+          event.button !== 0 ||
+          (event.target as Element).closest?.(ROW_CONTROLS)
+        )
+          return
+        event.preventDefault()
+        begin(id, event, "armed")
       },
       // A long press that armed is not also a tap on what it started on.
       onClickCapture: (event: ReactMouseEvent<HTMLElement>) => {

@@ -4,6 +4,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -22,10 +23,16 @@ import { cn } from "@/lib/utils"
 const MapSlotContext = createContext<HTMLElement | null>(null)
 export const useEditorMapSlot = () => useContext(MapSlotContext)
 
+/** The results panel's cap, as a share of the map column's height; it scrolls past that. */
+export const RESULTS_PANEL_SHARE = 0.5
+/** The panel's inset from the top of the map column (top-4). */
+const PANEL_INSET_PX = 16
+
 /**
  * Discovery over the map on a wide screen: the search field pinned at the top
  * of the right column, results growing down under it (never over the config
- * column). Without the two-column modal it renders in place.
+ * column). Without the two-column modal it renders in place. The zoom
+ * buttons sit at the map's bottom right, so the field runs the full width.
  */
 export const EditorDiscovery = ({ children }: { children: ReactNode }) => {
   const slot = useEditorMapSlot()
@@ -33,15 +40,47 @@ export const EditorDiscovery = ({ children }: { children: ReactNode }) => {
   return createPortal(
     <div
       data-editor-discovery
-      // Clear of the map's zoom buttons on the right.
-      className="pointer-events-none absolute top-4 right-14 bottom-4 left-4 z-10 flex flex-col"
+      className="pointer-events-none absolute top-4 right-4 bottom-4 left-4 z-10 flex flex-col"
     >
-      {/* The search's own root lays out as a column too, so its results list can scroll. */}
-      <div className="pointer-events-auto flex max-h-[60%] min-h-0 flex-col border border-border bg-background [&>div]:flex [&>div]:min-h-0 [&>div]:flex-col">
+      {/* The search's own root lays out as a column too, so its results list can scroll.
+          With the nearby list under it, the field's root never shrinks: only the list does. */}
+      <div
+        data-editor-discovery-panel
+        className="pointer-events-auto flex max-h-[50%] min-h-0 flex-col border border-border bg-background [&>div]:flex [&>div]:min-h-0 [&>div]:flex-col [&>div:first-child:not(:only-child)]:shrink-0"
+      >
         {children}
       </div>
     </div>,
     slot
+  )
+}
+
+/**
+ * Fit padding for results on the wide map: the top clears the results panel
+ * as it is drawn (never more than its cap), so the results are framed and
+ * centred in the part of the map left showing. One object per panel height,
+ * so a re-render (a hover) never asks the camera to move again.
+ */
+export const useDiscoveryFitPadding = (on: boolean) => {
+  const slot = useEditorMapSlot()
+  const [panel, setPanel] = useState(0)
+  useEffect(() => {
+    const node = on
+      ? slot?.querySelector<HTMLElement>("[data-editor-discovery-panel]")
+      : null
+    if (!node) return
+    // Fires once on observe, then on every resize; 8 px steps so a growing list settles.
+    const observer = new ResizeObserver(() =>
+      setPanel(Math.round(node.getBoundingClientRect().height / 8) * 8)
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [slot, on])
+  const cap = (slot?.clientHeight ?? 0) * RESULTS_PANEL_SHARE
+  const top = Math.round(Math.min(panel || cap, cap)) + PANEL_INSET_PX + 24
+  return useMemo(
+    () => (slot && on ? { top, right: 32, bottom: 32, left: 32 } : undefined),
+    [slot, on, top]
   )
 }
 

@@ -259,6 +259,16 @@ const rowLabel = (row: StopRow) =>
     ? `${row.name}, station`
     : `${row.name}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
 
+/**
+ * A lit row runs edge to edge: the fill carries on over the list's side
+ * padding (1rem) without moving anything. Used only while a mouse hovers.
+ */
+export const ROW_HOVER =
+  "bg-muted shadow-[-1rem_0_0_var(--color-muted),1rem_0_0_var(--color-muted)]"
+
+/** A results scroller keeps a fixed gutter for its scrollbar, so rows never shift sideways. */
+export const SCROLL_GUTTER = "[scrollbar-gutter:stable] [scrollbar-width:thin]"
+
 const pointOfRow = (row: StopRow): ExplorerPoint => ({
   id: row.id,
   name: row.name,
@@ -1076,7 +1086,8 @@ export const PlaceSearch = ({
           )}
           style={open && !contained ? { paddingTop: openTop } : undefined}
         >
-          <div className={cn(contained ? "shrink-0 px-4" : open && "shrink-0 px-4 sm:px-8")}>
+          {/* Contained: the field area ends in its own hairline, so scrolled rows go under that, clear of the text's underline. */}
+          <div className={cn(contained ? "shrink-0 border-b border-border px-4 pb-2" : open && "shrink-0 px-4 sm:px-8")}>
             {/* Square hairline underline, no fill: the approved A5 field (the DROP SQUARE exception). */}
             <div
               ref={fieldRef}
@@ -1237,7 +1248,7 @@ export const PlaceSearch = ({
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
                 data-search-results={contained ? "contained" : undefined}
-                className={contained ? "min-h-0 overflow-y-auto overscroll-contain" : "shrink-0"}
+                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain", SCROLL_GUTTER) : "shrink-0"}
               >
                 <div
                   className={cn(
@@ -1263,7 +1274,7 @@ export const PlaceSearch = ({
                         className={cn(
                           listRow,
                           entry.dock && "items-center",
-                          at === active && "bg-muted"
+                          at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
                         onClick={() => activate(entry)}
@@ -1346,7 +1357,7 @@ export const SearchResultRow = ({
   onHoverChange?: (hovered: boolean) => void
 }) => (
   <li
-    className={hovered ? "bg-muted" : undefined}
+    className={hovered ? ROW_HOVER : undefined}
     // A real pointer only: a tap must not leave the row lit (touch has no hover).
     onPointerEnter={
       onHoverChange &&

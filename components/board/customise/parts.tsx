@@ -47,19 +47,26 @@ export const TEXT_LINK =
 export const SQUARE_CHECK =
   "size-5 shrink-0 appearance-none border border-input bg-background checked:border-foreground checked:bg-foreground checked:shadow-[inset_0_0_0_3px_var(--background)]"
 
-/** Row end: the square tick when chosen, + when not. The whole row is the button. */
+/** Row end: a round tick when chosen, a round + when not. The whole row is the button. */
 export const ChosenMark = ({ chosen }: { chosen: boolean }) =>
   chosen ? (
-    // Q15: a tick inside the square, so chosen reads as ticked in light and dark.
+    // A tick inside a filled circle, so chosen reads as ticked in light and dark.
+    // Round like the + beside it (Mangle, 2 Dec); the Remove card stays square.
     <span
       aria-hidden
       data-chosen-mark
-      className="mt-1 inline-flex size-5 shrink-0 items-center justify-center border border-foreground bg-foreground text-background"
+      className="mt-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-foreground bg-foreground text-background"
     >
-      <CheckIcon className="size-4" strokeWidth={3} />
+      <CheckIcon className="size-3.5" strokeWidth={3} />
     </span>
   ) : (
-    <PlusIcon aria-hidden className="mt-1 size-5 shrink-0" />
+    <span
+      aria-hidden
+      data-add-mark
+      className="mt-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-foreground"
+    >
+      <PlusIcon className="size-3.5" strokeWidth={2.5} />
+    </span>
   )
 
 const ROUNDEL: Record<BoardPanelKind, RoundelPreset> = {
