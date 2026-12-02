@@ -95,6 +95,25 @@ test.describe("River boats at 1440px", () => {
     await expect(page.locator('[aria-label="Piers, in board order"] li')).toHaveCount(1)
   })
 
+  test("a pier added from the list shows in the config at once, with the network held back", async ({
+    page,
+  }) => {
+    await openRiver(page)
+    const rows = page.locator(`${SHEET} [data-nearby-list] li button`)
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 })
+    // The pier catalogue is in; from here nothing may be waited for from the server.
+    await page.route("**/*", async (route) => {
+      if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 4_000))
+      await route.continue()
+    })
+    const name = (await rows.first().locator("span").first().innerText()).split("\n")[0]!.trim()
+    const started = Date.now()
+    await rows.first().click()
+    const row = page.locator('[aria-label="Piers, in board order"] li').first()
+    await expect(row).toContainText(name, { timeout: 1_000 })
+    expect(Date.now() - started).toBeLessThan(1_000)
+  })
+
   test("an old single-pier link still opens with that pier chosen", async ({ page }) => {
     await openRiver(page, "#p1=river&r.stop=930GCAW")
     await expect(page.locator('[aria-label="Piers, in board order"] li')).toHaveCount(1)

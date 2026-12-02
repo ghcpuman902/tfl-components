@@ -491,19 +491,11 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   const resultBounds = results?.length
     ? pierFrame(lngLatBoundsOfPoints(results))
     : undefined
-  const mapSlot = useEditorMapSlot()
   // After a search, the camera comes back to the central Thames view it opened on.
   const [searched, setSearched] = useState(false)
   const chosen = useMemo(() => new Set(ids), [ids])
-  // One padding object per slot height: a new object would make the map fit again on every render (hover too).
-  const slotHeight = mapSlot?.clientHeight
-  const fitPadding = useMemo(
-    () =>
-      slotHeight != null
-        ? { top: Math.round(slotHeight * 0.6) + 24, right: 32, bottom: 32, left: 32 }
-        : RIVER_EDITOR_OPEN_PADDING,
-    [slotHeight]
-  )
+  // The panel is open at rest too (nearest piers), so every fit pads below it; none on the phone.
+  const panelPadding = useDiscoveryFitPadding(true)
   const pierById = useMemo(
     () => new Map(piers.map((pier) => [pier.id, pier])),
     [piers]
@@ -516,8 +508,17 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     (point: ExplorerPoint) => pierRanks.get(point.id),
     [pierRanks]
   )
-  const pierBody = (pier: ExplorerPoint | undefined, detail?: string) => (
-    <span className="flex min-h-14 min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1 py-2">
+  const pierBody = (
+    pier: ExplorerPoint | undefined,
+    { card = false, detail }: { card?: boolean; detail?: string } = {}
+  ) => (
+    <span
+      className={cn(
+        "flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1",
+        // A row keeps the list's row height; the pin card hugs its text.
+        card ? "pb-1" : "min-h-14 py-2"
+      )}
+    >
       <span className="min-w-[min(100%,12rem)] flex-1">
         <span className="block text-base text-pretty">
           {pier ? tidyDisplayName(pier.name) : "Pier"}
@@ -548,9 +549,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         className={
           discoverySheet
             ? // Takes only the space left under the field and the map, so neither shrinks over it.
-              "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
             : discoveryWide
-              ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
               : "space-y-1"
         }
       >
@@ -602,9 +603,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             : undefined)
       }
       userLocation={located}
-      // In the two-column modal the search panel (nearest piers or results, 60% at most)
-      // holds the top of the map, so every frame, the opening Thames view too, sits below it.
-      fitPadding={fitPadding}
+      // In the two-column modal the search panel holds the top of the map,
+      // so every frame, the opening Thames view too, sits below it.
+      fitPadding={panelPadding ?? RIVER_EDITOR_OPEN_PADDING}
       symbolAvoidEdges
       pointLabel={pierPointLabel}
       pointLabelRank={pierLabelRank}
@@ -619,7 +620,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             onToggle={() => api.toggleRiverStop(previewPier.id)}
             onClose={() => setPreviewId(null)}
           >
-            {pierBody(previewPier)}
+            {pierBody(previewPier, { card: true })}
           </PinPreview>
         ) : null
       }
