@@ -303,6 +303,19 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
           <SectionHeading id="customise-rail-stations">Stations</SectionHeading>
           {stationList}
         </section>
+      ) : api.stationName && api.stationName !== "your station" ? (
+        // The Board follows its own station (none chosen yet): name it, so the lines below have an owner.
+        <section aria-labelledby="customise-rail-stations" className="space-y-1">
+          <SectionHeading id="customise-rail-stations">Stations</SectionHeading>
+          <ul className="border-y border-border">
+            <li
+              data-board-station
+              className="flex min-h-14 items-center py-2.5 text-base leading-snug text-pretty"
+            >
+              {tidyDisplayName(api.stationName)}
+            </li>
+          </ul>
+        </section>
       ) : null}
       <PanelTargetNote api={api} kind="rail" />
       {on.length > 0 ? (
