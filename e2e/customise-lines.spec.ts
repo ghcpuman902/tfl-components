@@ -117,6 +117,51 @@ test.describe("Line status at 1440px", () => {
     await field.fill("")
     await expect(map).toHaveAttribute("data-map-center", centre!, { timeout: 10_000 })
   })
+
+  test("a station result pin opens its card with Add instead of picking it", async ({ page }) => {
+    await openLineStatus(page)
+    const map = page.locator(`${SHEET} [data-customise-editor-map]`)
+    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    const home = await map.getAttribute("data-map-center")
+    const field = page.locator(`${SHEET} [role=combobox]`).first()
+    await field.click()
+    await field.fill("Cockfosters")
+    await expect(page.locator(`${SHEET} [role=option]`).first()).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => map.getAttribute("data-map-center"), { timeout: 15_000 }).not.toBe(home)
+    let last = ""
+    await expect
+      .poll(
+        async () => {
+          const now = (await map.getAttribute("data-map-center")) ?? ""
+          const same = now === last
+          last = now
+          return same
+        },
+        { intervals: [800], timeout: 15_000 }
+      )
+      .toBe(true)
+    // One result is framed in the middle of the map's open part (below the panel, clear of the zoom buttons).
+    const slot = (await page.locator("[data-editor-map-slot]").boundingBox())!
+    const panel = (await page.locator("[data-editor-discovery-panel]").boundingBox())!
+    const top = Math.min(Math.round(panel.height / 8) * 8, slot.height / 2) + 40
+    const cx = slot.x + 32 + (slot.width - 32 - 64) / 2
+    const cy = slot.y + top + (slot.height - top - 64) / 2
+    const card = page.locator(`${SHEET} [data-pin-preview]`)
+    const station = page.locator(`${SHEET} [data-pin-preview][aria-label*="Cockfosters"]`)
+    let found = false
+    for (const [dx, dy] of [[0, 0], [0, -8], [0, 8], [-8, 0], [8, 0], [0, -16], [0, 16], [-16, 0], [16, 0], [-8, -8], [8, 8], [-8, 8], [8, -8]]) {
+      await page.mouse.click(cx + dx!, cy + dy!)
+      await page.waitForTimeout(300)
+      if (await station.count()) {
+        found = true
+        break
+      }
+      if (await card.count()) await card.getByRole("button", { name: "Close preview" }).click()
+    }
+    expect(found).toBe(true)
+    // The card offers Add; the Board's station only changes when Add is pressed.
+    await expect(station.getByRole("button", { name: "Add", exact: true })).toBeVisible()
+  })
 })
 
 test.describe("Line status at 390px", () => {

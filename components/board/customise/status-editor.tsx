@@ -48,7 +48,12 @@ import {
   statusNetworkRouteLines,
   type NetworkSegment,
 } from "@/lib/tfl/status-network-map"
-import { ROW_HOVER, SCROLL_GUTTER } from "@/components/home/place-search"
+import {
+  ROW_HOVER,
+  SCROLL_GUTTER,
+  SearchResultRow,
+} from "@/components/home/place-search"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { cn } from "@/lib/utils"
 
 const STATUS_FIRST = 7
@@ -139,6 +144,11 @@ const pickStationIds = (
   api.pickStation([id, ...memberIds].find(known) ?? id)
 }
 
+/** Whether a station point is the Board's own station (by id or a member id). */
+const isBoardStation = (api: CustomiseController, point: ExplorerPoint) =>
+  api.stopId != null &&
+  (point.id === api.stopId || (point.aliasIds ?? []).includes(api.stopId))
+
 const pickStationHit = (api: CustomiseController, hit: PlaceHit) => {
   if (hit.kind === "station") pickStationIds(api, hit.id, hit.stopIds)
 }
@@ -194,6 +204,8 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const [all, setAll] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
+  // A clicked station result pin opens its card with Add, as in Trains.
+  const [stationPreview, setStationPreview] = useState<ExplorerPoint | null>(null)
   const [searching, setSearching] = useState(false)
   // While typing: the station results, pinned on the network map and framed once per result set.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
@@ -294,17 +306,44 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const editorMap = (
     <CustomiseEditorMap
       points={points}
-      // A line is chosen from the list or by clicking it; a station result pin picks that station.
-      onSelect={(point) => pickStationIds(api, point.id, point.aliasIds ?? [])}
+      // A line is chosen from the list or by clicking it; a station result pin opens its card.
+      onSelect={(point) => {
+        setPreviewId(null)
+        setStationPreview(point)
+      }}
       flyToBounds={frame}
       initialView={NETWORK_VIEW}
       fitBounds={NETWORK_BOUNDS}
       fitPadding={fitPadding}
       routeLines={routeLines}
       onRouteLineHover={setHoveredId}
-      onRouteLineSelect={setPreviewId}
+      onRouteLineSelect={(id) => {
+        setStationPreview(null)
+        setPreviewId(id)
+      }}
       preview={
-        previewId ? (
+        stationPreview ? (
+          <PinPreview
+            name={tidyDisplayName(stationPreview.name)}
+            chosen={isBoardStation(api, stationPreview)}
+            // The Board keeps one station: Add picks this one; on the Board's own station the card just closes.
+            onToggle={() => {
+              if (isBoardStation(api, stationPreview)) setStationPreview(null)
+              else pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
+            }}
+            onClose={() => setStationPreview(null)}
+          >
+            <ul>
+              <SearchResultRow
+                name={tidyDisplayName(stationPreview.name)}
+                lines={stationPreview.lineIds}
+                onSelect={() =>
+                  pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
+                }
+              />
+            </ul>
+          </PinPreview>
+        ) : previewId ? (
           <PinPreview
             name={lineName(previewId)}
             chosen={chosen.has(previewId)}
