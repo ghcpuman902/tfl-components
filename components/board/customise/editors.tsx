@@ -341,13 +341,15 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
             onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
           />
         </section>
-      ) : api.cycleDocksCustom ? (
-        <p className="text-sm text-muted-foreground">No dock yet.</p>
-      ) : ready && points.length === 0 ? (
+      ) : ready && points.length === 0 && !api.cycleDocksCustom ? (
         <p role="status" className="text-sm text-muted-foreground">
           {nothingNearLine(api.stationName)}
         </p>
-      ) : null}
+      ) : (
+        <p data-cycle-empty className="text-sm text-pretty text-muted-foreground">
+          No dock yet. Search above, or use the + beside a dock, to add one.
+        </p>
+      )}
       {panelShown(api.layout, "cycle") ? (
         <HeightStepper api={api} kind="cycle" />
       ) : null}

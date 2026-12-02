@@ -380,7 +380,10 @@ type Entry = {
 }
 
 export const dockCounts = (dock: ExplorerPoint) =>
-  `${Math.max(0, (dock.bikes ?? 0) - (dock.eBikes ?? 0))} bikes · ${dock.eBikes ?? 0} e-bikes · ${dock.spaces ?? 0} spaces`
+  // Counts not read yet are unknown, not zero: a blank line of the same height until they arrive.
+  dock.bikes == null && dock.eBikes == null && dock.spaces == null
+    ? "\u00a0"
+    : `${Math.max(0, (dock.bikes ?? 0) - (dock.eBikes ?? 0))} bikes · ${dock.eBikes ?? 0} e-bikes · ${dock.spaces ?? 0} spaces`
 
 export const DockMarker = ({ dock }: { dock: ExplorerPoint }) => {
   const bikes = dock.bikes ?? 0
