@@ -230,6 +230,10 @@ type ExplorerPointMapProps = {
    * one line per service; other maps omit this, so they stay unchanged.
    */
   routeLines?: readonly RiverRouteLine[]
+  /** A hovering mouse over a route line: its `id`, then null when it leaves. */
+  onRouteLineHover?: (id: string | null) => void
+  /** A click or tap on a route line: its `id`. */
+  onRouteLineSelect?: (id: string) => void
   /** Label drawn on the map instead of `point.name`. */
   pointLabel?: (point: ExplorerPoint) => string
   /**
@@ -1899,11 +1903,15 @@ export const ExplorerPointMap = ({
   zoomControlsAt = "top-right",
   stationCircleFill,
   routeLines,
+  onRouteLineHover,
+  onRouteLineSelect,
 }: ExplorerPointMapProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const stationCircleFillRef = useRef(stationCircleFill)
   const routeLinesRef = useRef(routeLines)
+  const routeHoverRef = useRef(onRouteLineHover)
+  const routeSelectRef = useRef(onRouteLineSelect)
   const onSelectRef = useRef(onSelect)
   const busStopLabelsRef = useRef(busStopLabels)
   const pinMinZoomRef = useRef(pinMinZoom)
@@ -1997,6 +2005,10 @@ export const ExplorerPointMap = ({
   useEffect(() => {
     routeLinesRef.current = routeLines
   }, [routeLines])
+  useEffect(() => {
+    routeHoverRef.current = onRouteLineHover
+    routeSelectRef.current = onRouteLineSelect
+  }, [onRouteLineHover, onRouteLineSelect])
 
   useEffect(() => {
     const map = mapRef.current
@@ -2220,6 +2232,26 @@ export const ExplorerPointMap = ({
       })
       map.on("click", handlePointClick)
       map.on("mousemove", handlePointerMove)
+      // Route lines report hover and clicks only when the caller asked (Line status).
+      if (routeHoverRef.current || routeSelectRef.current) {
+        const routeIdOf = (event: maplibregl.MapLayerMouseEvent) => {
+          const id = event.features?.[0]?.properties?.id
+          return typeof id === "string" ? id : null
+        }
+        map.on("mousemove", ROUTE_SOLID_LAYER_ID, (event) => {
+          if (!canHover) return
+          map.getCanvas().style.cursor = "pointer"
+          routeHoverRef.current?.(routeIdOf(event))
+        })
+        map.on("mouseleave", ROUTE_SOLID_LAYER_ID, () => {
+          map.getCanvas().style.cursor = ""
+          if (canHover) routeHoverRef.current?.(null)
+        })
+        map.on("click", ROUTE_SOLID_LAYER_ID, (event) => {
+          const id = routeIdOf(event)
+          if (id) routeSelectRef.current?.(id)
+        })
+      }
       map.on("mouseout", () => reportHover(null))
       map.on("mouseenter", HIT_LAYER_ID, handleEnter)
       map.on("mouseenter", LABEL_LAYER_ID, handleEnter)

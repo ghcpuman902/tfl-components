@@ -20,9 +20,9 @@ import {
 import {
   CycleEditor,
   RiverEditor,
-  StatusEditor,
   TrainsEditor,
 } from "@/components/board/customise/editors"
+import { StatusEditor } from "@/components/board/customise/status-editor"
 import {
   ICON_BUTTON,
   PanelMenu,
