@@ -126,14 +126,17 @@ const pickStationHit = (api: CustomiseController, hit: PlaceHit) => {
 const StationField = ({
   api,
   showName,
+  discovery,
   children,
 }: {
   api: CustomiseController
   /** Put the chosen station's name in the field instead of the placeholder. */
   showName?: boolean
+  /** In the two-column modal the field sits over the map, like Buses. */
+  discovery?: boolean
   children?: ReactNode
-}) => (
-  <div className="-mt-4 space-y-3">
+}) => {
+  const field = (
     <EditorSearch
       api={api}
       mode="rail"
@@ -141,10 +144,16 @@ const StationField = ({
       restingValue={showName && api.stopId ? api.stationName : undefined}
       onSelect={(hit) => pickStationHit(api, hit)}
     />
-    {api.stopId ? <BoardStationHeader name={api.stationName} /> : null}
-    {children}
-  </div>
-)
+  )
+  const wide = useEditorMapSlot() != null && discovery === true
+  return (
+    <div className={wide ? "space-y-3" : "-mt-4 space-y-3"}>
+      {wide ? <EditorDiscovery>{field}</EditorDiscovery> : field}
+      {api.stopId ? <BoardStationHeader name={api.stationName} /> : null}
+      {children}
+    </div>
+  )
+}
 
 /** Trains: the station, its lines in board order, Hidden, Height. */
 export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
@@ -166,7 +175,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   }
   return (
     <>
-      <StationField api={api}>
+      <StationField api={api} discovery>
         <CustomiseEditorMap
           points={points}
           selectedId={api.stopId}
