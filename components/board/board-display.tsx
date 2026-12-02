@@ -26,6 +26,7 @@ import {
 } from "@/components/board/board-view-demo-notice"
 import { BusArrivalsBoard } from "@/components/tfl/arrivals/bus-arrivals-board"
 import { RailArrivalsBoard } from "@/components/tfl/arrivals/rail-arrivals-board"
+import { BoardMoreStation } from "@/components/board/board-more-stations"
 import { RiverBusArrivalsBoard } from "@/components/tfl/arrivals/river-bus-arrivals-board"
 import {
   CycleHireDocksDisplay,
@@ -1048,7 +1049,7 @@ export const BoardDisplay = ({
           />
         )
       }
-      return (
+      const first = (
         <RailArrivalsBoard
           stopName={stopName}
           stopPointId={stopId || undefined}
@@ -1071,6 +1072,35 @@ export const BoardDisplay = ({
           emptyMessage={arrivalsLineEmptyCopy(railEmpty)}
           classNames={BOUND_COLUMNS_CLASS_NAMES}
         />
+      )
+      // Several stations (`a.more`): one Trains section per station, in order.
+      const more = stopId ? (config.arrivals.moreStops ?? []) : []
+      if (more.length === 0) return first
+      return (
+        <div className={`grid min-w-0 ${BOARD_RHYTHM_GAP_CLASS}`}>
+          {first}
+          {more.map((id) => (
+            <BoardMoreStation
+              key={id}
+              stopId={id}
+              config={config}
+              enabled={boardReady && showRail}
+              appKey={boardReady ? appKey : null}
+              stationLines={stationLines}
+              stationNames={stationNames}
+              arrivalsStopIds={arrivalsStopIds}
+              look={{
+                lineStatus: status.data,
+                behaviour: panelBehaviour,
+                pinFirst: arrivalsProps.pinFirst,
+                startDelayMs: unattended ? 0 : undefined,
+                classNames: BOUND_COLUMNS_CLASS_NAMES,
+                pageSize: arrivalsProps.pageSize,
+                pageSizeByLine,
+              }}
+            />
+          ))}
+        </div>
       )
     }
     if (kind === "bus") {

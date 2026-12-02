@@ -27,6 +27,12 @@ export type CustomiseController = {
   lineGroups: readonly BoardStationLineGroup[] | undefined
   railLines: readonly string[]
   pickStation: (stopId: string) => void
+  /** Stations after the first (`a.more`), in board order. */
+  moreStopIds: readonly string[]
+  /** Several stations: add one, or remove one (the next becomes first). */
+  toggleStation: (stopId: string) => void
+  /** Several stations in a new order (the first is `stop`). */
+  placeStation: (stopId: string, index: number) => void
   layout: BoardCustomiseLayout
   panelTarget: (kind: BoardPanelKind) => PanelTarget
   setPanelOn: (kind: BoardPanelKind, on: boolean) => void

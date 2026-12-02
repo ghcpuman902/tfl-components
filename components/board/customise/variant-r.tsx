@@ -21,8 +21,8 @@ import {
   CycleEditor,
   RiverEditor,
   StatusEditor,
-  TrainsEditor,
 } from "@/components/board/customise/editors"
+import { TrainsEditor } from "@/components/board/customise/trains-editor"
 import {
   ICON_BUTTON,
   PanelMenu,

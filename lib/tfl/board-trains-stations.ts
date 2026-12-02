@@ -1,0 +1,62 @@
+import { placeLine } from "@/lib/tfl/board-customise"
+import type { BoardSetupDraft } from "@/lib/tfl/board-setup-state"
+
+/** Every station on the board, the first one (`stop`) first. */
+export const boardStationIds = (draft: BoardSetupDraft): string[] =>
+  draft.stopId ? [draft.stopId, ...draft.moreStopIds] : []
+
+/**
+ * Add or remove one station (several stations, `stop` plus `a.more`). Returns
+ * null when it is a plain first pick or the last station leaving, which the
+ * one station pick handles. Removing the first makes the next one first (N6).
+ * The board keeps one line list (N1): an added station's lines join it, and a
+ * removed station's lines leave it unless another station serves them.
+ */
+export const draftWithStationToggled = (
+  current: BoardSetupDraft,
+  stop: string,
+  linesOf: (stopId: string) => readonly string[],
+  nameOf: (stopId: string) => string | null
+): BoardSetupDraft | null => {
+  const all = boardStationIds(current)
+  if (!all.includes(stop)) {
+    if (all.length === 0) return null
+    const lineIds =
+      current.lineIds.length > 0
+        ? [
+            ...current.lineIds,
+            ...linesOf(stop).filter((id) => !current.lineIds.includes(id)),
+          ]
+        : current.lineIds
+    return { ...current, moreStopIds: [...current.moreStopIds, stop], lineIds }
+  }
+  const rest = all.filter((id) => id !== stop)
+  if (rest.length === 0) return null
+  const served = new Set(rest.flatMap((id) => linesOf(id)))
+  const lineIds = current.lineIds.filter((id) => served.has(id))
+  const [first, ...more] = rest
+  return {
+    ...current,
+    stopId: first,
+    stopName: first === current.stopId ? current.stopName : nameOf(first),
+    moreStopIds: more,
+    lineIds: lineIds.length > 0 ? lineIds : [],
+  }
+}
+
+/** Move one station to `index`; the station now first becomes `stop` (lines unchanged). */
+export const draftWithStationPlaced = (
+  current: BoardSetupDraft,
+  stop: string,
+  index: number,
+  nameOf: (stopId: string) => string | null
+): BoardSetupDraft => {
+  const [first, ...more] = placeLine(boardStationIds(current), stop, index)
+  if (!first) return current
+  return {
+    ...current,
+    stopId: first,
+    stopName: first === current.stopId ? current.stopName : nameOf(first),
+    moreStopIds: more,
+  }
+}

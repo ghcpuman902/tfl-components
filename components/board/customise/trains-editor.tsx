@@ -1,0 +1,317 @@
+"use client"
+
+import { useState, type ReactNode } from "react"
+import {
+  AddStopsSheet,
+  EditorDiscovery,
+  useEditorMapSlot,
+  useInPhoneEditorSheet,
+} from "@/components/board/customise/editor-sheet"
+import {
+  CustomiseEditorMap,
+  PinPreview,
+} from "@/components/board/customise/editor-map"
+import { EditorSearch } from "@/components/board/customise/editors"
+import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
+import {
+  ChosenMark,
+  HeightStepper,
+  PanelTargetNote,
+  SectionHeading,
+} from "@/components/board/customise/parts"
+import type { CustomiseController } from "@/components/board/customise/types"
+import { SearchResultRow } from "@/components/home/place-search"
+import {
+  addLine,
+  moveLineToTop,
+  panelShown,
+  placeLine,
+  removeLine,
+} from "@/lib/tfl/board-customise"
+import {
+  boardStopView,
+  lngLatBoundsOfPoints,
+  nearMeFitBounds,
+  pointsByDistance,
+  trainsMapStations,
+} from "@/lib/tfl/customise-editor-map"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
+import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+
+/** How many nearby stations the list offers under the field. */
+const NEARBY_STATIONS = 8
+
+/** Trains: several stations (one Trains section each), the map, one line list, Height. */
+export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
+  const ids = api.stopId ? [api.stopId, ...api.moreStopIds] : []
+  // Two-column modal: search and nearby rows float over the map on the right.
+  const mapSlot = useEditorMapSlot()
+  const discoveryWide = mapSlot != null
+  // Phone: discovery is its own sheet over the mode config (Add stations).
+  const discoverySheet = useInPhoneEditorSheet()
+  const [searching, setSearching] = useState(false)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const [located, setLocated] = useState<{ lat: number; lon: number }>()
+  // While typing, the listed stations are pins too and the map frames them.
+  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  const [searched, setSearched] = useState(false)
+
+  /** The id the Board knows for a catalogue station (its own, else a member's). */
+  const boardId = (point: { id: string; aliasIds?: readonly string[] }) => {
+    const known = (candidate: string) =>
+      api.stations.some(
+        (station) =>
+          station.id === candidate || station.aliasIds.includes(candidate)
+      )
+    return [point.id, ...(point.aliasIds ?? [])].find(known) ?? point.id
+  }
+  const isChosen = (point: { id: string; aliasIds?: readonly string[] }) =>
+    ids.some(
+      (id) => point.id === id || (point.aliasIds ?? []).includes(id)
+    ) || ids.includes(boardId(point))
+  const toggle = (point: { id: string; aliasIds?: readonly string[] }) => {
+    const chosen = ids.find(
+      (id) => point.id === id || (point.aliasIds ?? []).includes(id)
+    )
+    api.toggleStation(chosen ?? boardId(point))
+  }
+
+  const origin = located ??
+    api.search.near ?? { lat: 51.5154, lon: -0.1415 }
+  const chosenPoints = ids.flatMap((id) =>
+    trainsMapStations(api.search.stations, id, undefined)
+  )
+  const nearPoints = trainsMapStations(api.search.stations, null, origin)
+  // Stations are static: the map shows every one at once, wherever it is, no search needed.
+  const allPoints = trainsMapStations(
+    api.search.stations,
+    null,
+    origin,
+    Number.POSITIVE_INFINITY
+  )
+  const seen = new Set<string>()
+  const basePoints = [...chosenPoints, ...allPoints].filter((point) => {
+    if (seen.has(point.id)) return false
+    seen.add(point.id)
+    return true
+  })
+  const points = results
+    ? [...basePoints, ...results.filter((point) => !seen.has(point.id))]
+    : basePoints
+  const chosenIds = new Set(points.filter(isChosen).map((point) => point.id))
+  const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
+  // After a clear, back to the stations it showed before.
+  const homeBounds = searched
+    ? lngLatBoundsOfPoints([...chosenPoints, ...nearPoints])
+    : undefined
+  const nearbyStations = pointsByDistance(nearPoints, origin).slice(
+    0,
+    NEARBY_STATIONS
+  )
+  const preview = points.find((point) => point.id === previewId)
+
+  const nameOf = (id: string) => {
+    const point = chosenPoints.find(
+      (candidate) => candidate.id === id || candidate.aliasIds?.includes(id)
+    )
+    const station = api.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
+    )
+    return tidyDisplayName(
+      (id === api.stopId ? api.stationName : undefined) ??
+        station?.name ??
+        point?.name ??
+        id
+    )
+  }
+  const linesOf = (id: string) =>
+    chosenPoints.find(
+      (candidate) => candidate.id === id || candidate.aliasIds?.includes(id)
+    )?.lineIds ?? []
+
+  // One line list for the board (N1): every chosen station's lines.
+  const serving = [
+    ...new Set([
+      ...api.servingLines.map((line) => line.lineId),
+      ...ids.flatMap((id) => linesOf(id)),
+    ]),
+  ]
+  const on = api.railLines.length > 0 ? api.railLines : serving
+  const hidden = serving.filter((id) => !on.includes(id))
+
+  const nearbyList =
+    nearbyStations.length > 0 ? (
+      <section
+        aria-label="Nearby stations"
+        data-nearby-list
+        className={
+          discoverySheet
+            ? // Takes only the space left under the field and the map, so neither shrinks over it.
+              "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+            : discoveryWide
+              ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+              : "space-y-1"
+        }
+      >
+        <ul>
+          {nearbyStations.map((point) => (
+            <SearchResultRow
+              key={point.id}
+              name={tidyDisplayName(point.name)}
+              lines={point.lineIds}
+              onSelect={() => toggle(point)}
+              pressed={isChosen(point)}
+              end={<ChosenMark chosen={isChosen(point)} />}
+              hovered={hoveredId === point.id}
+              onHoverChange={(hovered) =>
+                setHoveredId(hovered ? point.id : null)
+              }
+            />
+          ))}
+        </ul>
+      </section>
+    ) : null
+
+  const stationItem = (id: string) => ({
+    name: nameOf(id),
+    body: (
+      <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
+        {nameOf(id)}
+      </span>
+    ),
+  })
+  const stationList = (
+    <OrderedLineList
+      label="Stations, in board order"
+      ids={ids}
+      flush
+      item={stationItem}
+      onPlace={(id, index) => api.placeStation(id, index)}
+      onRemove={(id) => api.toggleStation(id)}
+    />
+  )
+  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
+  const stationSummary = {
+    count: ids.length,
+    noun: ids.length === 1 ? "station" : "stations",
+    items: stationList,
+  }
+
+  const editorMap = (
+    <CustomiseEditorMap
+      points={points}
+      selectedIds={chosenIds}
+      hoveredId={hoveredId}
+      onHoverChange={setHoveredId}
+      initialView={boardStopView(api.search.near)}
+      flyToBounds={
+        resultBounds ??
+        (located
+          ? nearMeFitBounds(located, nearPoints)
+          : (homeBounds ?? undefined))
+      }
+      userLocation={located}
+      // Results frame in the map's open part, below the results panel (60% at most).
+      fitPadding={
+        resultBounds && mapSlot
+          ? {
+              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
+              right: 32,
+              bottom: 32,
+              left: 32,
+            }
+          : undefined
+      }
+      onSelect={(point) => setPreviewId(point.id)}
+      preview={
+        preview ? (
+          <PinPreview
+            name={tidyDisplayName(preview.name)}
+            chosen={isChosen(preview)}
+            onToggle={() => toggle(preview)}
+            onClose={() => setPreviewId(null)}
+          >
+            <ul>
+              <SearchResultRow
+                name={tidyDisplayName(preview.name)}
+                lines={preview.lineIds}
+                onSelect={() => toggle(preview)}
+              />
+            </ul>
+          </PinPreview>
+        ) : null
+      }
+    />
+  )
+  const field = (between?: ReactNode) => (
+    <EditorSearch
+      between={between}
+      api={api}
+      mode="rail"
+      placeholder="Add a station"
+      chosenIds={ids}
+      onSelect={(hit) => {
+        if (hit.kind !== "station") return
+        const point = { id: hit.id, aliasIds: hit.stopIds }
+        if (!isChosen(point)) api.toggleStation(boardId(point))
+      }}
+      onLocate={setLocated}
+      onOpenChange={setSearching}
+      onResultPoints={(found) => {
+        setResults(found)
+        if (found?.length) setSearched(true)
+      }}
+    />
+  )
+  return (
+    <>
+      {discoverySheet ? (
+        <AddStopsSheet label="Add stations" summary={stationSummary}>
+          {field(editorMap)}
+          {searching ? null : nearbyList}
+        </AddStopsSheet>
+      ) : discoveryWide ? (
+        <EditorDiscovery>
+          {field()}
+          {searching ? null : nearbyList}
+        </EditorDiscovery>
+      ) : (
+        <div className="-mt-4">{field()}</div>
+      )}
+      {discoverySheet ? null : editorMap}
+      {discoveryWide || discoverySheet ? null : nearbyList}
+      {ids.length > 0 ? (
+        <section aria-labelledby="customise-rail-stations" className="space-y-1">
+          <SectionHeading id="customise-rail-stations">Stations</SectionHeading>
+          {stationList}
+        </section>
+      ) : null}
+      <PanelTargetNote api={api} kind="rail" />
+      {on.length > 0 ? (
+        <section aria-labelledby="customise-rail-lines" className="space-y-1">
+          <SectionHeading id="customise-rail-lines">
+            Lines, in board order
+          </SectionHeading>
+          <OrderedLineList
+            label="Lines, in board order"
+            ids={on}
+            flush
+            onPlace={(id, index) => api.setRailLines(placeLine(on, id, index))}
+            onTop={(id) => api.setRailLines(moveLineToTop(on, id))}
+            hidden={{
+              hint: "Drag a line here to hide it",
+              ids: hidden,
+              canHide: () => on.length > 1,
+              onHide: (id) => api.setRailLines(removeLine(on, id)),
+              onShow: (id) => api.setRailLines(addLine(on, id)),
+            }}
+          />
+        </section>
+      ) : null}
+      {panelShown(api.layout, "rail") ? (
+        <HeightStepper api={api} kind="rail" />
+      ) : null}
+    </>
+  )
+}
