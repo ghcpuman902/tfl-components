@@ -154,11 +154,12 @@ export const OrderedLineList = ({
       </ol>
       {footer}
       {hidden ? (
-        // Close under its own list; the space before the next section is the section's.
-        <div className="space-y-1 pt-2">
-          <SectionHeading>Hidden</SectionHeading>
+        // The drop zone sits tight under its own list (8 px), so it reads as this list's;
+        // the space before the next section is the section's own.
+        <div className="pt-2">
           <div
             ref={zoneRef}
+            data-hide-zone
             className={cn(
               "border-y border-dashed border-foreground/40 px-3 py-2 text-sm text-muted-foreground",
               dropping && "bg-muted text-foreground"
@@ -167,7 +168,8 @@ export const OrderedLineList = ({
             {hidden.hint}
           </div>
           {hidden.ids.length > 0 ? (
-            <div className="pt-3">
+            <div className="space-y-1 pt-2">
+              <SectionHeading>Hidden</SectionHeading>
               <ul aria-label="Hidden" className="border-y border-border">
                 {hidden.ids.map((id) => {
                   const { name, body } = item(id)

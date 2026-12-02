@@ -146,11 +146,17 @@ test.describe("Customise reference at 1440px", () => {
       await card.getByRole("button", { name: "Close preview" }).click()
     }
     expect(picked).toBeDefined()
+    // Point 4: the card and its Add or Remove button are square.
+    const corners = (el: Element) => getComputedStyle(el).borderTopLeftRadius
+    expect(await card.evaluate(corners)).toBe("0px")
+    expect(await add.evaluate(corners)).toBe("0px")
     await add.click()
     await expect(card).toHaveCount(0)
     // The camera stayed put, so the same spot is the same pin, now chosen: Remove.
     await page.mouse.click(picked!.x, picked!.y)
-    await expect(card.getByRole("button", { name: "Remove", exact: true })).toBeVisible()
+    const remove = card.getByRole("button", { name: "Remove", exact: true })
+    await expect(remove).toBeVisible()
+    expect(await remove.evaluate(corners)).toBe("0px")
   })
 
   test("a route row drags by its body, with no grip", async ({ page }) => {
@@ -182,5 +188,96 @@ test.describe("Customise reference at 1440px", () => {
       items.map((item) => Math.round((item.querySelector("[data-row-number]")?.nextElementSibling as HTMLElement).getBoundingClientRect().left))
     )
     expect(new Set(lefts).size).toBe(1)
+  })
+
+  test("a stop's hide zone sits tight under its own routes, apart from the next stop", async ({
+    page,
+  }) => {
+    await openBuses(page)
+    const sections = page.locator(`${SHEET} section[aria-labelledby^="customise-bus-routes-"]`)
+    await expect(sections.nth(1)).toBeAttached({ timeout: 20_000 })
+    const gaps = await sections.evaluateAll((all) => {
+      const [first, next] = all as HTMLElement[]
+      const list = first!.querySelector("ol")!.getBoundingClientRect()
+      const zone = first!.querySelector("[data-hide-zone]")!.getBoundingClientRect()
+      const heading = next!.querySelector("h3")!.getBoundingClientRect()
+      const end = first!.lastElementChild!.getBoundingClientRect()
+      return { own: zone.top - list.bottom, next: heading.top - Math.max(zone.bottom, end.bottom) }
+    })
+    expect(gaps.own).toBeLessThanOrEqual(12)
+    expect(gaps.next).toBeGreaterThanOrEqual(24)
+  })
+
+  /** Milliseconds from the press on a result to the board list gaining its row, timed in the page. */
+  const timeRowAfterPress = (page: Page, rowsSelector: string) =>
+    page.evaluate((selector) => {
+      const w = window as unknown as { __rowMs?: Promise<number> }
+      w.__rowMs = new Promise<number>((done) => {
+        let pressed = 0
+        const before = document.querySelectorAll(selector).length
+        document.addEventListener("pointerdown", () => (pressed = performance.now()), {
+          capture: true,
+          once: true,
+        })
+        const watch = new MutationObserver(() => {
+          if (pressed && document.querySelectorAll(selector).length > before) {
+            watch.disconnect()
+            done(performance.now() - pressed)
+          }
+        })
+        watch.observe(document.body, { childList: true, subtree: true })
+      })
+    }, rowsSelector)
+  const rowMs = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __rowMs: Promise<number> }).__rowMs)
+
+  // Every server action waits 5 s from here on: a row that shows anyway came from data already on screen.
+  const holdServer = (page: Page) =>
+    page.route("**/*", async (route) => {
+      const request = route.request()
+      if (request.method() === "POST" && request.headers()["next-action"]) {
+        await new Promise((done) => setTimeout(done, 5_000))
+      }
+      await route.continue().catch(() => undefined)
+    })
+
+  test("an added bus stop's row shows at once from its search hit", async ({ page }) => {
+    await openBuses(page)
+    const rows = page.locator(`${SHEET} section[aria-labelledby="customise-bus-stops"] li`)
+    const before = await rows.count()
+    const field = page.locator(`${SHEET} [role=combobox]`).first()
+    await field.click()
+    await field.fill("Tower")
+    const options = page.locator("[data-search-results=contained] [role=option]")
+    await expect(options.nth(1)).toBeVisible({ timeout: 20_000 })
+    const option = options.nth(1)
+    const name = ((await option.innerText()).split("\n")[0] ?? "").trim()
+    await holdServer(page)
+    await timeRowAfterPress(page, `${SHEET} section[aria-labelledby="customise-bus-stops"] li`)
+    await option.click()
+    await expect(rows).toHaveCount(before + 1, { timeout: 1_000 })
+    await expect(rows.filter({ hasText: name.slice(0, 12) })).toHaveCount(1, { timeout: 1_000 })
+    // About one frame after the press, with the server still held.
+    expect(await rowMs(page)).toBeLessThan(150)
+  })
+
+  test("an added dock's row shows at once from its search row", async ({ page }) => {
+    await openCycle(page)
+    const rows = page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"] li`)
+    const before = await rows.count()
+    const field = page.locator(`${SHEET} [role=combobox]`).first()
+    await field.click()
+    await field.fill("Waterloo")
+    const options = page.locator("[data-search-results=contained] [role=option]")
+    await expect(options.first()).toBeVisible({ timeout: 20_000 })
+    const option = options.first()
+    const name = ((await option.innerText()).split("\n")[0] ?? "").trim()
+    await holdServer(page)
+    await timeRowAfterPress(page, `${SHEET} section[aria-labelledby="customise-cycle-docks"] li`)
+    await option.click()
+    await expect(rows).toHaveCount(before + 1, { timeout: 1_000 })
+    await expect(rows.filter({ hasText: name.slice(0, 12) })).toHaveCount(1, { timeout: 1_000 })
+    // About one frame after the press, with the server still held.
+    expect(await rowMs(page)).toBeLessThan(150)
   })
 })

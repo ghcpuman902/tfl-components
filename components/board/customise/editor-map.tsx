@@ -64,7 +64,7 @@ export const PinPreview = ({
     role="group"
     aria-label={name}
     data-pin-preview
-    className="absolute inset-x-3 bottom-10 z-10 max-h-[70%] overflow-y-auto rounded-lg border border-border bg-background p-3 shadow-md"
+    className="absolute inset-x-3 bottom-10 z-10 max-h-[70%] overflow-y-auto rounded-none border border-border bg-background p-3 shadow-md"
   >
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1">{children}</div>
@@ -81,7 +81,8 @@ export const PinPreview = ({
       type="button"
       size="lg"
       variant={chosen ? "outline" : "default"}
-      className="mt-3 min-h-11 w-full"
+      // The card and its button stay square (Mangle, point 4); only the row-end marks are round.
+      className="mt-3 min-h-11 w-full rounded-none"
       // After Add the card closes (the pin shows it is chosen); Remove only shows when that pin is tapped again.
       onClick={() => {
         onToggle()

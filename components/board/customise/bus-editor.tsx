@@ -29,6 +29,7 @@ import {
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
 import {
+  seedBusStop,
   useBusStops,
   type BusStopInfo,
 } from "@/components/board/customise/use-bus-stops"
@@ -212,8 +213,8 @@ const StopRoutesSection = ({
   const headingId = `customise-bus-routes-${stop.id}`
   const label = `Routes at ${stop.name}${stop.letter ? ` stop ${stop.letter}` : ""}, in board order`
   return (
-    // The extra foot keeps the Hidden zone with its own stop, apart from the next one.
-    <section aria-labelledby={headingId} className="space-y-1 pb-4">
+    // The extra foot keeps the hide zone with its own stop, well apart from the next one.
+    <section aria-labelledby={headingId} className="space-y-1 pb-2">
       <SectionHeading id={headingId}>{label}</SectionHeading>
       <OrderedLineList
         label={label}
@@ -376,7 +377,10 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
                 stop={stopOfPoint(point)}
                 noLiveTimes={noLiveTimes.has(point.id)}
                 chosen={chosenIds.has(point.id)}
-                onToggle={() => api.toggleBusStop(point.id)}
+                onToggle={() => {
+                  if (!chosenIds.has(point.id)) seedBusStop(stopOfPoint(point))
+                  api.toggleBusStop(point.id)
+                }}
                 hovered={hoveredId === point.id}
                 onHoverChange={hoverRow(point.id)}
               />
@@ -432,7 +436,10 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           <PinPreview
             name={`${preview.name}${preview.letter ? ` stop ${preview.letter}` : ""}`}
             chosen={chosenIds.has(preview.id)}
-            onToggle={() => api.toggleBusStop(preview.id)}
+            onToggle={() => {
+              if (!chosenIds.has(preview.id)) seedBusStop(preview)
+              api.toggleBusStop(preview.id)
+            }}
             onClose={() => setPreviewId(null)}
           >
             <div className="flex items-start gap-2">
@@ -455,8 +462,17 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       placeholder="Add a bus stop"
       chosenIds={ids}
       onSelect={(hit) => {
-        if (hit.kind === "bus" && !ids.includes(hit.id))
+        if (hit.kind === "bus" && !ids.includes(hit.id)) {
+          // The hit already has the name, letter, direction and routes: the row shows at once.
+          seedBusStop({
+            id: hit.id,
+            name: hit.name,
+            letter: hit.stopLetter,
+            context: hit.towards ? `towards ${hit.towards}` : undefined,
+            routes: hit.routes,
+          })
           api.setBusStops([...ids, hit.id])
+        }
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

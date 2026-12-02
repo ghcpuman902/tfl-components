@@ -25,7 +25,10 @@ import {
   statusOnBoard,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
-import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
+import {
+  seedCycleDock,
+  useCycleDocks,
+} from "@/components/board/customise/use-cycle-docks"
 import {
   useCycleDocksInView,
   useNearbyCycleMapPoints,
@@ -314,7 +317,10 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
                 key={dock.id}
                 name={tidyDisplayName(dock.name)}
                 detail={dockCounts(dock)}
-                onSelect={() => api.toggleCycleDock(dock.id)}
+                onSelect={() => {
+                  if (!chosen.has(dock.id)) seedCycleDock(dock)
+                  api.toggleCycleDock(dock.id)
+                }}
                 pressed={chosen.has(dock.id)}
                 end={<ChosenMark chosen={chosen.has(dock.id)} />}
                 hovered={hoveredId === dock.id}
@@ -367,7 +373,10 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           <PinPreview
             name={tidyDisplayName(previewDock.name)}
             chosen={chosen.has(previewDock.id)}
-            onToggle={() => api.toggleCycleDock(previewDock.id)}
+            onToggle={() => {
+              if (!chosen.has(previewDock.id)) seedCycleDock(previewDock)
+              api.toggleCycleDock(previewDock.id)
+            }}
             onClose={() => setPreviewId(null)}
           >
             <div className="flex items-start gap-3">
@@ -394,7 +403,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       placeholder="Add a dock"
       chosenIds={ids.map(formatBikePointId)}
       onSelectDock={(dock) => {
-        if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
+        if (chosen.has(dock.id)) return
+        seedCycleDock(dock)
+        api.toggleCycleDock(dock.id)
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

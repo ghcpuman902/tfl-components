@@ -16,6 +16,19 @@ export type BusStopInfo = {
 }
 
 const cache = new Map<string, Promise<BusStopInfo>>()
+/** Stops already known in full on this page (seeded from a search hit or a map pin), read synchronously. */
+const seeded = new Map<string, BusStopInfo>()
+
+/**
+ * A stop the user is adding, from the data already on screen (its search hit,
+ * nearby row or pin card): its row draws on the next frame and the server is
+ * not asked for it again.
+ */
+export const seedBusStop = (info: BusStopInfo) => {
+  if (!info.name || cache.has(info.id)) return
+  seeded.set(info.id, info)
+  cache.set(info.id, Promise.resolve(info))
+}
 
 const readStop = (id: string): Promise<BusStopInfo> => {
   const hit = cache.get(id)
@@ -58,7 +71,7 @@ export const useBusStops = (ids: readonly string[]) => {
       cancelled = true
     }
   }, [key])
-  const stops = ids.map((id) => known.get(id))
+  const stops = ids.map((id) => known.get(id) ?? seeded.get(id))
   return {
     stops,
     ready: stops.every(Boolean),
