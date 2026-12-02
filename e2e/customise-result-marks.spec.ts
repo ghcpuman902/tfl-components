@@ -71,3 +71,20 @@ test.describe("Result rows carry the round + or tick", () => {
     })
   }
 })
+
+test.describe("Cycle hire search rows", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("every row in the list has the same height, whether or not counts have arrived", async ({ page }) => {
+    await openEditor(page, /^(Edit )?Cycle hire$|Cycle hire/i, /^(Edit )?Cycle hire$/)
+    await search(page, "Waterloo")
+    await page.waitForTimeout(1500)
+    const heights = await page
+      .locator(`${SHEET} [role=option]`)
+      .evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)))
+    // The first row is the sticky best match; the listed rows after it share one height.
+    const listed = heights.slice(1)
+    expect(listed.length).toBeGreaterThan(2)
+    expect(new Set(listed).size).toBe(1)
+  })
+})

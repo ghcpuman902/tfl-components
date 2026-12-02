@@ -260,8 +260,8 @@ const ListName = ({ name }: { name: string }) => {
 
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
-    ? `${row.name}, station`
-    : `${row.name}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    ? `${tidyDisplayName(row.name)}, station`
+    : `${tidyDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
 
 /**
  * A lit row runs edge to edge: the fill carries on over the list's side
@@ -1080,7 +1080,7 @@ export const PlaceSearch = ({
       <>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-            <ListName name={row.name} />
+            <ListName name={tidyDisplayName(row.name)} />
             {row.kind === "bus" && row.letter ? (
               <StopLetterBadge letter={row.letter} size="sm" />
             ) : null}
@@ -1103,6 +1103,10 @@ export const PlaceSearch = ({
     )
   }
 
+  // One list, one row height: every row keeps the count line (blank until its counts are read), or none does.
+  const anyCounts = docks.some(
+    (dock) => dock.bikes != null || dock.eBikes != null || dock.spaces != null
+  )
   const dockBody = (dock: ExplorerPoint) => mode === "river" ? (
     <>
       <span className="min-w-[min(100%,12rem)] flex-1">
@@ -1119,9 +1123,11 @@ export const PlaceSearch = ({
         <span className="flex min-w-0 text-lg leading-snug">
           <ListName name={tidyDisplayName(dock.name)} />
         </span>
-        <span className="block text-sm text-pretty text-muted-foreground">
-          {dockCounts(dock)}
-        </span>
+        {anyCounts ? (
+          <span className="block text-sm text-pretty text-muted-foreground">
+            {dockCounts(dock)}
+          </span>
+        ) : null}
       </span>
       <DockMarker dock={dock} />
       {marked ? <ChosenMark chosen={chosen.has(dock.id)} /> : null}
@@ -1429,6 +1435,7 @@ export const SearchResultRow = ({
   onSelect,
   pressed,
   end,
+  bare,
   hovered,
   onHoverChange,
 }: {
@@ -1441,6 +1448,8 @@ export const SearchResultRow = ({
   /** Set where the row toggles: whether it is chosen, with its mark in `end`. */
   pressed?: boolean
   end?: ReactNode
+  /** No hairline under the row (a card with nothing below it). */
+  bare?: boolean
   /** Its pin is under the pointer. */
   hovered?: boolean
   onHoverChange?: (hovered: boolean) => void
@@ -1465,8 +1474,8 @@ export const SearchResultRow = ({
       type="button"
       className={
         routes && routes.length > 0
-          ? "flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 border-b border-border py-2.5 text-left"
-          : "flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
+          ? cn("flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 py-2.5 text-left", !bare && "border-b border-border")
+          : cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")
       }
       aria-pressed={pressed}
       onClick={onSelect}

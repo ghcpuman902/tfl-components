@@ -353,6 +353,8 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
                   pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
                 }
                 pressed={isBoardStation(api, stationPreview)}
+                // Chosen: the card has no button below, so no hairline either.
+                bare={isBoardStation(api, stationPreview)}
                 end={
                   isBoardStation(api, stationPreview) ? (
                     <ChosenMark chosen />
