@@ -61,7 +61,11 @@ export const EditorDiscovery = ({ children }: { children: ReactNode }) => {
  * centred in the part of the map left showing. One object per panel height,
  * so a re-render (a hover) never asks the camera to move again.
  */
-export const useDiscoveryFitPadding = (on: boolean) => {
+export const useDiscoveryFitPadding = (
+  on: boolean,
+  /** Not typing: still pad for a full panel (a mode whose rest list fills it), so the opening fit never shifts. */
+  atRest = false
+) => {
   const slot = useEditorMapSlot()
   const [panel, setPanel] = useState(0)
   useEffect(() => {
@@ -77,10 +81,13 @@ export const useDiscoveryFitPadding = (on: boolean) => {
     return () => observer.disconnect()
   }, [slot, on])
   const cap = (slot?.clientHeight ?? 0) * RESULTS_PANEL_SHARE
-  const top = Math.round(Math.min(panel || cap, cap)) + PANEL_INSET_PX + 24
+  const top = Math.round(on ? Math.min(panel || cap, cap) : cap) + PANEL_INSET_PX + 24
   return useMemo(
-    () => (slot && on ? { top, right: 32, bottom: 32, left: 32 } : undefined),
-    [slot, on, top]
+    () =>
+      slot && (on || atRest)
+        ? { top, right: 32, bottom: 32, left: 32 }
+        : undefined,
+    [slot, on, atRest, top]
   )
 }
 

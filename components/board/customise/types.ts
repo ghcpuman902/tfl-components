@@ -65,6 +65,11 @@ export type CustomiseController = {
   /** River pier on the board (`r.stop`), or none until a pier is picked. */
   riverStopId: string | null
   setRiverStop: (id: string | null) => void
+  /** Piers on the board (`r.stop`), in selection order. */
+  riverStops: readonly string[]
+  setRiverStops: (ids: readonly string[]) => void
+  /** Adds the pier at the end (and River boats to the board), or takes it off. */
+  toggleRiverStop: (id: string) => void
   /** Dock ids on the board (`c.docks`), in order. */
   cycleDocks: readonly string[]
   /** True once the user chose the docks; false while they are the nearest. */

@@ -143,6 +143,11 @@ import {
   draftWithStationPlaced,
   draftWithStationToggled,
 } from "@/lib/tfl/board-trains-stations"
+import {
+  riverPierIds,
+  serializeRiverPierIds,
+  toggleRiverPier,
+} from "@/lib/tfl/river-piers"
 
 const subscribe = () => () => undefined
 const getOrigin = () => window.location.origin
@@ -754,6 +759,19 @@ export const BoardStagedBuilder = ({
     )
   }
 
+  // River piers (`r.stop`, one or several): River boats is on the board while any pier is.
+  const withRiverStop = (current: typeof draft, id: string | null) => {
+    const base = draftWithLayout(current, config)
+    const layout = id
+      ? layoutSetPanelOn(base.layout ?? displayLayout, "river", true)
+      : layoutSetPanelOn(base.layout ?? displayLayout, "river", false)
+    return startIfNeeded({
+      ...base,
+      riverStopId: id,
+      layout,
+      nearbyModes: nearbyModesForLayout({ ...base, riverStopId: id }, layout),
+    })
+  }
   const controller: CustomiseController | null = {
           variant: "r",
           log: customiseLog,
@@ -839,21 +857,19 @@ export const BoardStagedBuilder = ({
           },
           riverStopId: draft.riverStopId,
           setRiverStop: (id) =>
-            updateDraft((current) => {
-              const base = draftWithLayout(current, config)
-              const layout = id
-                ? layoutSetPanelOn(base.layout ?? displayLayout, "river", true)
-                : layoutSetPanelOn(base.layout ?? displayLayout, "river", false)
-              return startIfNeeded({
-                ...base,
-                riverStopId: id,
-                layout,
-                nearbyModes: nearbyModesForLayout(
-                  { ...base, riverStopId: id },
-                  layout
-                ),
-              })
-            }),
+            updateDraft((current) => withRiverStop(current, id)),
+          riverStops: riverPierIds(draft.riverStopId),
+          setRiverStops: (ids) =>
+            updateDraft((current) =>
+              withRiverStop(current, serializeRiverPierIds(ids))
+            ),
+          toggleRiverStop: (pierId) =>
+            updateDraft((current) =>
+              withRiverStop(
+                current,
+                toggleRiverPier(current.riverStopId, pierId)
+              )
+            ),
           cycleDocks: draft.cycleDockIds,
           cycleDocksCustom: draft.cycleDocksCustom,
           setCycleDocks: (ids) =>

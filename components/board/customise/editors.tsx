@@ -8,7 +8,7 @@ import {
   useEditorMapSlot,
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
-import { Search, Undo2Icon } from "lucide-react"
+import { Undo2Icon } from "lucide-react"
 import {
   CustomiseEditorMap,
   PinPreview,
@@ -39,6 +39,7 @@ import {
   PlaceSearch,
   SCROLL_GUTTER,
   SearchResultRow,
+  SearchResultRoutes,
   dockCounts,
 } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
@@ -59,11 +60,9 @@ import {
   nothingNearLine,
   pierMapLabel,
   pointsByDistance,
-  selectRiverPier,
   nearMeFitBounds,
   lngLatBoundsOfPoints,
 } from "@/lib/tfl/customise-editor-map"
-import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import {
   buildRiverRouteLines,
   riverPierLabelRanks,
@@ -75,6 +74,7 @@ import type { SearchMode } from "@/lib/tfl/homepage-live/search-mode"
 import { LINE_ORDER } from "tfl-ts"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { pierFrame } from "@/lib/tfl/river-piers"
 
 /** The homepage search, limited to one kind of place, at the top of an editor. */
 export const EditorSearch = ({
@@ -89,6 +89,7 @@ export const EditorSearch = ({
   onOpenChange,
   between,
   onResultPoints,
+  piers,
 }: {
   api: CustomiseController
   mode: SearchMode
@@ -103,6 +104,8 @@ export const EditorSearch = ({
   between?: ReactNode
   /** While typing: the listed results, for the editor's map. */
   onResultPoints?: (points: readonly ExplorerPoint[] | null) => void
+  /** River: the piers to search. */
+  piers?: readonly ExplorerPoint[]
 }) => (
   <PlaceSearch
     // In the two-column modal and the phone's Add stops sheet the open view stays in its container.
@@ -120,6 +123,7 @@ export const EditorSearch = ({
     onSelectDock={onSelectDock}
     restingValue={restingValue}
     onLocate={onLocate}
+    piers={piers}
   />
 )
 
@@ -406,88 +410,217 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
 
 const pierPointLabel = (point: ExplorerPoint) => pierMapLabel(point.name)
 
-/** River boats: central Thames map of every pier; off the board until one is picked. */
+/** River boats: every pier on a central Thames map, search over it, several piers in board order. */
 export const RiverEditor = ({ api }: { api: CustomiseController }) => {
-  const [query, setQuery] = useState("")
+  const ids = api.riverStops
   const { piers, ready } = useRiverMapPiers()
-  const origin = api.search.near ?? {
-    lat: CENTRAL_THAMES_VIEW.lat,
-    lon: CENTRAL_THAMES_VIEW.lon,
-  }
-  const ranked = pointsByDistance(piers, origin)
-  const searched = query.trim()
-    ? pointsByDistance(filterExplorerRiverPoints(piers, query), origin)
-    : []
-  const list = query.trim() ? searched : ranked
-  const pick = (id: string) => {
-    const next = selectRiverPier(id)
-    if (next) api.setRiverStop(next)
-  }
-  const heading = query.trim() ? "Matching piers" : "Piers, nearest first"
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  // Two-column modal: search and the nearest piers float over the map on the right.
+  const discoveryWide = useEditorMapSlot() != null
+  // Phone: discovery is its own sheet over the mode config (Add piers).
+  const discoverySheet = useInPhoneEditorSheet()
+  const [searching, setSearching] = useState(false)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  // "Near me": the map flies to you and the nearest piers, in place.
+  const [located, setLocated] = useState<{ lat: number; lon: number }>()
+  const origin = located ??
+    api.search.near ?? {
+      lat: CENTRAL_THAMES_VIEW.lat,
+      lon: CENTRAL_THAMES_VIEW.lon,
+    }
+  // While typing: the matching piers, framed once per result set (every pier is already a pin).
+  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  const resultBounds = results?.length
+    ? pierFrame(lngLatBoundsOfPoints(results))
+    : undefined
+  // After a search, the camera comes back to the central Thames view it opened on.
+  const [searched, setSearched] = useState(false)
+  const chosen = useMemo(() => new Set(ids), [ids])
+  // The panel is open at rest too (the 8 nearest piers fill it), so every fit pads below it; none on the phone.
+  const panelPadding = useDiscoveryFitPadding(Boolean(results?.length), true)
+  const pierById = useMemo(
+    () => new Map(piers.map((pier) => [pier.id, pier])),
+    [piers]
+  )
+  const nearbyPiers = pointsByDistance(piers, origin).slice(0, 8)
+  const previewPier = previewId ? pierById.get(previewId) : undefined
   const routeLines = useMemo(() => buildRiverRouteLines(piers), [piers])
   const pierRanks = useMemo(() => riverPierLabelRanks(piers), [piers])
   const pierLabelRank = useCallback(
     (point: ExplorerPoint) => pierRanks.get(point.id),
     [pierRanks]
   )
+  const pierBody = (
+    pier: ExplorerPoint | undefined,
+    { card = false, detail }: { card?: boolean; detail?: string } = {}
+  ) => (
+    <span
+      className={cn(
+        "flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1",
+        // A row keeps the list's row height; the pin card hugs its text.
+        card ? "pb-1" : "min-h-14 py-2"
+      )}
+    >
+      <span className="min-w-[min(100%,12rem)] flex-1">
+        <span className="block text-base text-pretty">
+          {pier ? tidyDisplayName(pier.name) : "Pier"}
+        </span>
+        {detail ? (
+          <span className="block text-sm text-pretty text-muted-foreground">
+            {detail}
+          </span>
+        ) : null}
+      </span>
+      {pier ? (
+        <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} />
+      ) : null}
+    </span>
+  )
+  const item = (id: string) => {
+    const pier = pierById.get(id)
+    return {
+      name: pier ? tidyDisplayName(pier.name) : "this pier",
+      body: pierBody(pier),
+    }
+  }
+  const nearbyPiersList =
+    ready && nearbyPiers.length > 0 ? (
+      <section
+        aria-label="Nearest piers"
+        data-nearby-list
+        className={
+          discoverySheet
+            ? // Takes only the space left under the field and the map, so neither shrinks over it.
+              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            : discoveryWide
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              : "space-y-1"
+        }
+      >
+        <ul>
+          {nearbyPiers.map((pier) => (
+            <SearchResultRow
+              key={pier.id}
+              name={tidyDisplayName(pier.name)}
+              routes={filterRiverBusLineIds(pier.lineIds)}
+              onSelect={() => api.toggleRiverStop(pier.id)}
+              pressed={chosen.has(pier.id)}
+              end={<ChosenMark chosen={chosen.has(pier.id)} />}
+              hovered={hoveredId === pier.id}
+              onHoverChange={(hovered) => setHoveredId(hovered ? pier.id : null)}
+            />
+          ))}
+        </ul>
+      </section>
+    ) : null
+  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
+  const pierSummary = {
+    count: ids.length,
+    noun: ids.length === 1 ? "pier" : "piers",
+    items: (
+      <OrderedLineList
+        label="Piers, in board order"
+        ids={ids}
+        flush
+        item={item}
+        onPlace={(id, index) => api.setRiverStops(placeLine(ids, id, index))}
+        onRemove={(id) => api.setRiverStops(removeLine(ids, id))}
+      />
+    ),
+  }
+  const editorMap = (
+    <CustomiseEditorMap
+      points={piers}
+      selectedIds={chosen}
+      hoveredId={hoveredId}
+      onHoverChange={setHoveredId}
+      initialView={RIVER_EDITOR_OPEN_VIEW}
+      fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
+      flyToBounds={
+        resultBounds ??
+        (located
+          ? nearMeFitBounds(located, piers)
+          : searched
+            ? RIVER_EDITOR_OPEN_BOUNDS
+            : undefined)
+      }
+      userLocation={located}
+      // In the two-column modal the search panel holds the top of the map,
+      // so every frame, the opening Thames view too, sits below it.
+      fitPadding={panelPadding ?? RIVER_EDITOR_OPEN_PADDING}
+      symbolAvoidEdges
+      pointLabel={pierPointLabel}
+      pointLabelRank={pierLabelRank}
+      stationCircleFill={RIVER_SERVICES_HEX}
+      routeLines={routeLines}
+      onSelect={(point) => setPreviewId(point.id)}
+      preview={
+        previewPier ? (
+          <PinPreview
+            name={tidyDisplayName(previewPier.name)}
+            chosen={chosen.has(previewPier.id)}
+            onToggle={() => api.toggleRiverStop(previewPier.id)}
+            onClose={() => setPreviewId(null)}
+          >
+            {pierBody(previewPier, { card: true })}
+          </PinPreview>
+        ) : null
+      }
+    />
+  )
+  const field = (between?: ReactNode) => (
+    <EditorSearch
+      between={between}
+      api={api}
+      mode="river"
+      piers={piers}
+      placeholder="Add a pier"
+      chosenIds={ids}
+      onSelectDock={(pier) => {
+        if (!chosen.has(pier.id)) api.toggleRiverStop(pier.id)
+      }}
+      onLocate={setLocated}
+      onOpenChange={setSearching}
+      onResultPoints={(found) => {
+        setResults(found)
+        if (found?.length) setSearched(true)
+      }}
+    />
+  )
   return (
     <>
-      <div className="-mt-4">
-        <div className="flex h-[4.5rem] items-center gap-3 border-b border-foreground bg-transparent sm:h-[5.5rem]">
-          <Search className="size-7 shrink-0" aria-hidden />
-          <input
-            type="text"
-            aria-label="Find a pier"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="Find a pier"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-12 min-w-0 flex-1 bg-transparent text-3xl leading-none text-foreground outline-none placeholder:[font-size:var(--placeholder-size,inherit)] placeholder:text-muted-foreground sm:h-16 sm:text-5xl"
+      {discoverySheet ? (
+        <AddStopsSheet label="Add piers" summary={pierSummary}>
+          {field(editorMap)}
+          {searching ? null : nearbyPiersList}
+        </AddStopsSheet>
+      ) : discoveryWide ? (
+        <EditorDiscovery>
+          {field()}
+          {searching ? null : nearbyPiersList}
+        </EditorDiscovery>
+      ) : (
+        <div className="-mt-4">{field()}</div>
+      )}
+      {discoverySheet ? null : editorMap}
+      {discoveryWide || discoverySheet ? null : nearbyPiersList}
+      {ids.length > 0 ? (
+        <section aria-labelledby="customise-river-piers" className="space-y-1">
+          <SectionHeading id="customise-river-piers">
+            Piers, in board order
+          </SectionHeading>
+          <OrderedLineList
+            label="Piers, in board order"
+            ids={ids}
+            flush
+            item={item}
+            onPlace={(id, index) => api.setRiverStops(placeLine(ids, id, index))}
+            onRemove={(id) => api.setRiverStops(removeLine(ids, id))}
           />
-        </div>
-      </div>
-      <div>
-        <div className="sticky top-[-1rem] isolate z-20 -mx-4 bg-background px-4 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-[-8px] after:h-2 after:bg-background">
-          <CustomiseEditorMap
-            points={piers}
-            selectedId={api.riverStopId}
-            initialView={RIVER_EDITOR_OPEN_VIEW}
-            fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
-            fitPadding={RIVER_EDITOR_OPEN_PADDING}
-            symbolAvoidEdges
-            pointLabel={pierPointLabel}
-            pointLabelRank={pierLabelRank}
-            stationCircleFill={RIVER_SERVICES_HEX}
-            routeLines={routeLines}
-            onSelect={(point) => pick(point.id)}
-          />
-        </div>
-        {ready && list.length > 0 ? (
-          <section
-            aria-labelledby="customise-river-piers"
-            className="space-y-1 pt-5"
-          >
-            <SectionHeading id="customise-river-piers">
-              {heading}
-            </SectionHeading>
-            <ul aria-label={heading}>
-              {list.map((pier) => (
-                <SearchResultRow
-                  key={pier.id}
-                  name={pier.name}
-                  detail={
-                    pier.id === api.riverStopId ? "On the board" : undefined
-                  }
-                  routes={filterRiverBusLineIds(pier.lineIds)}
-                  onSelect={() => pick(pier.id)}
-                />
-              ))}
-            </ul>
-          </section>
-        ) : null}
-      </div>
+        </section>
+      ) : (
+        <p className="text-sm text-muted-foreground">No pier yet.</p>
+      )}
       {panelShown(api.layout, "river") ? (
         <HeightStepper api={api} kind="river" />
       ) : null}
