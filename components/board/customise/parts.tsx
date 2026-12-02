@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
+  CheckIcon,
   EllipsisIcon,
   EyeIcon,
   EyeOffIcon,
@@ -49,10 +50,14 @@ export const SQUARE_CHECK =
 /** Row end: the square tick when chosen, + when not. The whole row is the button. */
 export const ChosenMark = ({ chosen }: { chosen: boolean }) =>
   chosen ? (
+    // Q15: a tick inside the square, so chosen reads as ticked in light and dark.
     <span
       aria-hidden
-      className="mt-1 size-5 shrink-0 border border-foreground bg-foreground shadow-[inset_0_0_0_3px_var(--background)]"
-    />
+      data-chosen-mark
+      className="mt-1 inline-flex size-5 shrink-0 items-center justify-center border border-foreground bg-foreground text-background"
+    >
+      <CheckIcon className="size-4" strokeWidth={3} />
+    </span>
   ) : (
     <PlusIcon aria-hidden className="mt-1 size-5 shrink-0" />
   )

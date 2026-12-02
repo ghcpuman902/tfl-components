@@ -241,6 +241,14 @@ export const EditorSheet = ({
           if (event.target === event.currentTarget) onClose()
         }}
       >
+        {/* The scrim is light, so the part list behind showed in the margin under the
+            modal. Below the site header the page is covered in the scrim's own tone
+            (fallback: the plain background where color-mix is missing). */}
+        <div
+          aria-hidden
+          data-editor-modal-cover
+          className="pointer-events-none absolute inset-x-0 top-(--site-header-height) bottom-0 -z-10 bg-background supports-[color:color-mix(in_oklch,red,blue)]:bg-[color-mix(in_oklch,var(--background),oklch(0_0_0)_6%)] dark:supports-[color:color-mix(in_oklch,red,blue)]:bg-[color-mix(in_oklch,var(--background),oklch(1_0_0)_4%)]"
+        />
         <div
           role="dialog"
           aria-modal="true"
