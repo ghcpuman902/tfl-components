@@ -394,3 +394,48 @@ export const fittingAnchors = (
   const anchors = anchorsFrom(inward).filter(fits)
   return anchors.length > 0 ? anchors : [inward]
 }
+
+/** How many of the nearest docks or stops the camera fits after "Near me". */
+export const NEAR_ME_FIT_COUNT = 4
+
+/**
+ * After "Near me": a box around you and the nearest few points (docks or
+ * stops), for the editor map to fly to. With none read yet, a small box
+ * around you alone, so the map still moves to you at once.
+ */
+export const nearMeFitBounds = (
+  origin: { lat: number; lon: number },
+  points: readonly { lat?: number; lon?: number; name: string }[],
+  count = NEAR_ME_FIT_COUNT
+) => {
+  const nearest = pointsByDistance(points, origin)
+    .filter(
+      (point): point is typeof point & { lat: number; lon: number } =>
+        typeof point.lat === "number" && typeof point.lon === "number"
+    )
+    .slice(0, count)
+  let west = origin.lon
+  let east = origin.lon
+  let south = origin.lat
+  let north = origin.lat
+  for (const point of nearest) {
+    west = Math.min(west, point.lon)
+    east = Math.max(east, point.lon)
+    south = Math.min(south, point.lat)
+    north = Math.max(north, point.lat)
+  }
+  // At least ~1 km across, so most of the 10-minute walk ring shows too.
+  const minLat = 0.0045
+  const minLon = 0.0072
+  if (north - south < minLat * 2) {
+    const mid = (north + south) / 2
+    south = mid - minLat
+    north = mid + minLat
+  }
+  if (east - west < minLon * 2) {
+    const mid = (east + west) / 2
+    west = mid - minLon
+    east = mid + minLon
+  }
+  return { west, east, south, north }
+}

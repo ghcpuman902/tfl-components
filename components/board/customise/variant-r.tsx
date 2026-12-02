@@ -41,6 +41,7 @@ import {
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
@@ -81,7 +82,7 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
 /** Cycle hire: the docks' names, in board order. */
 const CycleSummary = ({ api }: { api: CustomiseController }) => {
   const { docks, ready } = useCycleDocks(api.cycleDocks)
-  const names = docks.flatMap((dock) => (dock ? [dock.name] : []))
+  const names = docks.flatMap((dock) => (dock ? [tidyDisplayName(dock.name)] : []))
   return (
     <span className={SUB}>
       <span className="truncate">

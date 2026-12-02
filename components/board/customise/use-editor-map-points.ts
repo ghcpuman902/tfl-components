@@ -7,6 +7,8 @@ import {
   searchBoardCycleDocks,
 } from "@/lib/tfl/board-place-search-action"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+import { getNearbyBusStops } from "@/lib/tfl/actions"
+import { busStopToExplorerPoint } from "@/lib/tfl/customise-editor-map"
 
 /** Nearby docks around the Board stop, for the Cycle hire map's default view. */
 export const useNearbyCycleMapPoints = (
@@ -76,3 +78,42 @@ export const useBusMapPoints = (ids: readonly string[]) => {
     ready: !key || read.key === key,
   }
 }
+
+/**
+ * Bus stops around a place (you after "Near me", else the Board's place), with
+ * each stop's day routes for the list; none without a place.
+ */
+export const useNearbyBusMapPoints = (
+  near: { lat: number; lon: number } | undefined
+) => {
+  const lat = near?.lat
+  const lon = near?.lon
+  const [read, setRead] = useState<{
+    key: string
+    points: ExplorerPoint[]
+    routes: ReadonlyMap<string, readonly string[]>
+  }>({ key: "", points: [], routes: NO_ROUTES })
+  const key = lat != null && lon != null ? `${lat},${lon}` : ""
+  useEffect(() => {
+    if (lat == null || lon == null) return
+    let live = true
+    void getNearbyBusStops(lat, lon).then((result) => {
+      if (!live) return
+      const stops = result.ok ? result.stops : []
+      setRead({
+        key: `${lat},${lon}`,
+        points: stops.map(busStopToExplorerPoint),
+        routes: new Map(stops.map((stop) => [stop.id, stop.lines ?? []])),
+      })
+    })
+    return () => {
+      live = false
+    }
+  }, [lat, lon])
+  return key && read.key === key
+    ? { points: read.points, routes: read.routes }
+    : { points: NO_POINTS, routes: NO_ROUTES }
+}
+
+const NO_POINTS: ExplorerPoint[] = []
+const NO_ROUTES: ReadonlyMap<string, readonly string[]> = new Map()

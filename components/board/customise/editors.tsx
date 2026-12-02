@@ -45,6 +45,7 @@ import {
   selectCycleDock,
   selectRiverPier,
   trainsMapStations,
+  nearMeFitBounds,
 } from "@/lib/tfl/customise-editor-map"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import {
@@ -57,6 +58,7 @@ import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
 import type { SearchMode } from "@/lib/tfl/homepage-live/search-mode"
 import { LINE_ORDER } from "tfl-ts"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 
 /** The homepage search, limited to one kind of place, at the top of an editor. */
 export const EditorSearch = ({
@@ -67,6 +69,7 @@ export const EditorSearch = ({
   onSelect = () => undefined,
   onSelectDock,
   restingValue,
+  onLocate,
 }: {
   api: CustomiseController
   mode: SearchMode
@@ -75,6 +78,7 @@ export const EditorSearch = ({
   onSelect?: (hit: PlaceHit) => void
   onSelectDock?: (dock: ExplorerPoint) => void
   restingValue?: string
+  onLocate?: (at: { lat: number; lon: number }) => void
 }) => (
   <PlaceSearch
     stations={api.search.stations}
@@ -86,6 +90,7 @@ export const EditorSearch = ({
     onSelect={onSelect}
     onSelectDock={onSelectDock}
     restingValue={restingValue}
+    onLocate={onLocate}
   />
 )
 
@@ -192,20 +197,28 @@ const addCycleDock = (api: CustomiseController, dockId: string) => {
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
   const { docks } = useCycleDocks(ids)
-  const origin = api.search.near ?? {
-    lat: CENTRAL_THAMES_VIEW.lat,
-    lon: CENTRAL_THAMES_VIEW.lon,
-  }
+  // "Near me": the map flies to you and the nearest docks, in place.
+  const [located, setLocated] = useState<{ lat: number; lon: number }>()
+  const origin = located ??
+    api.search.near ?? {
+      lat: CENTRAL_THAMES_VIEW.lat,
+      lon: CENTRAL_THAMES_VIEW.lon,
+    }
   const { points, ready } = useNearbyCycleMapPoints(origin, docks)
+  // The nearest docks not yet on the Board, to add with one tap.
+  const chosen = new Set(ids.map(formatBikePointId))
+  const nearbyDocks = pointsByDistance(points, origin)
+    .filter((dock) => !chosen.has(dock.id))
+    .slice(0, 8)
   const item = (id: string) => {
     const dock = docks[ids.indexOf(id)]
     return {
-      name: dock?.name ?? "this dock",
+      name: dock ? tidyDisplayName(dock.name) : "this dock",
       body: (
         <span className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2">
           <span className="min-w-0 flex-1">
             <span className="block truncate text-base">
-              {dock?.name ?? " "}
+              {dock ? tidyDisplayName(dock.name) : " "}
             </span>
             <span className="block truncate text-sm text-muted-foreground">
               {dock ? dockCounts(dock) : " "}
@@ -225,16 +238,33 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           placeholder="Add a dock"
           chosenIds={ids.map(formatBikePointId)}
           onSelectDock={(dock) => addCycleDock(api, dock.id)}
+          onLocate={setLocated}
         />
       </div>
       <CustomiseEditorMap
         points={points}
         selectedId={ids.at(-1) ?? null}
         initialView={boardStopView(api.search.near)}
+        flyToBounds={located ? nearMeFitBounds(located, points) : undefined}
+        userLocation={located}
         fitToPoints
         symbolAvoidEdges
         onSelect={(point) => addCycleDock(api, point.id)}
       />
+      {nearbyDocks.length > 0 ? (
+        <section aria-label="Nearby docks" data-nearby-list className="space-y-1">
+          <ul>
+            {nearbyDocks.map((dock) => (
+              <SearchResultRow
+                key={dock.id}
+                name={tidyDisplayName(dock.name)}
+                detail={dockCounts(dock)}
+                onSelect={() => addCycleDock(api, dock.id)}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {ids.length > 0 ? (
         <section aria-labelledby="customise-cycle-docks" className="space-y-1">
           <SectionHeading id="customise-cycle-docks">

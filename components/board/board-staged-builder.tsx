@@ -22,11 +22,13 @@ import {
 import { BoardShareCard } from "@/components/board/board-share-card"
 import { BoardStationSearch } from "@/components/board/board-station-search"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
+import { EditorSheet } from "@/components/board/customise/editor-sheet"
 import type {
   CustomiseController,
   PanelTarget,
 } from "@/components/board/customise/types"
 import { CustomiseVariantR } from "@/components/board/customise/variant-r"
+import { CUSTOMISE_PANEL_LABEL } from "@/lib/tfl/board-customise"
 import { TflApiKeyField } from "@/components/tfl-api-key-field"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { Button } from "@/components/ui/button"
@@ -961,8 +963,13 @@ export const BoardStagedBuilder = ({
           },
         }
 
+  const closeEditorSheet = () => {
+    setBusAdding(false)
+    setEditing(null)
+  }
+
   return (
-    <div className="space-y-4 md:flex md:min-h-[calc(100dvh-var(--site-header-height)-10.5rem)] md:flex-col md:justify-center">
+    <div className="space-y-4 md:flex md:flex-col">
       <p className="sr-only" aria-live="polite">
         {announce}
       </p>
@@ -1090,13 +1097,34 @@ export const BoardStagedBuilder = ({
                 </div>
                 {advancedOpen && controller ? (
                   <div className="pt-1">
+                    {/* The part list stays on the page; a part's editor opens over it. */}
                     <CustomiseShell
-                      api={controller}
+                      api={{ ...controller, editing: null, busAdding: false }}
                       label="Customise"
                       onOpenBoard={() => completeSetup("open")}
                     >
-                      <CustomiseVariantR api={controller} />
+                      <CustomiseVariantR
+                        api={{ ...controller, editing: null, busAdding: false }}
+                      />
                     </CustomiseShell>
+                    <EditorSheet
+                      open={controller.editing != null}
+                      title={
+                        controller.editing
+                          ? CUSTOMISE_PANEL_LABEL[controller.editing]
+                          : "Customise"
+                      }
+                      onClose={closeEditorSheet}
+                    >
+                      <CustomiseShell
+                        onDone={closeEditorSheet}
+                        api={controller}
+                        label="Customise"
+                        onOpenBoard={() => completeSetup("open")}
+                      >
+                        <CustomiseVariantR api={controller} />
+                      </CustomiseShell>
+                    </EditorSheet>
                   </div>
                 ) : advancedOpen ? (
                   <div className="space-y-4 pt-1">
