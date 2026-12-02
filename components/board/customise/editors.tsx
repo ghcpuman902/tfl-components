@@ -494,8 +494,8 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   // After a search, the camera comes back to the central Thames view it opened on.
   const [searched, setSearched] = useState(false)
   const chosen = useMemo(() => new Set(ids), [ids])
-  // The panel is open at rest too (nearest piers), so every fit pads below it; none on the phone.
-  const panelPadding = useDiscoveryFitPadding(true)
+  // The panel is open at rest too (the 8 nearest piers fill it), so every fit pads below it; none on the phone.
+  const panelPadding = useDiscoveryFitPadding(Boolean(results?.length), true)
   const pierById = useMemo(
     () => new Map(piers.map((pier) => [pier.id, pier])),
     [piers]
