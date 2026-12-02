@@ -61,6 +61,26 @@ test.describe("Line status at 1440px", () => {
     // The field lives over the map, not in the config column.
     await expect(page.locator("[data-editor-config] [role=combobox]")).toHaveCount(0)
 
+    // Zoom sits at the map's foot, the panel's side insets match, and the panel stays within half.
+    const slot = await box(page, "[data-editor-map-slot]")
+    const panel = await box(page, "[data-editor-discovery-panel]")
+    const zoom = await box(page, ".maplibregl-ctrl-zoom-in")
+    expect(zoom.y).toBeGreaterThan(slot.y + slot.height / 2)
+    expect(
+      Math.abs(panel.x - slot.x - (slot.x + slot.width - panel.x - panel.width))
+    ).toBeLessThanOrEqual(3)
+    expect(panel.height).toBeLessThanOrEqual(slot.height * 0.5 + 1)
+    // The first line row is on top at its centre (the field never covers the list).
+    expect(
+      await page.evaluate(() => {
+        const row = document.querySelector("[data-network-lines] [data-status-line]")!
+        const at = row.getBoundingClientRect()
+        return row.contains(
+          document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
+        )
+      })
+    ).toBe(true)
+
     const rows = page.locator("[data-network-lines] [data-status-line]")
     await expect(rows).toHaveCount(20)
     const row = rows.first()

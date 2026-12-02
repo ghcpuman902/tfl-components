@@ -12,6 +12,7 @@ import { LINE_ORDER } from "tfl-ts"
 import {
   AddStopsSheet,
   EditorDiscovery,
+  useDiscoveryFitPadding,
   useEditorMapSlot,
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
@@ -44,6 +45,7 @@ import {
   statusNetworkRouteLines,
   type NetworkSegment,
 } from "@/lib/tfl/status-network-map"
+import { ROW_HOVER, SCROLL_GUTTER } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
 
 const STATUS_FIRST = 7
@@ -145,7 +147,7 @@ const NetworkLineRow = ({
     data-status-line={id}
     className={cn(
       "flex min-h-12 items-center border-b border-border last:border-b-0",
-      hovered && "bg-muted"
+      hovered && ROW_HOVER
     )}
     onPointerEnter={(event) => {
       if (pointsWithHover(event)) onHoverChange(true)
@@ -186,20 +188,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const segments = useNetworkSegments()
   const on = statusOnBoard(api)
   const chosen = new Set(on)
-  // In the two-column modal the line list holds the top of the map (60% at most).
-  const slotHeight = mapSlot?.clientHeight ?? 0
-  const fitPadding = useMemo(
-    () =>
-      slotHeight
-        ? {
-            top: Math.round(slotHeight * 0.6) + 24,
-            right: 32,
-            bottom: 32,
-            left: 32,
-          }
-        : NARROW_PADDING,
-    [slotHeight]
-  )
+  // Wide: the map's open part is what the field and its panel leave (at most half).
+  const panelPadding = useDiscoveryFitPadding(true)
+  const fitPadding = panelPadding ?? NARROW_PADDING
   const routeLines = useStatusRouteLines(segments, on.join(","), hoveredId, dark)
   const shown = all ? on : on.slice(0, STATUS_FIRST)
   const hidden = api.statusOnlyThese
@@ -240,9 +231,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       data-network-lines
       className={
         discoverySheet
-          ? "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+          ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
           : discoveryWide
-            ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+            ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
             : "space-y-1"
       }
     >
@@ -267,7 +258,6 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       onSelect={() => undefined}
       initialView={NETWORK_VIEW}
       fitBounds={NETWORK_BOUNDS}
-      // In the two-column modal the line list holds the top of the map (60% at most).
       fitPadding={fitPadding}
       routeLines={routeLines}
       onRouteLineHover={setHoveredId}
@@ -313,16 +303,7 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
         </AddStopsSheet>
       ) : discoveryWide ? (
         <EditorDiscovery>
-          {/* At rest the field keeps its height over the long line list; while
-              typing it gives way so its own results list can scroll. */}
-          <div
-            className={cn(
-              "flex min-h-0 flex-col [&>div]:flex [&>div]:min-h-0 [&>div]:flex-col",
-              !searching && "shrink-0"
-            )}
-          >
-            {field()}
-          </div>
+          {field()}
           {searching ? null : networkList}
         </EditorDiscovery>
       ) : (
