@@ -116,6 +116,7 @@ export const CustomiseEditorMap = ({
 }) => {
   // The camera's centre as "lat,lon", for tests; nothing is drawn from it.
   const [center, setCenter] = useState<string>()
+  const [zoomText, setZoomText] = useState<string>()
   const [view, setView] = useState<Bounds>()
   // "Outside the map" tapped: that box, until the editor asks for another.
   const [shown, setShown] = useState<{ box: Bounds; key: number; over: string }>()
@@ -149,6 +150,7 @@ export const CustomiseEditorMap = ({
     <div
       data-customise-editor-map
       data-map-center={center}
+      data-map-zoom={zoomText}
       className={cn(
         slot
           ? "h-full [&_[data-pin-preview]]:max-h-[34%]"
@@ -166,6 +168,7 @@ export const CustomiseEditorMap = ({
         className={cn(height, "w-full rounded-none", className)}
         onViewChange={(next) => {
           setCenter(`${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`)
+          setZoomText(next.zoom.toFixed(3))
           setView(next.bounds)
           onViewChange?.(next)
         }}

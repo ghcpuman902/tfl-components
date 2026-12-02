@@ -165,6 +165,12 @@ type ExplorerPointMapProps = {
   unavailableIds?: ReadonlySet<string>
   /** Fit the points once, so later changes to them never move the camera. */
   fitOnce?: boolean
+  /**
+   * Return to a camera exactly as saved (centre, zoom, bearing, pitch), not a fit.
+   * Moves when `flyToViewKey` changes.
+   */
+  flyToView?: Pick<MapView, "center" | "zoom" | "bearing" | "pitch">
+  flyToViewKey?: number
   /** Bump to fly to the same `flyToBounds` again. */
   flyToKey?: number
   onSelect: (point: ExplorerPoint) => void
@@ -269,6 +275,8 @@ export type MapView = {
   center: { lat: number; lon: number }
   bounds: { west: number; south: number; east: number; north: number }
   zoom: number
+  bearing: number
+  pitch: number
   /** True when a pan, pinch or zoom control by the user ended this move. */
   byUser: boolean
 }
@@ -285,6 +293,8 @@ const viewOf = (map: maplibregl.Map, byUser: boolean): MapView => {
       north: bounds.getNorth(),
     },
     zoom: map.getZoom(),
+    bearing: map.getBearing(),
+    pitch: map.getPitch(),
     byUser,
   }
 }
@@ -1882,6 +1892,8 @@ export const ExplorerPointMap = ({
   unavailableIds,
   fitOnce = false,
   flyToKey = 0,
+  flyToView,
+  flyToViewKey = 0,
   onSelect,
   className,
   onSearchHere,
@@ -2703,6 +2715,28 @@ export const ExplorerPointMap = ({
       map.off("idle", apply)
     }
   }, [flySignature, flyToKey, fitPadding, mapEpoch])
+
+  // A saved camera, restored as it was (no fit, so no drift from different padding).
+  const flyViewRef = useRef(flyToView)
+  useEffect(() => {
+    flyViewRef.current = flyToView
+  })
+  const lastViewKeyRef = useRef(flyToViewKey)
+  useEffect(() => {
+    const map = mapRef.current
+    const view = flyViewRef.current
+    if (!map || !view || flyToViewKey === lastViewKeyRef.current) return
+    lastViewKeyRef.current = flyToViewKey
+    skipFollowSelectedRef.current = true
+    programmaticMoveRef.current = true
+    map.easeTo({
+      center: [view.center.lon, view.center.lat],
+      zoom: view.zoom,
+      bearing: view.bearing,
+      pitch: view.pitch,
+      duration: prefersReducedMotion() ? 0 : 600,
+    })
+  }, [flyToViewKey, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

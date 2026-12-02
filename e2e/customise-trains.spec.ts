@@ -59,6 +59,12 @@ test.describe("Trains map camera at 1440px", () => {
     const [lat, lon] = (raw ?? "0,0").split(",").map(Number)
     return { lat, lon }
   }
+  const zoomOf = async (page: Page) =>
+    Number(
+      await page
+        .locator("[data-editor-map-slot] [data-customise-editor-map]")
+        .getAttribute("data-map-zoom")
+    )
   const settled = (page: Page) =>
     expect
       .poll(
@@ -82,6 +88,7 @@ test.describe("Trains map camera at 1440px", () => {
     ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
     await settled(page)
     const opening = await centreOf(page)
+    const openingZoom = await zoomOf(page)
     const field = page.locator(`${slot} [role=combobox]`).first()
     await field.click()
     await field.fill("Stratford")
@@ -93,7 +100,7 @@ test.describe("Trains map camera at 1440px", () => {
       .not.toBe(opening.lon)
     await settled(page)
     await field.fill("")
-    // The camera flies back to the frame it opened on (a moment after the clear; within about a kilometre, as the panel height differs), then rests there.
+    // The camera goes back to the exact view it opened on (centre and zoom as saved, not a fit), then rests there.
     await expect
       .poll(
         async () => {
@@ -105,11 +112,12 @@ test.describe("Trains map camera at 1440px", () => {
         },
         { timeout: 15_000 }
       )
-      .toBeLessThan(0.01)
+      .toBeLessThan(0.00002)
     await settled(page)
     const back = await centreOf(page)
-    expect(Math.abs(back.lat - opening.lat)).toBeLessThan(0.01)
-    expect(Math.abs(back.lon - opening.lon)).toBeLessThan(0.01)
+    expect(Math.abs(back.lat - opening.lat)).toBeLessThan(0.00002)
+    expect(Math.abs(back.lon - opening.lon)).toBeLessThan(0.00002)
+    expect(await zoomOf(page)).toBeCloseTo(openingZoom, 2)
   })
 
   test("a station added from the nearby list is in the left list at once, with no fetch to wait for", async ({

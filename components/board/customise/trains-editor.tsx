@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import type { MapView } from "@/components/explorer/explorer-point-map"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -126,6 +127,22 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const framePadding = useDiscoveryFitPadding(discoveryWide)
   // At rest, and again after a clear: the chosen stations and the nearest ones (every station is drawn).
   // Taken once when the stations first load, so choosing or removing one never moves the camera.
+  // The opening view as the camera settled on it, and when to go back to it (after a search is cleared).
+  const [latestView, setLatestView] = useState<MapView | null>(null)
+  const [openingView, setOpeningView] = useState<MapView | null>(null)
+  const [backKey, setBackKey] = useState(0)
+  const [leftHome, setLeftHome] = useState(false)
+  const hadResults = Boolean(results?.length)
+  if ((hadResults || located) && !leftHome) {
+    // The first search (or Near me): keep the camera as it had settled, to come back to.
+    setLeftHome(true)
+    setOpeningView(latestView)
+  }
+  const wasResultsRef = useRef(false)
+  useEffect(() => {
+    if (!hadResults && wasResultsRef.current && !located) setBackKey((key) => key + 1)
+    wasResultsRef.current = hadResults
+  }, [hadResults, located])
   const [homeBounds, setHomeBounds] = useState<
     ReturnType<typeof lngLatBoundsOfPoints>
   >(null)
@@ -233,12 +250,21 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       hoveredId={hoveredId}
       onHoverChange={setHoveredId}
       initialView={boardStopView(api.search.near)}
+      // Once the opening view has settled it is kept as it was; a clear goes back to exactly that.
       flyToBounds={
         resultBounds ??
         (located
           ? nearMeFitBounds(located, nearPoints)
-          : (homeBounds ?? undefined))
+          : openingView
+            ? undefined
+            : (homeBounds ?? undefined))
       }
+      flyToView={openingView ?? undefined}
+      flyToViewKey={backKey}
+      onViewChange={(view) => {
+        // Only the camera's own moves before any search: the settled opening view is the last of them.
+        if (!view.byUser && !leftHome) setLatestView(view)
+      }}
       userLocation={located}
       // The frame sits in the map's open part, below the panel.
       fitPadding={framePadding}
