@@ -149,11 +149,13 @@ test.describe("Line status at 1440px", () => {
     const card = page.locator(`${SHEET} [data-pin-preview]`)
     const station = page.locator(`${SHEET} [data-pin-preview][aria-label*="Cockfosters"]`)
     let found = false
+    let hitAt: [number, number] = [0, 0]
     for (const [dx, dy] of [[0, 0], [0, -8], [0, 8], [-8, 0], [8, 0], [0, -16], [0, 16], [-16, 0], [16, 0], [-8, -8], [8, 8], [-8, 8], [8, -8]]) {
       await page.mouse.click(cx + dx!, cy + dy!)
       await page.waitForTimeout(300)
       if (await station.count()) {
         found = true
+        hitAt = [dx!, dy!]
         break
       }
       if (await card.count()) await card.getByRole("button", { name: "Close preview" }).click()
@@ -161,6 +163,17 @@ test.describe("Line status at 1440px", () => {
     expect(found).toBe(true)
     // The card offers Add; the Board's station only changes when Add is pressed.
     await expect(station.getByRole("button", { name: "Add", exact: true })).toBeVisible()
+    await expect(station.locator("[data-chosen-mark]")).toHaveCount(0)
+    // Add picks it and closes the card.
+    await station.getByRole("button", { name: "Add", exact: true }).click()
+    await expect(card).toHaveCount(0)
+    // It is the only station chosen, so its card shows the chosen state only: a tick, no Add or Remove.
+    await page.mouse.click(cx + hitAt[0], cy + hitAt[1])
+    await expect(station).toBeVisible({ timeout: 5_000 })
+    await expect(station.locator("[data-chosen-mark]")).toHaveCount(1)
+    await expect(station.getByRole("button", { name: "Add", exact: true })).toHaveCount(0)
+    await expect(station.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0)
+    await expect(station.getByRole("button", { name: "Close preview" })).toBeVisible()
   })
 })
 

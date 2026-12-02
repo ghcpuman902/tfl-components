@@ -50,12 +50,15 @@ const boundsKey = (box: Bounds | undefined) =>
 export const PinPreview = ({
   name,
   chosen,
+  removable = true,
   onToggle,
   onClose,
   children,
 }: {
   name: string
   chosen: boolean
+  /** False: a chosen item that must stay (the Board's only station) shows no button, only its chosen state. */
+  removable?: boolean
   onToggle: () => void
   onClose: () => void
   children: ReactNode
@@ -77,20 +80,22 @@ export const PinPreview = ({
         <XIcon className="size-5" aria-hidden />
       </button>
     </div>
-    <Button
-      type="button"
-      size="lg"
-      variant={chosen ? "outline" : "default"}
-      // The card and its button stay square (Mangle, point 4); only the row-end marks are round.
-      className="mt-3 min-h-11 w-full rounded-none"
-      // After Add the card closes (the pin shows it is chosen); Remove only shows when that pin is tapped again.
-      onClick={() => {
-        onToggle()
-        if (!chosen) onClose()
-      }}
-    >
-      {chosen ? "Remove" : "Add"}
-    </Button>
+    {chosen && !removable ? null : (
+      <Button
+        type="button"
+        size="lg"
+        variant={chosen ? "outline" : "default"}
+        // The card and its button stay square (Mangle, point 4); only the row-end marks are round.
+        className="mt-3 min-h-11 w-full rounded-none"
+        // After Add the card closes (the pin shows it is chosen); Remove only shows when that pin is tapped again.
+        onClick={() => {
+          onToggle()
+          if (!chosen) onClose()
+        }}
+      >
+        {chosen ? "Remove" : "Add"}
+      </Button>
+    )}
   </div>
 )
 

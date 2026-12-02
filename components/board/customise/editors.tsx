@@ -297,8 +297,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       placeholder="Add a dock"
       chosenIds={ids.map(formatBikePointId)}
       onSelectDock={(dock) => {
-        if (chosen.has(dock.id)) return
-        seedCycleDock(dock)
+        if (!chosen.has(dock.id)) seedCycleDock(dock)
         api.toggleCycleDock(dock.id)
       }}
       onLocate={setLocated}
@@ -525,7 +524,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
       placeholder="Add a pier"
       chosenIds={ids}
       onSelectDock={(pier) => {
-        if (!chosen.has(pier.id)) api.toggleRiverStop(pier.id)
+        api.toggleRiverStop(pier.id)
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

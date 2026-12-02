@@ -462,17 +462,21 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       placeholder="Add a bus stop"
       chosenIds={ids}
       onSelect={(hit) => {
-        if (hit.kind === "bus" && !ids.includes(hit.id)) {
-          // The hit already has the name, letter, direction and routes: the row shows at once.
-          seedBusStop({
-            id: hit.id,
-            name: hit.name,
-            letter: hit.stopLetter,
-            context: hit.towards ? `towards ${hit.towards}` : undefined,
-            routes: hit.routes,
-          })
-          api.setBusStops([...ids, hit.id])
+        if (hit.kind !== "bus") return
+        // A chosen result's mark is the tick: choosing it again removes it.
+        if (ids.includes(hit.id)) {
+          api.toggleBusStop(hit.id)
+          return
         }
+        // The hit already has the name, letter, direction and routes: the row shows at once.
+        seedBusStop({
+          id: hit.id,
+          name: hit.name,
+          letter: hit.stopLetter,
+          context: hit.towards ? `towards ${hit.towards}` : undefined,
+          routes: hit.routes,
+        })
+        api.setBusStops([...ids, hit.id])
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

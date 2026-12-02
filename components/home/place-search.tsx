@@ -96,6 +96,7 @@ import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
+import { ChosenMark } from "@/components/board/customise/chosen-mark"
 import { cn } from "@/lib/utils"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
@@ -463,7 +464,7 @@ export type PlaceSearchProps = {
    */
   mode?: SearchMode
   placeholder?: string
-  /** Ids already on the board; their rows say so. */
+  /** Ids already on the board; their rows show the round tick instead of the +. */
   chosenIds?: readonly string[]
   /** Cycle mode: a dock was picked. */
   onSelectDock?: (dock: ExplorerPoint) => void
@@ -1037,20 +1038,30 @@ export const PlaceSearch = ({
     onMouseEnter: () => setActiveId(option.id),
   })
 
+  // An editor's search shows each result's state as the round + or tick; the homepage's has none.
+  const marked = chosenIds !== undefined
+
   const rowBody = (row: StopRow) => {
     const station =
       row.kind === "station"
         ? stationPointOfRow(row, stations, hubStationIds)
         : undefined
-    const detail = chosen.has(row.id)
-      ? "On the board"
-      : row.kind === "station"
+    // The chosen state is the round mark at the row end, so the detail never changes with it.
+    const detail =
+      row.kind === "station"
         ? station?.zone
           ? `Zone ${station.zone}`
           : ""
         : row.towards
           ? `towards ${row.towards}`
           : ""
+    const isChosen =
+      chosen.has(row.id) ||
+      Boolean(
+        station &&
+          (chosen.has(station.id) ||
+            (station.aliasIds ?? []).some((id) => chosen.has(id)))
+      )
     return (
       <>
         <span className="min-w-0 flex-1">
@@ -1073,6 +1084,7 @@ export const PlaceSearch = ({
         ) : (
           <RouteChips routes={dayRoutes(row.lines)} max={6} />
         )}
+        {marked ? <ChosenMark chosen={isChosen} className="self-start" /> : null}
       </>
     )
   }
@@ -1083,13 +1095,9 @@ export const PlaceSearch = ({
         <span className="flex min-w-0 text-lg leading-snug">
           <ListName name={tidyDisplayName(dock.name)} />
         </span>
-        {chosen.has(dock.id) ? (
-          <span className="block text-sm text-pretty text-muted-foreground">
-            On the board
-          </span>
-        ) : null}
       </span>
       <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} />
+      {marked ? <ChosenMark chosen={chosen.has(dock.id)} className="self-start" /> : null}
     </>
   ) : (
     <>
@@ -1098,10 +1106,11 @@ export const PlaceSearch = ({
           <ListName name={tidyDisplayName(dock.name)} />
         </span>
         <span className="block text-sm text-pretty text-muted-foreground">
-          {chosen.has(dock.id) ? "On the board" : dockCounts(dock)}
+          {dockCounts(dock)}
         </span>
       </span>
       <DockMarker dock={dock} />
+      {marked ? <ChosenMark chosen={chosen.has(dock.id)} /> : null}
     </>
   )
   const entryBody = (entry: Entry) =>

@@ -273,7 +273,8 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       onSelect={(hit) => {
         if (hit.kind !== "station") return
         const point = { id: hit.id, aliasIds: hit.stopIds }
-        if (!isChosen(point)) api.toggleStation(boardId(point))
+        // A chosen result's mark is the tick: choosing it again removes it.
+        toggle(point)
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

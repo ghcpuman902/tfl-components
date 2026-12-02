@@ -262,6 +262,15 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const hoverRow = (id: string) => (over: boolean) =>
     setHoveredId((current) => (over ? id : current === id ? null : current))
 
+  const boardStation = api.stations.find(
+    (station) =>
+      api.stopId != null &&
+      (station.id === api.stopId || station.aliasIds.includes(api.stopId))
+  )
+  const boardStationIds = api.stopId
+    ? [api.stopId, ...(boardStation ? [boardStation.id, ...boardStation.aliasIds] : [])]
+    : []
+
   const field = (between?: ReactNode) => (
     <EditorSearch
       between={between}
@@ -269,6 +278,8 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       mode="rail"
       placeholder="Station"
       restingValue={api.stopId ? api.stationName : undefined}
+      // The Board's station is ticked in the results. It is the only one, so choosing it again keeps it.
+      chosenIds={boardStationIds}
       onSelect={(hit) => pickStationHit(api, hit)}
       onOpenChange={setSearching}
       onResultPoints={(found) => {
@@ -326,11 +337,12 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
           <PinPreview
             name={tidyDisplayName(stationPreview.name)}
             chosen={isBoardStation(api, stationPreview)}
-            // The Board keeps one station: Add picks this one; on the Board's own station the card just closes.
-            onToggle={() => {
-              if (isBoardStation(api, stationPreview)) setStationPreview(null)
-              else pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
-            }}
+            // The Board keeps one station: Add picks this one. Once it is the Board's, the card
+            // shows only that state (the tick), with no Remove.
+            removable={false}
+            onToggle={() =>
+              pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
+            }
             onClose={() => setStationPreview(null)}
           >
             <ul>
@@ -339,6 +351,12 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
                 lines={stationPreview.lineIds}
                 onSelect={() =>
                   pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
+                }
+                pressed={isBoardStation(api, stationPreview)}
+                end={
+                  isBoardStation(api, stationPreview) ? (
+                    <ChosenMark chosen />
+                  ) : undefined
                 }
               />
             </ul>
