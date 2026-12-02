@@ -138,6 +138,11 @@ import {
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
 import { cn } from "@/lib/utils"
+import {
+  boardStationIds,
+  draftWithStationPlaced,
+  draftWithStationToggled,
+} from "@/lib/tfl/board-trains-stations"
 
 const subscribe = () => () => undefined
 const getOrigin = () => window.location.origin
@@ -664,6 +669,25 @@ export const BoardStagedBuilder = ({
     }
   }
 
+  /** Several stations (`a.more`): add or remove one; a first pick or the last removal is a plain pick. */
+  const toggleStation = (stop: string) => {
+    const linesOf = (id: string) =>
+      (lookupBoardStationLines(stationLines, id) ?? []).map((line) => line.lineId)
+    const nameOf = (id: string) =>
+      stations.find((station) => station.id === id || station.aliasIds.includes(id))
+        ?.name ?? null
+    const next = draftWithStationToggled(draft, stop, linesOf, nameOf)
+    if (next) updateDraft(() => next)
+    else pickStation(boardStationIds(draft).includes(stop) ? "" : stop, true)
+  }
+
+  const placeStation = (stop: string, index: number) => {
+    const nameOf = (id: string) =>
+      stations.find((station) => station.id === id || station.aliasIds.includes(id))
+        ?.name ?? null
+    updateDraft((current) => draftWithStationPlaced(current, stop, index, nameOf))
+  }
+
   const customiseLog = useMemo(
     () =>
       createCustomiseEventLogger({
@@ -741,6 +765,9 @@ export const BoardStagedBuilder = ({
           servingLines,
           lineGroups,
           railLines: draft.lineIds,
+          moreStopIds: draft.moreStopIds,
+          toggleStation,
+          placeStation,
           pickStation: (stop) => {
             setStatusUndo(null)
             pickStation(stop, true)

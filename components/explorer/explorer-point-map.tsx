@@ -152,6 +152,11 @@ type ExplorerPointMapProps = {
    * Keep the set stable between renders.
    */
   selectedIds?: ReadonlySet<string>
+  /**
+   * Station marks drawn like selected ones (the larger mark, its name always painted) without
+   * being chosen: a typed search's results. Keep the set stable between renders.
+   */
+  emphasisIds?: ReadonlySet<string>
   /** The bus or cycle pin to raise, because its list row is under the pointer. */
   hoveredId?: string | null
   /** The bus or cycle pin under a mouse, or null. Never fires for touch. */
@@ -382,6 +387,7 @@ const setMarkerZIndex = (element: HTMLElement, selected: boolean) => {
 /** How the pins are marked: chosen, faded (only with several chosen), no live data. */
 type PinMarks = {
   selected: ReadonlySet<string>
+  emphasis: ReadonlySet<string>
   multi: boolean
   unavailable: ReadonlySet<string>
 }
@@ -913,7 +919,7 @@ const toExplorerGeojson = (
       const properties: PointFeatureProperties = {
         id: point.id,
         name: pointLabel ? pointLabel(point) : point.name,
-        selected: marks.selected.has(point.id),
+        selected: marks.selected.has(point.id) || marks.emphasis.has(point.id),
         marker,
         stopLetter: bus ? (point.stopLetter ?? "") : "",
         labelRank: pointLabelRank?.(point) ?? labelRank({ ...point, marker }),
@@ -1866,6 +1872,7 @@ export const ExplorerPointMap = ({
   points,
   selectedId,
   selectedIds,
+  emphasisIds,
   hoveredId = null,
   onHoverChange,
   unavailableIds,
@@ -1916,10 +1923,11 @@ export const ExplorerPointMap = ({
   const marks = useMemo<PinMarks>(
     () => ({
       selected: selectedIds ?? new Set(selectedId ? [selectedId] : []),
+      emphasis: emphasisIds ?? NO_IDS,
       multi: selectedIds !== undefined,
       unavailable: unavailableIds ?? NO_IDS,
     }),
-    [selectedId, selectedIds, unavailableIds]
+    [selectedId, selectedIds, emphasisIds, unavailableIds]
   )
   const marksRef = useRef(marks)
   const hoverRef = useRef(onHoverChange)

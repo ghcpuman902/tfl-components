@@ -18,7 +18,6 @@ import {
   BoardStationHeader,
   ChosenMark,
   HeightStepper,
-  PanelTargetNote,
   SectionHeading,
   StatusDots,
   TEXT_LINK,
@@ -61,7 +60,6 @@ import {
   pierMapLabel,
   pointsByDistance,
   selectRiverPier,
-  trainsMapStations,
   nearMeFitBounds,
   lngLatBoundsOfPoints,
 } from "@/lib/tfl/customise-editor-map"
@@ -169,62 +167,6 @@ const StationField = ({
 }
 
 /** Trains: the station, its lines in board order, Hidden, Height. */
-export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
-  const serving = api.servingLines.map((line) => line.lineId)
-  const on = api.railLines.length > 0 ? api.railLines : serving
-  const hidden = serving.filter((id) => !on.includes(id))
-  const points = trainsMapStations(
-    api.search.stations,
-    api.stopId,
-    api.search.near
-  )
-  const pickFromMap = (id: string, aliasIds: readonly string[] = []) => {
-    const known = (candidate: string) =>
-      api.stations.some(
-        (station) =>
-          station.id === candidate || station.aliasIds.includes(candidate)
-      )
-    api.pickStation([id, ...aliasIds].find(known) ?? id)
-  }
-  return (
-    <>
-      <StationField api={api} discovery>
-        <CustomiseEditorMap
-          points={points}
-          selectedId={api.stopId}
-          initialView={boardStopView(api.search.near)}
-          onSelect={(point) => pickFromMap(point.id, point.aliasIds ?? [])}
-        />
-      </StationField>
-      <PanelTargetNote api={api} kind="rail" />
-      {on.length > 0 ? (
-        <section aria-labelledby="customise-rail-lines" className="space-y-1">
-          <SectionHeading id="customise-rail-lines">
-            Lines, in board order
-          </SectionHeading>
-          <OrderedLineList
-            label="Lines, in board order"
-            ids={on}
-            flush
-            onPlace={(id, index) => api.setRailLines(placeLine(on, id, index))}
-            onTop={(id) => api.setRailLines(moveLineToTop(on, id))}
-            hidden={{
-              hint: "Drag a line here to hide it",
-              ids: hidden,
-              canHide: () => on.length > 1,
-              onHide: (id) => api.setRailLines(removeLine(on, id)),
-              onShow: (id) => api.setRailLines(addLine(on, id)),
-            }}
-          />
-        </section>
-      ) : null}
-      {panelShown(api.layout, "rail") ? (
-        <HeightStepper api={api} kind="rail" />
-      ) : null}
-    </>
-  )
-}
-
 /** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
