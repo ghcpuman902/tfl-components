@@ -26,13 +26,20 @@ export const CustomiseShell = ({
   api,
   label,
   onOpenBoard,
+  onDone,
   children,
 }: {
   api: CustomiseController
   label: string
   onOpenBoard: () => void
+  /**
+   * Inside the editor sheet: Done closes the sheet, there is no back chevron,
+   * and the shell is not a page of its own (no fixed frame, no preview bar).
+   */
+  onDone?: () => void
   children: ReactNode
 }) => {
+  const inSheet = onDone !== undefined
   const [preview, setPreview] = useState(false)
   const heading = useRef<HTMLHeadingElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -49,7 +56,9 @@ export const CustomiseShell = ({
     if (!first || window.matchMedia("(max-width: 47.999rem)").matches)
       heading.current?.focus({ preventScroll: true })
   }, [editing])
-  const back = api.busAdding
+  const back = onDone
+    ? undefined
+    : api.busAdding
     ? () => api.setBusAdding(false)
     : editing
       ? () => api.openEditor(null)
@@ -59,11 +68,16 @@ export const CustomiseShell = ({
       aria-labelledby="customise-title"
       data-customise={api.variant}
       className={cn(
-        "fixed inset-0 z-50 flex h-[100svh] flex-col bg-background",
-        "md:static md:z-auto md:h-auto md:bg-transparent"
+        inSheet
+          ? "flex flex-col"
+          : "fixed inset-0 z-50 flex h-[100svh] flex-col bg-background",
+        !inSheet && "md:static md:z-auto md:h-auto md:bg-transparent"
       )}
     >
-      <div className="flex min-h-12 shrink-0 items-center justify-between border-b border-border px-4 md:px-0">
+      <div className={cn("flex min-h-12 shrink-0 items-center justify-between border-b border-border", inSheet
+            ? // Pinned while the modal's right column scrolls; not on a phone.
+              "in-data-editor-columns:sticky in-data-editor-columns:top-0 in-data-editor-columns:z-10 in-data-editor-columns:bg-background"
+            : "px-4 md:px-0")}>
         <h2
           id="customise-title"
           ref={heading}
@@ -86,7 +100,7 @@ export const CustomiseShell = ({
         <button
           type="button"
           className="min-h-11 px-2 text-sm font-medium"
-          onClick={api.done}
+          onClick={onDone ?? api.done}
         >
           Done
         </button>
@@ -96,11 +110,14 @@ export const CustomiseShell = ({
         onScroll={(event) => {
           if (!editing) listScroll.current = event.currentTarget.scrollTop
         }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:overflow-visible md:px-0"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 md:overflow-visible",
+          inSheet ? "px-0" : "px-4 md:px-0"
+        )}
       >
-        <div className="mx-auto max-w-md space-y-5">{children}</div>
+        <div className={cn("mx-auto space-y-5", inSheet ? "max-w-none" : "max-w-md")}>{children}</div>
       </div>
-      {editing ? null : (
+      {editing || inSheet ? null : (
         <div className="relative shrink-0 border-t border-border md:hidden">
           {preview ? (
             <div className="absolute inset-x-0 bottom-full h-[30svh] border-t border-border bg-background">

@@ -97,6 +97,7 @@ import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { cn } from "@/lib/utils"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
 const INSTANT_LIMIT = 40
@@ -452,6 +453,11 @@ export type PlaceSearchProps = {
   /** Desktop (lg+) only, while open: docked on the right, pushing the search column left. */
   aside?: ReactNode
   onOpenChange?: (open: boolean) => void
+  /**
+   * Bus or dock editor: "Near me" hands your position to the editor (its own
+   * map flies there) instead of opening the search view over the page.
+   */
+  onLocate?: (at: { lat: number; lon: number }) => void
 }
 
 /**
@@ -476,6 +482,7 @@ export const PlaceSearch = ({
   restingValue,
   aside,
   onOpenChange,
+  onLocate,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -862,7 +869,7 @@ export const PlaceSearch = ({
     entries.push({ option: { id: row.id, label: rowLabel(row) }, row })
   if (best) pushRow(best)
   for (const dock of mode === "cycle" ? docks : [])
-    entries.push({ option: { id: dock.id, label: `${dock.name}, dock` }, dock })
+    entries.push({ option: { id: dock.id, label: `${tidyDisplayName(dock.name)}, dock` }, dock })
   for (const item of items) pushRow(item.row)
   const options = entries.map((entry) => entry.option)
   const active = activeId ? options.findIndex((option) => option.id === activeId) : -1
@@ -888,6 +895,11 @@ export const PlaceSearch = ({
     setLocateNote(undefined)
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
+        if ((mode === "bus" || mode === "cycle") && onLocate) {
+          if (open) close()
+          onLocate({ lat: coords.latitude, lon: coords.longitude })
+          return
+        }
         if (mode === "bus" || mode === "cycle") {
           // Bus stops and docks list nearest first: point the list at you and open it.
           setLocated({ lat: coords.latitude, lon: coords.longitude })
@@ -983,7 +995,7 @@ export const PlaceSearch = ({
     <>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 text-lg leading-snug">
-          <ListName name={dock.name} />
+          <ListName name={tidyDisplayName(dock.name)} />
         </span>
         <span className="block text-sm text-pretty text-muted-foreground">
           {chosen.has(dock.id) ? "On the board" : dockCounts(dock)}
@@ -1059,6 +1071,8 @@ export const PlaceSearch = ({
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
+                    // Handled here: a dialog around the field closes on the next Esc.
+                    if (open || state.query) event.preventDefault()
                     close()
                     return
                   }

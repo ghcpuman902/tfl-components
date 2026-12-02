@@ -23,6 +23,7 @@ import {
   busStopToExplorerPoint,
   selectRiverPier,
   trainsMapStations,
+  nearMeFitBounds,
 } from "@/lib/tfl/customise-editor-map"
 
 describe("customise editor default views", () => {
@@ -293,5 +294,29 @@ describe("editor map name placement", () => {
     assert.ok(
       two.w <= 8 * 12 + 1e-9 || two.w <= 0.6 * 12 * "Vauxhall".length * 2
     )
+  })
+})
+
+describe("near me fit", () => {
+  const you = { lat: 51.5081, lon: -0.0759 }
+  const dock = (name: string, lat: number, lon: number) => ({ name, lat, lon })
+  it("frames you and the nearest four, not the far ones", () => {
+    const box = nearMeFitBounds(you, [
+      dock("far", 51.53, -0.2),
+      dock("a", 51.509, -0.077),
+      dock("b", 51.5075, -0.0745),
+      dock("c", 51.5095, -0.0735),
+      dock("d", 51.506, -0.079),
+      dock("e", 51.5, -0.06),
+    ])
+    assert.ok(box.west <= -0.079 && box.east >= -0.0735)
+    assert.ok(box.south <= 51.506 && box.north >= 51.5095)
+    assert.ok(box.west > -0.1 && box.south > 51.501)
+  })
+  it("is a small box around you while nothing is read yet", () => {
+    const box = nearMeFitBounds(you, [])
+    assert.ok(box.south < you.lat && box.north > you.lat)
+    assert.ok(box.west < you.lon && box.east > you.lon)
+    assert.ok(box.north - box.south < 0.012)
   })
 })
