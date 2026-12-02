@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
+  boardSetupDraftToV2,
   completeBoardStage,
   createBoardSetupDraft,
   detectScreenProfile,
@@ -10,6 +11,7 @@ import {
   markBoardSetupStarted,
   parseBoardSetupDraft,
   previewFrameForProfile,
+  readStoredBoardSetupDraft,
   statusLineOrderFromDraft,
 } from "./board-setup-state"
 import { parseBoardConfig } from "./board-url-state"
@@ -240,6 +242,53 @@ describe("board setup draft", () => {
     const draft = draftFromBoardConfig(config, { id: "watchlist" })
     assert.equal(draft.statusOnlyThese, true)
     assert.deepEqual(draft.statusLineIds, ["victoria"])
+  })
+})
+
+describe("stored draft versions", () => {
+  const V1 = {
+    id: "v1",
+    stage: 5,
+    stopId: "S1",
+    busStopId: "A,B",
+    riverStopId: "P1",
+  }
+
+  it("reads v1 when there is no v2, each choice as a list", () => {
+    const draft = readStoredBoardSetupDraft(null, V1)
+    assert.ok(draft)
+    const stored = boardSetupDraftToV2(draft)
+    assert.deepEqual(stored.stopIds, ["S1"])
+    assert.deepEqual(stored.busStopIds, ["A", "B"])
+    assert.deepEqual(stored.busStopRoutes, { A: null, B: null })
+    assert.deepEqual(stored.riverStopIds, ["P1"])
+  })
+
+  it("gives an older link's board-wide routes to each v1 stop", () => {
+    assert.deepEqual(
+      readStoredBoardSetupDraft(null, V1, ["15"])?.busStopRoutes,
+      { A: ["15"], B: ["15"] }
+    )
+  })
+
+  it("round-trips v2 and prefers it over v1", () => {
+    const draft = {
+      ...createBoardSetupDraft("v2"),
+      stopId: "S2",
+      moreStopIds: ["S3"],
+      busStopId: "C,D",
+      busStopRoutes: { C: ["100", "15"] },
+      riverStopId: "P1,P2",
+    }
+    const stored = JSON.parse(
+      JSON.stringify(boardSetupDraftToV2(draft))
+    ) as unknown
+    assert.deepEqual(readStoredBoardSetupDraft(stored, V1), draft)
+  })
+
+  it("falls back to v1 when v2 is unreadable", () => {
+    assert.equal(readStoredBoardSetupDraft({}, V1)?.stopId, "S1")
+    assert.equal(readStoredBoardSetupDraft(null, null), null)
   })
 })
 

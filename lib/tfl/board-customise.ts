@@ -523,6 +523,7 @@ export const draftForStationPick = (
   ...current,
   continueWithoutStop: false,
   stopId: pick.stopId,
+  moreStopIds: [],
   stopName: pick.stopName,
   lineIds: [...pick.lineIds],
   statusLineIds: [...pick.extraStatusLineIds],

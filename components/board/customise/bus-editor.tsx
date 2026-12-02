@@ -1,10 +1,13 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useState } from "react"
 import { XIcon } from "lucide-react"
 import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
 import { EditorSearch } from "@/components/board/customise/editors"
-import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
+import {
+  OrderedLineList,
+  type OrderedItem,
+} from "@/components/board/customise/ordered-line-list"
 import {
   HeightStepper,
   ICON_BUTTON,
@@ -38,6 +41,7 @@ import {
   nearMeFitBounds,
   pointsByDistance,
 } from "@/lib/tfl/customise-editor-map"
+import { routesOf } from "@/lib/tfl/customise-selection"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
@@ -98,14 +102,64 @@ const StopRow = ({
   )
 }
 
+/** One stop's routes in board order, with its own Hidden zone. */
+const StopRoutesSection = ({
+  api,
+  stop,
+  item,
+}: {
+  api: CustomiseController
+  stop: BusStopInfo
+  item: (route: string) => OrderedItem
+}) => {
+  const { routes } = stop
+  const listed = routesOf(api.busStopRoutes, stop.id)?.filter((route) =>
+    routes.includes(route)
+  )
+  // A list naming none of this stop's routes would leave nothing to show.
+  const on = listed && listed.length > 0 ? listed : routes
+  // Every route in the usual order is no filter at all (the URL stays short).
+  const save = (next: readonly string[]) =>
+    api.setBusStopRoutes(
+      stop.id,
+      next.length === routes.length &&
+        next.every((route, index) => route === routes[index])
+        ? undefined
+        : next
+    )
+  const headingId = `customise-bus-routes-${stop.id}`
+  const label = `Routes at ${stop.name}${stop.letter ? ` stop ${stop.letter}` : ""}, in board order`
+  return (
+    <section aria-labelledby={headingId} className="space-y-1">
+      <SectionHeading id={headingId}>{label}</SectionHeading>
+      <OrderedLineList
+        label={label}
+        ids={on}
+        flush
+        align="top"
+        item={item}
+        onPlace={(route, index) => save(placeLine(on, route, index))}
+        onTop={(route) => save(moveLineToTop(on, route))}
+        hidden={{
+          hint: "Drag a route here to hide it",
+          ids: routes.filter((route) => !on.includes(route)),
+          canHide: () => on.length > 1,
+          onHide: (route) => save(removeLine(on, route)),
+          onShow: (route) => save(addLine(on, route)),
+        }}
+      />
+    </section>
+  )
+}
+
 /**
  * Buses: add a stop (the homepage search, bus stops only), the stops
- * (nearest to the Trains station until the user changes them), the routes in
- * board order with a Hidden zone, Height.
+ * (nearest to the Trains station until the user changes them), each stop's
+ * routes in board order with a Hidden zone, Height.
  */
 export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.busStops
-  const { stops, routes, ready } = useBusStops(ids)
+  const { stops } = useBusStops(ids)
   const { points: boardPoints } = useBusMapPoints(ids)
   // "Near me": the map flies to you and the nearest stops, in place.
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
@@ -131,33 +185,6 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     siteScope: "board",
   })
 
-  // A filter lists the routes to show; routes a new stop brings join it.
-  // Counted only once every stop is read, so a slow read adds nothing.
-  const seen = useRef<readonly string[] | null>(null)
-  const { busRoutes, setBusRoutes } = api
-  const routesKey = routes.join(",")
-  useEffect(() => {
-    if (!ready) return
-    const all = routesKey ? routesKey.split(",") : []
-    const before = seen.current
-    seen.current = all
-    if (!before || !busRoutes) return
-    const fresh = all.filter((route) => !before.includes(route))
-    if (fresh.length > 0) setBusRoutes([...busRoutes, ...fresh])
-  }, [ready, routesKey, busRoutes, setBusRoutes])
-
-  const on = busRoutes
-    ? busRoutes.filter((route) => routes.includes(route))
-    : routes
-  const hidden = routes.filter((route) => !on.includes(route))
-  // Every route in the usual order is no filter at all (the URL stays short).
-  const save = (next: readonly string[]) =>
-    setBusRoutes(
-      next.length === routes.length &&
-        next.every((route, index) => route === routes[index])
-        ? undefined
-        : [...next]
-    )
   const item = (route: string) => ({
     name: `route ${route}`,
     body: (
@@ -250,29 +277,11 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           <p className="text-sm text-muted-foreground">No bus stop yet.</p>
         ) : null}
       </section>
-      {routes.length > 0 ? (
-        <section aria-labelledby="customise-bus-routes" className="space-y-1">
-          <SectionHeading id="customise-bus-routes">
-            Routes, in board order
-          </SectionHeading>
-          <OrderedLineList
-            label="Routes, in board order"
-            ids={on}
-            flush
-            align="top"
-            item={item}
-            onPlace={(route, index) => save(placeLine(on, route, index))}
-            onTop={(route) => save(moveLineToTop(on, route))}
-            hidden={{
-              hint: "Drag a route here to hide it",
-              ids: hidden,
-              canHide: () => on.length > 1,
-              onHide: (route) => save(removeLine(on, route)),
-              onShow: (route) => save(addLine(on, route)),
-            }}
-          />
-        </section>
-      ) : null}
+      {stops.map((stop) =>
+        stop && stop.routes.length > 0 ? (
+          <StopRoutesSection key={stop.id} api={api} stop={stop} item={item} />
+        ) : null
+      )}
       {panelShown(api.layout, "bus") ? (
         <HeightStepper api={api} kind="bus" />
       ) : null}

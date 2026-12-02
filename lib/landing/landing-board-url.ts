@@ -10,6 +10,7 @@ import {
   hashHasBoardConfig,
   parseBoardConfig,
 } from "@/lib/tfl/board-url-state"
+import { routesOf } from "@/lib/tfl/customise-selection"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
 import { stationHitOf, type PlaceHit } from "@/lib/tfl/homepage-live/search"
 
@@ -53,7 +54,7 @@ export const selectionFromLandingHash = (
       kind: "bus",
       id: busIds[0],
       name: parsed.stopName?.trim() || busIds[0],
-      routes: parsed.bus.routes ? [...parsed.bus.routes] : [],
+      routes: [...(routesOf(parsed.bus.stopRoutes, busIds[0]) ?? [])],
     }
   }
   if (parsed.stop) {

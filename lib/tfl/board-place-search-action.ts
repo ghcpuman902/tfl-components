@@ -50,7 +50,7 @@ export type BoardPlaceLabelResult =
 const MAX_CYCLE_DOCK_LABELS = 16
 
 /**
- * Routes that serve a boarding-point bus stop. Used to prefill `b.routes`.
+ * Routes that serve a boarding-point bus stop. Used to prefill `b.sr`.
  */
 export async function getBoardBusStopRoutes(
   stopId: string

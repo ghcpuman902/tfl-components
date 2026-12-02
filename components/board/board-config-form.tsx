@@ -45,6 +45,11 @@ import {
   resolveEffectiveSections,
 } from "@/lib/tfl/board-config-resolve"
 import type { BoardStationLineGroup } from "@/lib/tfl/board-station-lines"
+import {
+  busStopRoutesFromBoardWide,
+  parseBusStopIds,
+} from "@/lib/tfl/board-bus-stops"
+import { routesOf } from "@/lib/tfl/customise-selection"
 import { sameChipOrder } from "@/lib/tfl/board-chip-list"
 import { getBoardBusStopRoutes } from "@/lib/tfl/board-place-search-action"
 import {
@@ -443,9 +448,10 @@ export const BoardAdvancedConfig = ({
     [config, servingLines, lineGroups]
   )
   const rowsPlaceholder = formatArrivalsRowsPlaceholder(sections)
-  const displayedBusRoutes = config.bus.routes?.length
-    ? config.bus.routes
-    : servingBusRoutes
+  const busStopIds = parseBusStopIds(config.bus.stop)
+  // This form edits one list for every stop; the first stop's list stands for it.
+  const busRoutes = routesOf(config.bus.stopRoutes, busStopIds[0] ?? "")
+  const displayedBusRoutes = busRoutes ?? servingBusRoutes
   const busPoolRoutes = servingBusRoutes.filter(
     (id) =>
       !displayedBusRoutes.includes(id) && !discardedBusRoutes.includes(id)
@@ -459,8 +465,7 @@ export const BoardAdvancedConfig = ({
     [busPoolRoutes, displayedBusRoutes]
   )
   const busRoutesCustom =
-    Boolean(config.bus.routes?.length) &&
-    !sameChipOrder(config.bus.routes ?? [], servingBusRoutes)
+    busRoutes !== undefined && !sameChipOrder(busRoutes, servingBusRoutes)
   const segments = hideTrigger ? [] : segmentsProp
 
   const busStop = config.bus.stop?.trim()
@@ -511,7 +516,7 @@ export const BoardAdvancedConfig = ({
     onChange({
       bus: {
         ...config.bus,
-        routes,
+        stopRoutes: busStopRoutesFromBoardWide(busStopIds, routes),
       },
     })
   }

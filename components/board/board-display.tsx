@@ -535,7 +535,7 @@ export const BoardDisplay = ({
     [config.bus.stop]
   )
   const busStopId = busStopIds[0] ?? ""
-  const riverStopId = config.river.stop ?? ""
+  const riverStopId = parseBusStopIds(config.river.stop)[0] ?? ""
   const cycleDockIds = config.cycle.docks ?? []
 
   const busRequest = busArrivalsRequest(
@@ -912,10 +912,11 @@ export const BoardDisplay = ({
     stopId,
   ])
 
-  // Route sections in the editor's order: `b.routes` as dragged, else by `b.stop` order.
+  // Route sections in the editor's order: by `b.stop`, each stop's routes as dragged.
   const busData = useMemo(
-    () => orderBusPanelRows(busArrivals.data, busStopIds, config.bus.routes),
-    [busArrivals.data, busStopIds, config.bus.routes]
+    () =>
+      orderBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
+    [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
   // The header names the first stop in `b.stop` order, not whichever stop's bus is soonest.
   const busStopName =

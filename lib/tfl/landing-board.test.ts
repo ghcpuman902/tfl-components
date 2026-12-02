@@ -43,7 +43,7 @@ describe("LANDING_BOARD_PRESETS", () => {
         assert.equal(preset.config.cycle.surface, "display", preset.id)
       }
       if (preset.config.bus.stop) {
-        assert.equal(preset.config.bus.routes, undefined, preset.id)
+        assert.equal(preset.config.bus.stopRoutes, undefined, preset.id)
       }
     }
   })

@@ -35,7 +35,14 @@ import {
   type BoardStatusSurface,
   type BoardView,
 } from "@/lib/tfl/board-settings"
-import { serializeBusStopIds } from "@/lib/tfl/board-bus-stops"
+import {
+  busStopRoutesFromBoardWide,
+  parseBusStopIds,
+  parseBusStopRoutes,
+  serializeBusStopIds,
+  serializeBusStopRoutes,
+} from "@/lib/tfl/board-bus-stops"
+import type { StopRoutes } from "@/lib/tfl/customise-selection"
 import {
   isDefaultBoardSlots,
   parseBoardPanels,
@@ -43,7 +50,6 @@ import {
   parseRouteIdList,
   serializeBoardPanels,
   serializeDockIdList,
-  serializeRouteIdList,
   type BoardPanelKind,
 } from "@/lib/tfl/board-panels"
 
@@ -59,7 +65,12 @@ export type {
 }
 export type { BoardPanelKind }
 
+/** Board-wide `b.routes` in older links: read as each stop's list, never written. */
+const LEGACY_BUS_ROUTES_PARAM = "b.routes"
+
 export type BoardArrivalsConfig = {
+  /** Stations after the first (`stop`), in the order they were chosen. */
+  moreStops?: readonly string[]
   /**
    * Rows visible per bound. Scalar broadcasts to every line; a list maps by
    * effective line order (explicit `lineOrder`, else offline serving order).
@@ -85,11 +96,13 @@ export type BoardSlotsConfig = {
 export type BoardBusConfig = {
   /** One stop id, or several comma-separated (see `board-bus-stops.ts`). */
   stop?: string
-  routes?: readonly string[]
+  /** Routes shown at each stop; a stop without an entry shows every route. */
+  stopRoutes?: StopRoutes
   rows?: number
 }
 
 export type BoardRiverConfig = {
+  /** One pier id, or several comma-separated. */
   stop?: string
   rows?: number
 }
@@ -155,7 +168,11 @@ export const parseBoardConfig = (
 ): BoardConfig => {
   const params = paramsFromInput(input)
 
-  const stop = parseOptionalString(params.get("stop") ?? "") ?? undefined
+  const stationIds = parseBusStopIds([
+    params.get("stop") ?? "",
+    ...(params.get("a.more") ?? "").split(","),
+  ])
+  const stop = stationIds[0]
   const stopName =
     parseOptionalString(params.get("stopName") ?? "") ?? undefined
   const key = parseOptionalString(params.get("key") ?? "") ?? undefined
@@ -170,6 +187,7 @@ export const parseBoardConfig = (
     explicitView ?? (legacyLayout === "glance" ? "glance" : undefined)
 
   const arrivals: BoardArrivalsConfig = {}
+  if (stationIds.length > 1) arrivals.moreStops = stationIds.slice(1)
   const rows = parseArrivalsRows(params.get("a.rows"))
   if (rows !== undefined) arrivals.rows = rows
   const lineOrder = parseArrivalsLines(params.get("a.lines"))
@@ -188,15 +206,23 @@ export const parseBoardConfig = (
   if (hasP2) slots.p2 = parseBoardPanels(params.get("p2")) ?? []
 
   const bus: BoardBusConfig = {}
-  const busStop = serializeBusStopIds(params.get("b.stop"))
+  const perStop = parseBusStopRoutes(params.get("b.sr"))
+  const busStop =
+    serializeBusStopIds(params.get("b.stop")) ??
+    serializeBusStopIds(perStop.stopIds)
   if (busStop) bus.stop = busStop
-  const busRoutes = parseRouteIdList(params.get("b.routes"))
-  if (busRoutes !== undefined) bus.routes = busRoutes
+  const stopRoutes = params.has("b.sr")
+    ? perStop.routes
+    : busStopRoutesFromBoardWide(
+        parseBusStopIds(busStop),
+        parseRouteIdList(params.get(LEGACY_BUS_ROUTES_PARAM))
+      )
+  if (Object.keys(stopRoutes).length > 0) bus.stopRoutes = stopRoutes
   const busRows = parseRowsItem(params.get("b.rows") ?? "")
   if (busRows !== undefined) bus.rows = busRows
 
   const river: BoardRiverConfig = {}
-  const riverStop = parseOptionalString(params.get("r.stop") ?? "") ?? undefined
+  const riverStop = serializeBusStopIds(params.get("r.stop"))
   if (riverStop) river.stop = riverStop
   const riverRows = parseRowsItem(params.get("r.rows") ?? "")
   if (riverRows !== undefined) river.rows = riverRows
@@ -251,6 +277,8 @@ const KNOWN_HASH_PARAMS = new Set<string>([
   // Legacy aliases — still accepted on parse, never written.
   "layout",
   "density",
+  LEGACY_BUS_ROUTES_PARAM,
+  BOARD_SETTINGS.arrivalsMore.param,
   BOARD_SETTINGS.slot1.param,
   BOARD_SETTINGS.slot2.param,
   BOARD_SETTINGS.arrivalsRows.param,
@@ -419,6 +447,18 @@ export const describeBoardHrefSegments = (
     }
   }
 
+  const moreStops = serializeBusStopIds(
+    parseBusStopIds(merged.arrivals.moreStops).filter(
+      (id) => id !== merged.stop
+    )
+  )
+  if (merged.stop && moreStops) {
+    segments.push({
+      setting: "arrivalsMore",
+      text: encodeSegment(BOARD_SETTINGS.arrivalsMore.param, moreStops),
+    })
+  }
+
   const linesSerialized = serializeArrivalsLines(merged.arrivals.lineOrder)
   if (linesSerialized !== undefined) {
     segments.push({
@@ -471,11 +511,18 @@ export const describeBoardHrefSegments = (
       text: encodeSegment(BOARD_SETTINGS.busStop.param, busStops),
     })
   }
-  const busRoutesSerialized = serializeRouteIdList(merged.bus.routes)
+  const busRoutesSerialized = serializeBusStopRoutes(
+    parseBusStopIds(busStops),
+    merged.bus.stopRoutes
+  )
   if (busRoutesSerialized !== undefined) {
     segments.push({
       setting: "busRoutes",
-      text: encodeSegment(BOARD_SETTINGS.busRoutes.param, busRoutesSerialized),
+      // The `:` between a stop and its routes stays readable, like the commas.
+      text: encodeSegment(
+        BOARD_SETTINGS.busRoutes.param,
+        busRoutesSerialized
+      ).replace(/%3A/gi, ":"),
     })
   }
   if (
@@ -491,10 +538,11 @@ export const describeBoardHrefSegments = (
     })
   }
 
-  if (merged.river.stop) {
+  const riverStops = serializeBusStopIds(merged.river.stop)
+  if (riverStops) {
     segments.push({
       setting: "riverStop",
-      text: encodeSegment(BOARD_SETTINGS.riverStop.param, merged.river.stop),
+      text: encodeSegment(BOARD_SETTINGS.riverStop.param, riverStops),
     })
   }
   if (

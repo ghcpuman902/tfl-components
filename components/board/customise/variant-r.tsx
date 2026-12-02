@@ -53,6 +53,7 @@ import {
   onBoardPanels,
 } from "@/lib/tfl/board-customise"
 import type { BoardPanelKind } from "@/lib/tfl/board-panels"
+import { routesOf } from "@/lib/tfl/customise-selection"
 import { cn } from "@/lib/utils"
 
 const SUB = "flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground"
@@ -198,9 +199,13 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
 
 /** Route chips for the Buses row, indented like the Trains text column. */
 const BusesChips = ({ api }: { api: CustomiseController }) => {
-  const { routes, ready } = useBusStops(api.busStops)
-  const shown = routes.filter(
-    (route) => !api.busRoutes || api.busRoutes.includes(route)
+  const { stops, routes, ready } = useBusStops(api.busStops)
+  const shown = routes.filter((route) =>
+    stops.some(
+      (stop) =>
+        stop?.routes.includes(route) &&
+        (routesOf(api.busStopRoutes, stop.id)?.includes(route) ?? true)
+    )
   )
   if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
   if (shown.length === 0) return null

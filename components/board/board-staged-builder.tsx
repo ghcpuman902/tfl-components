@@ -73,6 +73,12 @@ import {
   parseBusStopIds,
   serializeBusStopIds,
 } from "@/lib/tfl/board-bus-stops"
+import {
+  customiseSelectionReducer,
+  withRoutes,
+  type CustomiseSelection,
+  type StopRoutes,
+} from "@/lib/tfl/customise-selection"
 import type { AnalyticsContext } from "@/lib/analytics/context"
 import { defaultAnalyticsContext } from "@/lib/analytics/context"
 import { elapsedSinceExposureMs } from "@/lib/landing/timing"
@@ -122,9 +128,11 @@ import {
   leftoverBoardConfig,
   markBoardSetupCompleted,
   markBoardSetupStarted,
-  parseBoardSetupDraft,
+  boardSetupDraftToV2,
+  readStoredBoardSetupDraft,
   statusLineOrderFromDraft,
   BOARD_SETUP_DRAFT_STORAGE_KEY,
+  BOARD_SETUP_DRAFT_V1_STORAGE_KEY,
   type BoardNearbyMode,
   type BoardScreenProfile,
   type BoardSetupDraft,
@@ -157,22 +165,26 @@ const persistDraft = (draft: BoardSetupDraft) => {
   try {
     window.localStorage.setItem(
       BOARD_SETUP_DRAFT_STORAGE_KEY,
-      JSON.stringify(draft)
+      JSON.stringify(boardSetupDraftToV2(draft))
     )
   } catch {
     // Soft-fail — setup must still work.
   }
 }
 
-const readDraft = (): BoardSetupDraft | null => {
+const readStored = (key: string): unknown => {
   try {
-    const raw = window.localStorage.getItem(BOARD_SETUP_DRAFT_STORAGE_KEY)
-    if (!raw) return null
-    return parseBoardSetupDraft(JSON.parse(raw) as unknown)
+    return JSON.parse(window.localStorage.getItem(key) ?? "null") as unknown
   } catch {
     return null
   }
 }
+
+const readDraft = (): BoardSetupDraft | null =>
+  readStoredBoardSetupDraft(
+    readStored(BOARD_SETUP_DRAFT_STORAGE_KEY),
+    readStored(BOARD_SETUP_DRAFT_V1_STORAGE_KEY)
+  )
 
 const formSettingsFromConfig = (config: BoardConfig): BoardSettingId[] => {
   const resolved = resolveBoardSlots(config.slots.p1, config.slots.p2)
@@ -258,8 +270,16 @@ const configFromDraftSlots = (draft: BoardSetupDraft): BoardConfig => {
     slots: { p1, p2: ["status"] },
     arrivals: {
       lineOrder: draft.lineIds.length > 0 ? draft.lineIds : undefined,
+      ...(draft.stopId && draft.moreStopIds.length > 0
+        ? { moreStops: draft.moreStopIds }
+        : {}),
     },
-    bus: { stop: draft.busStopId ?? undefined },
+    bus: {
+      stop: draft.busStopId ?? undefined,
+      ...(Object.keys(draft.busStopRoutes).length > 0
+        ? { stopRoutes: draft.busStopRoutes }
+        : {}),
+    },
     river: includeRiver ? { stop: draft.riverStopId ?? undefined } : {},
     cycle: includeCycle ? { docks: draft.cycleDockIds } : {},
     status: statusConfigFromDraft(draft),
@@ -343,6 +363,8 @@ export const BoardStagedBuilder = ({
   const [statusUndo, setStatusUndo] = useState<StatusOrderUndo | null>(null)
   const [editing, setEditing] = useState<BoardPanelKind | null>(null)
   const [busAdding, setBusAdding] = useState(false)
+  // Routes of bus stops taken off in this visit; not stored.
+  const [removedBusRoutes, setRemovedBusRoutes] = useState<StopRoutes>({})
 
   const focusSearch = () => {
     window.requestAnimationFrame(() => {
@@ -633,7 +655,13 @@ export const BoardStagedBuilder = ({
     )
   }
 
-  const handleConfigChange = (next: Partial<BoardConfig>) => {
+  const handleConfigChange = (change: Partial<BoardConfig>) => {
+    // The draft owns each stop's routes, so they never sit in the overrides.
+    const next: Partial<BoardConfig> = { ...change }
+    if (change.bus) {
+      next.bus = { ...change.bus }
+      delete next.bus.stopRoutes
+    }
     const handover =
       draft.layout && touchesLayoutSettings(next)
         ? layoutSettingsAsOverrides(config)
@@ -673,6 +701,9 @@ export const BoardStagedBuilder = ({
         next.bus?.stop !== undefined ? next.bus.stop || null : current.busStopId,
       busStopsCustom:
         next.bus?.stop !== undefined ? true : current.busStopsCustom,
+      busStopRoutes: change.bus
+        ? (change.bus.stopRoutes ?? {})
+        : current.busStopRoutes,
       riverStopId:
         next.river?.stop !== undefined
           ? next.river.stop || null
@@ -863,19 +894,40 @@ export const BoardStagedBuilder = ({
           setBusAdding,
           busStops: parseBusStopIds(draft.busStopId),
           busStopsCustom: draft.busStopsCustom,
-          setBusStops: (ids) =>
+          setBusStops: (ids) => {
+            let selection: CustomiseSelection = {
+              ids: parseBusStopIds(draft.busStopId),
+              routes: draft.busStopRoutes,
+              removedRoutes: removedBusRoutes,
+            }
+            for (const id of selection.ids) {
+              if (!ids.includes(id))
+                selection = customiseSelectionReducer(selection, {
+                  type: "remove",
+                  id,
+                })
+            }
+            for (const id of ids)
+              selection = customiseSelectionReducer(selection, {
+                type: "add",
+                id,
+              })
+            setRemovedBusRoutes(selection.removedRoutes)
             updateDraft((current) =>
               startIfNeeded({
                 ...current,
                 busStopId: serializeBusStopIds(ids) ?? null,
+                busStopRoutes: selection.routes,
                 busStopsCustom: true,
               })
-            ),
+            )
+          },
           resetBusStops: () => {
             nearbyFill.reset()
             updateDraft((current) => ({
               ...current,
               busStopId: null,
+              busStopRoutes: {},
               busStopsCustom: false,
             }))
           },
@@ -911,11 +963,11 @@ export const BoardStagedBuilder = ({
             hubStationIds,
             near: searchNear,
           },
-          busRoutes: config.bus.routes,
-          setBusRoutes: (routes) =>
-            setAdvancedConfig((current) => ({
+          busStopRoutes: draft.busStopRoutes,
+          setBusStopRoutes: (stopId, routes) =>
+            updateDraft((current) => ({
               ...current,
-              bus: { ...current.bus, routes },
+              busStopRoutes: withRoutes(current.busStopRoutes, stopId, routes),
             })),
           setPanelHeight: (kind, height) =>
             editLayout((layout) => layoutSetPanelHeight(layout, kind, height)),

@@ -9,7 +9,12 @@ import {
   resolveBoardSlots,
   type BoardPanelKind,
 } from "@/lib/tfl/board-panels"
-import { serializeBusStopIds } from "@/lib/tfl/board-bus-stops"
+import {
+  busStopRoutesFromBoardWide,
+  parseBusStopIds,
+  serializeBusStopIds,
+} from "@/lib/tfl/board-bus-stops"
+import { routesOf, type StopRoutes } from "@/lib/tfl/customise-selection"
 import type { BoardConfig } from "@/lib/tfl/board-url-state"
 
 export const BOARD_SETUP_STAGES = [1, 2, 3, 4, 5] as const
@@ -19,13 +24,17 @@ export type BoardScreenProfile = "small" | "large" | "square"
 export type BoardSetupKeyMode = "own" | "shared" | "skipped"
 export type BoardNearbyMode = "bus" | "river" | "cycle"
 
-export const BOARD_SETUP_DRAFT_STORAGE_KEY = "tfl-board-setup-draft.v1"
+export const BOARD_SETUP_DRAFT_STORAGE_KEY = "tfl-board-setup-draft.v2"
+/** Read when there is no v2 draft; never written or removed. */
+export const BOARD_SETUP_DRAFT_V1_STORAGE_KEY = "tfl-board-setup-draft.v1"
 
 export type BoardSetupDraft = {
   id: string
   stage: BoardSetupStage
   screenProfile: BoardScreenProfile | null
   stopId: string | null
+  /** Stations after `stopId` (`a.more`), in the order they were chosen. */
+  moreStopIds: readonly string[]
   stopName: string | null
   continueWithoutStop: boolean
   locationUsed: boolean
@@ -38,6 +47,9 @@ export type BoardSetupDraft = {
    * keeps them. False: the nearest stops, which follow the station.
    */
   busStopsCustom: boolean
+  /** Routes shown at each stop (`b.sr`); a stop without an entry shows them all. */
+  busStopRoutes: StopRoutes
+  /** `r.stop`: one id or several, comma-separated. */
   riverStopId: string | null
   cycleDockIds: readonly string[]
   /** The user chose these docks (or the link set them): a station pick keeps them. */
@@ -102,6 +114,7 @@ export const createBoardSetupDraft = (id = "pending"): BoardSetupDraft => ({
   stage: 1,
   screenProfile: null,
   stopId: null,
+  moreStopIds: [],
   stopName: null,
   continueWithoutStop: false,
   locationUsed: false,
@@ -109,6 +122,7 @@ export const createBoardSetupDraft = (id = "pending"): BoardSetupDraft => ({
   nearbyModes: [],
   busStopId: null,
   busStopsCustom: false,
+  busStopRoutes: {},
   riverStopId: null,
   cycleDockIds: [],
   cycleDocksCustom: false,
@@ -190,6 +204,62 @@ const migrateStage = (
 
 const LEGACY_DRAFT_ID = "draft-local"
 
+const parseStopRoutes = (value: unknown): StopRoutes =>
+  isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value)
+          .map(([id, routes]) => [id, stringList(routes)] as const)
+          .filter(([, routes]) => routes.length > 0)
+      )
+    : {}
+
+/** What v2 stores: every mode's choice as a list, and each bus stop's routes. */
+export const boardSetupDraftToV2 = (draft: BoardSetupDraft) => {
+  const { stopId, moreStopIds, busStopId, riverStopId, ...rest } = draft
+  const busStopIds = parseBusStopIds(busStopId)
+  return {
+    ...rest,
+    stopIds: stopId ? [stopId, ...moreStopIds] : [],
+    busStopIds,
+    busStopRoutes: Object.fromEntries(
+      busStopIds.map((id) => [id, routesOf(draft.busStopRoutes, id) ?? null])
+    ),
+    riverStopIds: parseBusStopIds(riverStopId),
+  }
+}
+
+/**
+ * The stored draft: v2, else v1 with its single choices as one-item lists.
+ * `boardWideRoutes` are an older link's `b.routes`, which v1 never stored.
+ */
+export const readStoredBoardSetupDraft = (
+  v2: unknown,
+  v1: unknown,
+  boardWideRoutes?: readonly string[]
+): BoardSetupDraft | null => {
+  if (isRecord(v2)) {
+    const [stopId, ...moreStopIds] = parseBusStopIds(stringList(v2.stopIds))
+    const draft = parseBoardSetupDraft({
+      ...v2,
+      stopId,
+      moreStopIds,
+      busStopId: stringList(v2.busStopIds).join(","),
+      riverStopId: stringList(v2.riverStopIds).join(","),
+    })
+    if (draft) return draft
+  }
+  const draft = parseBoardSetupDraft(v1)
+  return (
+    draft && {
+      ...draft,
+      busStopRoutes: busStopRoutesFromBoardWide(
+        parseBusStopIds(draft.busStopId),
+        boardWideRoutes
+      ),
+    }
+  )
+}
+
 export const parseBoardSetupDraft = (value: unknown): BoardSetupDraft | null => {
   if (!isRecord(value)) return null
   const stopId =
@@ -221,6 +291,11 @@ export const parseBoardSetupDraft = (value: unknown): BoardSetupDraft | null => 
       ? value.screenProfile
       : null,
     stopId,
+    moreStopIds: stopId
+      ? parseBusStopIds(stringList(value.moreStopIds)).filter(
+          (item) => item !== stopId
+        )
+      : [],
     stopName:
       typeof value.stopName === "string" && value.stopName.trim()
         ? value.stopName
@@ -236,7 +311,11 @@ export const parseBoardSetupDraft = (value: unknown): BoardSetupDraft | null => 
         ? (serializeBusStopIds(value.busStopId) ?? null)
         : null,
     busStopsCustom: value.busStopsCustom === true,
-    riverStopId: typeof value.riverStopId === "string" ? value.riverStopId : null,
+    busStopRoutes: parseStopRoutes(value.busStopRoutes),
+    riverStopId:
+      typeof value.riverStopId === "string"
+        ? (serializeBusStopIds(value.riverStopId) ?? null)
+        : null,
     cycleDockIds: Array.isArray(value.cycleDockIds)
       ? value.cycleDockIds.filter((item): item is string => typeof item === "string")
       : [],
@@ -402,6 +481,7 @@ export const draftFromBoardConfig = (
     stage: 5,
     screenProfile: options?.screenProfile ?? null,
     stopId,
+    moreStopIds: [...(config.arrivals.moreStops ?? [])],
     stopName: config.stopName?.trim() || null,
     continueWithoutStop: !stopId && !hasRail && hasStatus,
     locationUsed: false,
@@ -409,6 +489,7 @@ export const draftFromBoardConfig = (
     nearbyModes,
     busStopId: serializeBusStopIds(config.bus.stop) ?? null,
     busStopsCustom: Boolean(serializeBusStopIds(config.bus.stop)),
+    busStopRoutes: config.bus.stopRoutes ?? {},
     riverStopId: config.river.stop?.trim() || null,
     cycleDockIds: [...(config.cycle.docks ?? [])],
     cycleDocksCustom: (config.cycle.docks ?? []).length > 0,
@@ -448,7 +529,6 @@ export const leftoverBoardConfig = (
   if (Object.keys(arrivals).length > 0) leftover.arrivals = arrivals
 
   const bus: BoardConfig["bus"] = {}
-  if (config.bus.routes) bus.routes = config.bus.routes
   if (config.bus.rows !== undefined) bus.rows = config.bus.rows
   if (Object.keys(bus).length > 0) leftover.bus = bus
 

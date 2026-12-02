@@ -7,6 +7,7 @@ import type {
 } from "@/lib/tfl/board-setup-state"
 import type { BoardStationLineGroup } from "@/lib/tfl/board-station-lines"
 import type { BoardStationSearchItem } from "@/lib/tfl/board-station-names"
+import type { StopRoutes } from "@/lib/tfl/customise-selection"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
 
 /** Nearby stop for a panel: found, still looking, or none near this station. */
@@ -47,9 +48,12 @@ export type CustomiseController = {
   setBusStops: (ids: readonly string[]) => void
   /** Back to the nearest stops to the default place. */
   resetBusStops: () => void
-  /** Routes shown (`b.routes`); undefined shows every route. */
-  busRoutes: readonly string[] | undefined
-  setBusRoutes: (routes: readonly string[] | undefined) => void
+  /** Routes shown at each stop (`b.sr`); no entry shows every route. */
+  busStopRoutes: StopRoutes
+  setBusStopRoutes: (
+    stopId: string,
+    routes: readonly string[] | undefined
+  ) => void
   /** River pier on the board (`r.stop`), or none until a pier is picked. */
   riverStopId: string | null
   setRiverStop: (id: string | null) => void
