@@ -32,6 +32,8 @@ import {
   statusOnBoard,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
+import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
 import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
@@ -42,6 +44,7 @@ import {
 } from "@/lib/tfl/board-customise"
 import {
   loadNetworkSegments,
+  resultFrame,
   statusNetworkRouteLines,
   type NetworkSegment,
 } from "@/lib/tfl/status-network-map"
@@ -61,6 +64,9 @@ const NETWORK_VIEW = { lat: 51.52, lon: -0.13, zoom: 9.4 } as const
 // Map props are effect dependencies: stable values, never fresh literals per render.
 const NO_POINTS: readonly [] = []
 const NARROW_PADDING = 16
+const ZOOM_CLEAR_PX = 64
+/** Phone results: clear of the zoom buttons on the right, so a pin never sits under them. */
+const PHONE_RESULTS_PADDING = { top: 36, right: 64, bottom: 36, left: 36 }
 
 /** A mouse on a device that hovers: a tap never lights a row (same guard as Buses). */
 const pointsWithHover = (event: { pointerType: string }) =>
@@ -120,13 +126,21 @@ const useStatusRouteLines = (
   )
 
 /** A picked station as the Board's stop: its own id, else a member the Board knows. */
-const pickStationHit = (api: CustomiseController, hit: PlaceHit) => {
-  if (hit.kind !== "station") return
-  const known = (id: string) =>
+const pickStationIds = (
+  api: CustomiseController,
+  id: string,
+  memberIds: readonly string[]
+) => {
+  const known = (candidate: string) =>
     api.stations.some(
-      (station) => station.id === id || station.aliasIds.includes(id)
+      (station) =>
+        station.id === candidate || station.aliasIds.includes(candidate)
     )
-  api.pickStation([hit.id, ...hit.stopIds].find(known) ?? hit.id)
+  api.pickStation([id, ...memberIds].find(known) ?? id)
+}
+
+const pickStationHit = (api: CustomiseController, hit: PlaceHit) => {
+  if (hit.kind === "station") pickStationIds(api, hit.id, hit.stopIds)
 }
 
 /** One line in the network list: its badge, then + or the square tick. */
@@ -181,6 +195,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
+  // While typing: the station results, pinned on the network map and framed once per result set.
+  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  const [searched, setSearched] = useState(false)
   const mapSlot = useEditorMapSlot()
   const discoveryWide = mapSlot != null
   const discoverySheet = useInPhoneEditorSheet()
@@ -190,7 +207,26 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const chosen = new Set(on)
   // Wide: the map's open part is what the field and its panel leave (at most half).
   const panelPadding = useDiscoveryFitPadding(true)
-  const fitPadding = panelPadding ?? NARROW_PADDING
+  const points = results?.length ? results : NO_POINTS
+  // A new result set is framed once; after a clear the camera returns to the whole network.
+  const frame = results?.length
+    ? resultFrame(lngLatBoundsOfPoints(results))
+    : searched
+      ? NETWORK_BOUNDS
+      : undefined
+  const hasResults = Boolean(results?.length)
+  // Results keep clear of the zoom buttons at the foot, on the right; one object per panel height.
+  const fitPadding = useMemo(
+    () =>
+      panelPadding
+        ? hasResults
+          ? { ...panelPadding, right: ZOOM_CLEAR_PX, bottom: ZOOM_CLEAR_PX }
+          : panelPadding
+        : hasResults
+          ? PHONE_RESULTS_PADDING
+          : NARROW_PADDING,
+    [panelPadding, hasResults]
+  )
   const routeLines = useStatusRouteLines(segments, on.join(","), hoveredId, dark)
   const shown = all ? on : on.slice(0, STATUS_FIRST)
   const hidden = api.statusOnlyThese
@@ -223,6 +259,10 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       restingValue={api.stopId ? api.stationName : undefined}
       onSelect={(hit) => pickStationHit(api, hit)}
       onOpenChange={setSearching}
+      onResultPoints={(found) => {
+        setResults(found)
+        if (found?.length) setSearched(true)
+      }}
     />
   )
   const networkList = (
@@ -253,9 +293,10 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   )
   const editorMap = (
     <CustomiseEditorMap
-      points={NO_POINTS}
-      // No pins here: a line is chosen from the list, or by clicking it on the map.
-      onSelect={() => undefined}
+      points={points}
+      // A line is chosen from the list or by clicking it; a station result pin picks that station.
+      onSelect={(point) => pickStationIds(api, point.id, point.aliasIds ?? [])}
+      flyToBounds={frame}
       initialView={NETWORK_VIEW}
       fitBounds={NETWORK_BOUNDS}
       fitPadding={fitPadding}

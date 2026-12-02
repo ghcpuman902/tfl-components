@@ -103,6 +103,19 @@ test.describe("Line status at 1440px", () => {
     await field.fill("Vic")
     sameBox(before!, (await field.boundingBox())!)
     await expect(page.locator(`${SHEET} [data-search-map]`)).toHaveCount(0)
+
+    // Results are pinned on the network map and framed once; a hover never moves it; clearing returns to the network.
+    await expect(map).not.toHaveAttribute("data-map-center", centre!, { timeout: 30_000 })
+    await expect
+      .poll(async () => map.getAttribute("data-map-center"), { timeout: 10_000 })
+      .toBe(await map.getAttribute("data-map-center"))
+    const framed = await map.getAttribute("data-map-center")
+    const options = page.locator(`${SHEET} [role=option]`)
+    await options.first().hover()
+    await page.waitForTimeout(800)
+    expect(await map.getAttribute("data-map-center")).toBe(framed)
+    await field.fill("")
+    await expect(map).toHaveAttribute("data-map-center", centre!, { timeout: 10_000 })
   })
 })
 

@@ -3,6 +3,7 @@ import { test } from "node:test"
 import {
   fadedLineHex,
   networkSegmentsOf,
+  resultFrame,
   statusNetworkRouteLines,
 } from "@/lib/tfl/status-network-map"
 import { hexToOklch } from "@/lib/tfl/dark-line-colours"
@@ -49,4 +50,14 @@ test("a faded line is lighter on a light map and darker on a dark one", () => {
   const brand = hexToOklch("#0098D4").L
   assert.ok(hexToOklch(fadedLineHex("#0098D4", false)).L > brand)
   assert.ok(hexToOklch(fadedLineHex("#0098D4", true)).L < brand)
+})
+
+test("a single result is framed at about a kilometre; a wide set keeps its own bounds", () => {
+  const one = resultFrame({ west: -0.1, east: -0.1, south: 51.5, north: 51.5 })!
+  assert.ok(one.east - one.west >= 0.0145 - 1e-9)
+  assert.ok(one.north - one.south >= 0.0054 - 1e-9)
+  assert.equal((one.west + one.east) / 2, -0.1)
+  const wide = { west: -0.3, east: 0.1, south: 51.3, north: 51.7 }
+  assert.deepEqual(resultFrame(wide), wide)
+  assert.equal(resultFrame(null), undefined)
 })

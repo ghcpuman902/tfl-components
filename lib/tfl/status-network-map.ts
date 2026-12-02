@@ -120,3 +120,29 @@ export const statusNetworkRouteLines = (
       coordinates: [...segment.coordinates],
     }))
 }
+
+type Box = { west: number; east: number; south: number; north: number }
+
+/** About 1 km by 0.6 km in London, in degrees: the least a result frame shows. */
+const MIN_FRAME = { lon: 0.0145, lat: 0.0054 } as const
+
+/**
+ * The box a set of station results is framed in: their bounds, widened to at
+ * least about a kilometre across, so a single result still shows the streets
+ * and stations around it rather than a close-up of one pin.
+ */
+export const resultFrame = (box: Box | null): Box | undefined => {
+  if (!box) return undefined
+  if (box.east - box.west >= MIN_FRAME.lon && box.north - box.south >= MIN_FRAME.lat)
+    return box
+  const lon = (box.west + box.east) / 2
+  const lat = (box.south + box.north) / 2
+  const halfLon = Math.max((box.east - box.west) / 2, MIN_FRAME.lon / 2)
+  const halfLat = Math.max((box.north - box.south) / 2, MIN_FRAME.lat / 2)
+  return {
+    west: lon - halfLon,
+    east: lon + halfLon,
+    south: lat - halfLat,
+    north: lat + halfLat,
+  }
+}
