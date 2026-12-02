@@ -24,7 +24,11 @@ export type StationLabelFormatOptions = {
   maxLines?: 1 | 2
   /** Apply conservative TfL-style abbreviations only when needed. */
   allowAbbreviation?: boolean
-  /** Deepest abbreviation tier to try, one tier at a time (default 1). */
+  /**
+   * Deepest abbreviation tier to try, one tier at a time.
+   * Default 2 so tighter word forms (Lvp, Bdwy, W'stow) are tried at full
+   * size before the type shrinks. Pass 1 to stay on the conservative set.
+   */
   abbreviationTier?: StationAbbreviationTier
   /** Shrink type as a last resort when still too wide. */
   allowScaleDown?: boolean
@@ -147,7 +151,8 @@ const pickBestCandidate = (
 
 /**
  * Deterministic station-name layout for diagrams and the typography lab.
- * Prefer full one-line → balanced two-line → abbreviated → scale-down.
+ * Prefer full one-line → balanced two-line → conservative abbreviation
+ * (Street → St) → tighter word forms (Liverpool → Lvp) → scale-down.
  */
 export const formatStationLabel = (
   rawName: string,
@@ -214,7 +219,7 @@ export const formatStationLabel = (
 
   // 2. Abbreviations at full size, one tier at a time
   const ladder = allowAbbreviation
-    ? stationAbbreviationLadder(fitName, options.abbreviationTier ?? 1)
+    ? stationAbbreviationLadder(fitName, options.abbreviationTier ?? 2)
     : []
   for (const abbreviatedName of ladder) {
     result = tryName(abbreviatedName, true, 1)

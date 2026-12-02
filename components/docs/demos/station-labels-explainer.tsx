@@ -3,10 +3,7 @@
 import { useState, type ClipboardEvent, type CSSProperties } from "react"
 import { DocsResizeFrame } from "@/components/docs/docs-resize-frame"
 import { PlatformChip } from "@/components/tfl/arrivals/platform-chip"
-import {
-  StationName,
-  STATION_NAME_BOX_COLOR_VAR,
-} from "@/components/tfl/station-name"
+import { StationName } from "@/components/tfl/station-name"
 import { TFL_BLUE } from "@/lib/tfl/brand"
 import { STATION_ABBREVIATION_TABLE } from "@/lib/tfl/station-abbreviations"
 import { cn } from "@/lib/utils"
@@ -20,6 +17,10 @@ const COPY_NAME = "London Liverpool Street"
 const LABEL_FONT_SIZE = 16
 
 const WIDTH_STEPS = [320, 220, 160, 120, 88] as const
+/** Matches the existing vertical box clearance (`py-2.5` = 10px). */
+export const STATION_WIDTH_BOX_PAD_X_PX = 10
+export const stationWidthDemoInnerWidth = (outerWidth: number) =>
+  Math.max(0, outerWidth - STATION_WIDTH_BOX_PAD_X_PX * 2)
 
 const ABBREVIATION_SAMPLES = [
   { name: "London Liverpool Street", due: "2 min" },
@@ -44,15 +45,18 @@ const ARRIVALS_ROW_RULE =
 export const StationWidthDemo = () => (
   <ul className="flex flex-col gap-6">
     {WIDTH_STEPS.map((width) => (
-      <li key={width} className="flex items-center gap-3">
+      <li
+        key={width}
+        className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-3"
+      >
         <div
-          className="relative flex shrink-0 items-center justify-center py-2.5 text-white"
+          className="relative flex min-w-0 max-w-full items-center justify-center px-2.5 py-2.5 text-white"
           style={{ width, backgroundColor: TFL_BLUE }}
+          data-station-width-box={width}
         >
           <StationName
             name={WIDTH_DEMO_NAME}
             layout="auto"
-            maxWidth={width}
             fontSize={LABEL_FONT_SIZE}
             maxLines={2}
             allowAbbreviation
@@ -61,7 +65,10 @@ export const StationWidthDemo = () => (
             className="font-medium text-white"
           />
         </div>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span
+          className="shrink-0 text-xs text-muted-foreground tabular-nums"
+          data-station-width-label={width}
+        >
           {width}px
         </span>
       </li>
@@ -70,24 +77,24 @@ export const StationWidthDemo = () => (
       <li key={name} className="flex items-start gap-3">
         <div className="pb-5">
           <div
-            className="relative shrink-0 text-white"
+            className="relative shrink-0 text-white [--station-name-box:var(--station-name-box-light,currentColor)] dark:[--station-name-box:var(--foreground)]"
             style={{
               width: 160,
               backgroundColor: TFL_BLUE,
-              ...({ [STATION_NAME_BOX_COLOR_VAR]: TFL_BLUE } as React.CSSProperties),
+              ["--station-name-box-light" as string]: TFL_BLUE,
             }}
           >
             <StationName
               name={name}
               layout="auto"
-              maxWidth={160}
+              maxWidth={stationWidthDemoInnerWidth(160)}
               fontSize={LABEL_FONT_SIZE}
               maxLines={2}
               allowAbbreviation
               allowScaleDown
               align="center"
               placeQualifier
-              className="h-auto py-2.5 font-medium text-white"
+              className="h-auto px-2.5 py-2.5 font-medium text-white"
             />
           </div>
         </div>
@@ -184,13 +191,13 @@ export const CopyFindDemo = () => {
     <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
       <div className="flex shrink-0 items-center gap-3" onCopy={handleCopy}>
         <div
-          className="relative flex items-center justify-center py-2.5 text-white"
+          className="relative flex items-center justify-center px-2.5 py-2.5 text-white"
           style={{ width: COPY_FIND_WIDTH, backgroundColor: TFL_BLUE }}
         >
           <StationName
             name={COPY_NAME}
             layout="auto"
-            maxWidth={COPY_FIND_WIDTH}
+            maxWidth={stationWidthDemoInnerWidth(COPY_FIND_WIDTH)}
             fontSize={LABEL_FONT_SIZE}
             maxLines={2}
             allowAbbreviation

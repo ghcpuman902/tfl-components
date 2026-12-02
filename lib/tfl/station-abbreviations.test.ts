@@ -129,7 +129,7 @@ describe("formatStationLabel", () => {
         allowScaleDown: false,
       }
     )
-    assert.ok(result.lines.join(" ").includes("ExCel"))
+    assert.ok(result.lines.join(" ").includes("ExCeL"))
     assert.equal(result.qualifier, undefined)
   })
 })
@@ -173,6 +173,70 @@ describe("abbreviation tiers", () => {
       }).lines.join(" ")
     assert.equal(fit(200), "Ealing Broadway")
     assert.equal(fit(65), "Ealing Bdwy")
+  })
+})
+
+describe("tighter typography forms before shrink", () => {
+  it("adds Liverpool → Lvp after Street → St", () => {
+    assert.deepEqual(stationAbbreviationLadder("London Liverpool Street", 2), [
+      "London Liverpool St",
+      "London Lvp St",
+    ])
+  })
+
+  const measure: Parameters<typeof formatStationLabel>[1] = (text, fontSizePx) => {
+    const at16: Record<string, number> = {
+      "London Liverpool Street": 180,
+      "London": 57,
+      "Liverpool Street": 119,
+      "London Liverpool St": 150,
+      "Liverpool St": 89,
+      "London Lvp St": 100,
+      "London Lvp": 70,
+      "Lvp St": 48,
+      "Lvp": 28,
+      "St": 16,
+    }
+    const width = at16[text] ?? text.length * 16 * 0.55
+    return width * (fontSizePx / 16)
+  }
+
+  const options = {
+    fontSize: 16,
+    maxLines: 2 as const,
+    allowAbbreviation: true,
+    allowScaleDown: true,
+  }
+
+  it("uses Liverpool St at full size when the full name no longer fits", () => {
+    const result = formatStationLabel("London Liverpool Street", measure, {
+      ...options,
+      maxWidth: 100,
+    })
+    assert.equal(result.scale, 1)
+    assert.deepEqual(result.lines, ["London", "Liverpool St"])
+    assert.equal(result.fits, true)
+  })
+
+  it("uses Lvp St at full size before shrinking the type", () => {
+    const result = formatStationLabel("London Liverpool Street", measure, {
+      ...options,
+      maxWidth: 68,
+    })
+    assert.equal(result.scale, 1)
+    assert.ok(result.lines.join(" ").includes("Lvp St"))
+    assert.ok(!result.lines.join(" ").includes("Liverpool St"))
+    assert.equal(result.fits, true)
+  })
+
+  it("shrinks only after the tighter form still does not fit", () => {
+    const result = formatStationLabel("London Liverpool Street", measure, {
+      ...options,
+      maxWidth: 40,
+    })
+    assert.ok(result.scale < 1)
+    assert.ok(result.lines.join(" ").includes("Lvp St"))
+    assert.ok(!result.lines.join(" ").includes("Liverpool St"))
   })
 })
 

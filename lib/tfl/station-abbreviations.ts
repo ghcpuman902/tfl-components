@@ -58,9 +58,14 @@ export const STATION_ABBREVIATION_ENTRIES: readonly StationAbbreviationEntry[] =
      * `FindableText` copy still makes the full phrase findable.
      */
     { full: "Check Front of Train", short: "Check Front", findCompletion: "" },
-    /** Tight tier: room-distance glance rows, after tier 1 fails to fit. */
+    /**
+     * Tight typography forms, used after the conservative set (Street → St)
+     * and before shrinking type. Liverpool → Lvp is a typographic shortening,
+     * not the published station TLA (LIS / LST).
+     */
     { full: "Broadway", short: "Bdwy", findCompletion: "", tier: 2 },
     { full: "Walthamstow", short: "W'stow", findCompletion: "", tier: 2 },
+    { full: "Liverpool", short: "Lvp", findCompletion: "", tier: 2 },
     /** Tightest tier: "Ealing Bdwy via Acton Town" → "Ealing Bdwy". */
     { full: "via", short: "", findCompletion: "", tier: 3, dropsClause: true },
   ] as const
