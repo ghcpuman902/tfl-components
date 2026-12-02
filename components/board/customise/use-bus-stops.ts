@@ -1,5 +1,6 @@
 "use client"
 
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { useEffect, useState } from "react"
 import {
   getBoardBusStopRoutes,
@@ -24,8 +25,10 @@ const seeded = new Map<string, BusStopInfo>()
  * nearby row or pin card): its row draws on the next frame and the server is
  * not asked for it again.
  */
-export const seedBusStop = (info: BusStopInfo) => {
-  if (!info.name || cache.has(info.id)) return
+export const seedBusStop = (raw: BusStopInfo) => {
+  if (!raw.name || cache.has(raw.id)) return
+  // One tidy name everywhere: TfL's 40-character cut never reaches the screen.
+  const info = { ...raw, name: tidyDisplayName(raw.name) }
   seeded.set(info.id, info)
   cache.set(info.id, Promise.resolve(info))
 }
@@ -38,7 +41,7 @@ const readStop = (id: string): Promise<BusStopInfo> => {
     getBoardBusStopRoutes(id),
   ]).then(([label, routes]) => ({
     id,
-    name: label.ok ? label.place.name : id,
+    name: label.ok ? tidyDisplayName(label.place.name) : id,
     letter: label.ok ? label.place.stopLetter : undefined,
     context: label.ok ? label.place.context : undefined,
     routes: routes.ok ? routes.routes : [],

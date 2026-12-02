@@ -331,7 +331,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
 
   const stopOfPoint = (point: ExplorerPoint): BusStopInfo => ({
     id: point.id,
-    name: point.name,
+    name: tidyDisplayName(point.name),
     letter: point.stopLetter,
     context: point.towards ? `towards ${point.towards}` : undefined,
     routes: nearbyRoutes.get(point.id) ?? [],
