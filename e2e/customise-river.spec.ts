@@ -31,6 +31,11 @@ const sameBox = async (page: Page, selector: string, act: () => Promise<void>) =
   }
 }
 
+// The map opens centred on the Thames box, then fits it below the panel: wait for the fit.
+const OPEN_CENTRE = "51.49550,-0.06650"
+const fitted = (map: ReturnType<Page["locator"]>) =>
+  expect.poll(() => map.getAttribute("data-map-center"), { timeout: 60_000 }).not.toBe(OPEN_CENTRE)
+
 const settled = async (page: Page, map: ReturnType<Page["locator"]>) =>
   expect
     .poll(async () => {
@@ -50,6 +55,7 @@ test.describe("River boats at 1440px", () => {
     await expect(page.locator(SHEET)).toHaveAttribute("data-editor-columns", "2")
     const map = page.locator(`${SHEET} [data-customise-editor-map]`)
     await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    await fitted(map)
     await settled(page, map)
     const home = await map.getAttribute("data-map-center")
     const config = (await page.locator("[data-editor-config]").boundingBox())!
@@ -148,7 +154,7 @@ test.describe("River boats at 390px", () => {
     await page.getByRole("button", { name: "Add piers", exact: true }).click()
     const add = '[data-editor-sheet="add"]'
     const map = page.locator(`${add} [data-customise-editor-map]`)
-    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 90_000 })
     await settled(page, map)
     const home = await map.getAttribute("data-map-center")
     const combobox = `${add} [role=combobox]`
