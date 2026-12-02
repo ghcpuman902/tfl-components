@@ -66,6 +66,9 @@ type Box = { west: number; east: number; south: number; north: number }
 /** About 1 km across at London's latitude: the least a result frame shows. */
 export const MIN_RESULT_SPAN = { lon: 0.0145, lat: 0.009 } as const
 
+/** Results further apart than this (about 3 km across, 2.5 km up) count as a wide frame. */
+export const WIDE_FRAME_SPAN = { lon: 0.045, lat: 0.022 } as const
+
 /** Widens a frame around its centre to at least the minimum span (one station is a point). */
 export const withMinimumFrame = (box: Box | null | undefined): Box | undefined => {
   if (!box) return undefined

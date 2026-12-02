@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -36,7 +36,10 @@ import {
   pointsByDistance,
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
-import { withMinimumFrame } from "@/lib/tfl/board-trains-stations"
+import {
+  WIDE_FRAME_SPAN,
+  withMinimumFrame,
+} from "@/lib/tfl/board-trains-stations"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { cn } from "@/lib/utils"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
@@ -102,6 +105,19 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     ? [...basePoints, ...results.filter((point) => !seen.has(point.id))]
     : basePoints
   const chosenIds = new Set(points.filter(isChosen).map((point) => point.id))
+  // A wide frame (results far apart) shows them as the larger, always-named station marks, so they
+  // read among the other stations. A close frame needs no help, and the larger marks' names
+  // would pile up on twin stations (Tower Gateway, Victoria). One Set per result list.
+  const resultKey = (results ?? []).map((point) => point.id).join(",")
+  const resultSpan = results?.length ? lngLatBoundsOfPoints(results) : null
+  const wideFrame =
+    resultSpan != null &&
+    (resultSpan.east - resultSpan.west > WIDE_FRAME_SPAN.lon ||
+      resultSpan.north - resultSpan.south > WIDE_FRAME_SPAN.lat)
+  const resultIds = useMemo(
+    () => (wideFrame && resultKey ? new Set(resultKey.split(",")) : undefined),
+    [wideFrame, resultKey]
+  )
   // One result is a point: give it about a kilometre each way so the streets around it read.
   const resultBounds = results?.length
     ? withMinimumFrame(lngLatBoundsOfPoints(results))
@@ -213,6 +229,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     <CustomiseEditorMap
       points={points}
       selectedIds={chosenIds}
+      emphasisIds={resultIds}
       hoveredId={hoveredId}
       onHoverChange={setHoveredId}
       initialView={boardStopView(api.search.near)}
