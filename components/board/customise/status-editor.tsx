@@ -56,6 +56,9 @@ const NETWORK_BOUNDS = {
   north: 51.72,
 } as const
 const NETWORK_VIEW = { lat: 51.52, lon: -0.13, zoom: 9.4 } as const
+// Map props are effect dependencies: stable values, never fresh literals per render.
+const NO_POINTS: readonly [] = []
+const NARROW_PADDING = 16
 
 /** A mouse on a device that hovers: a tap never lights a row (same guard as Buses). */
 const pointsWithHover = (event: { pointerType: string }) =>
@@ -183,6 +186,20 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const segments = useNetworkSegments()
   const on = statusOnBoard(api)
   const chosen = new Set(on)
+  // In the two-column modal the line list holds the top of the map (60% at most).
+  const slotHeight = mapSlot?.clientHeight ?? 0
+  const fitPadding = useMemo(
+    () =>
+      slotHeight
+        ? {
+            top: Math.round(slotHeight * 0.6) + 24,
+            right: 32,
+            bottom: 32,
+            left: 32,
+          }
+        : NARROW_PADDING,
+    [slotHeight]
+  )
   const routeLines = useStatusRouteLines(segments, on.join(","), hoveredId, dark)
   const shown = all ? on : on.slice(0, STATUS_FIRST)
   const hidden = api.statusOnlyThese
@@ -245,22 +262,13 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   )
   const editorMap = (
     <CustomiseEditorMap
-      points={[]}
+      points={NO_POINTS}
       // No pins here: a line is chosen from the list, or by clicking it on the map.
       onSelect={() => undefined}
       initialView={NETWORK_VIEW}
       fitBounds={NETWORK_BOUNDS}
       // In the two-column modal the line list holds the top of the map (60% at most).
-      fitPadding={
-        mapSlot
-          ? {
-              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
-              right: 32,
-              bottom: 32,
-              left: 32,
-            }
-          : 16
-      }
+      fitPadding={fitPadding}
       routeLines={routeLines}
       onRouteLineHover={setHoveredId}
       onRouteLineSelect={setPreviewId}
