@@ -34,4 +34,39 @@ test.describe("Buses stop names", () => {
     // Chosen rows carry their name at once (from the map and the list), not a bare ✕.
     await expect(config.locator("[data-stop-skeleton]")).toHaveCount(0, { timeout: 15_000 })
   })
+
+  test("TfL's 40-character cut never shows: a stubbed long name is tidied in the nearby list and the card", async ({ page }) => {
+    const cut = "Oxford Circus Station  / Great Titchfiel"
+    expect(cut.length).toBe(40)
+    let stubbed = 0
+    // The nearby-stops server action answers with every stop named as TfL cuts it.
+    await page.route("**/board**", async (route) => {
+      const request = route.request()
+      if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback()
+      const response = await route.fetch()
+      const body = await response.text()
+      if (!body.includes('"stops":[')) return route.fulfill({ response, body })
+      stubbed += 1
+      await route.fulfill({
+        response,
+        body: body.replace(/("stops":\[[\s\S]*)/, (rest) => rest.replace(/"name":"[^"]*"/g, `"name":"${cut}"`)),
+      })
+    })
+    await openBuses(page)
+    const nearby = page.locator("[data-nearby-list] li")
+    await expect(nearby.first()).toBeVisible({ timeout: 30_000 })
+    expect(stubbed).toBeGreaterThan(0)
+    const names = await nearby.evaluateAll((items) =>
+      items.map((item) => (item.querySelector("span.text-lg > span")?.textContent ?? "").trim())
+    )
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of names) {
+      expect(name).toBe("Oxford Circus Station")
+      expect(name).not.toContain("Titchfiel")
+    }
+    // The pin card for a listed stop shows the same tidy name.
+    await nearby.first().click()
+    await expect(page.locator("[data-editor-config]")).not.toContainText("Titchfiel")
+    await page.unrouteAll({ behavior: "ignoreErrors" })
+  })
 })

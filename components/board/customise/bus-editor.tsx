@@ -109,9 +109,11 @@ const StopBody = ({
             />
           ) : null}
         </span>
-        <span className="block text-sm text-pretty text-muted-foreground">
-          {stop?.context ?? " "}
-        </span>
+        {stop.context ? (
+          <span className="block text-sm text-pretty text-muted-foreground">
+            {stop.context}
+          </span>
+        ) : null}
         {noLiveTimes ? (
           <span className="block text-sm text-muted-foreground">
             No live times
@@ -374,8 +376,37 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     ),
   })
 
+  // Waiting on the server: square placeholder rows of the final height, so the panel is never empty
+  // and nothing jumps when the stops arrive.
+  const skeletonRows = (count: number) => (
+    <ul className="border-y border-border" aria-hidden>
+      {Array.from({ length: count }, (_, at) => (
+        <StopRow
+          key={at}
+          id={`loading-${at}`}
+          stop={undefined}
+          hovered={false}
+          onHoverChange={() => undefined}
+        />
+      ))}
+    </ul>
+  )
   const nearbyStopsList =
-    nearbyStops.length > 0 ? (
+    nearbyStops.length === 0 && !nearbyReady ? (
+      <section
+        aria-label="Nearby stops"
+        data-nearby-loading
+        className={
+          discoverySheet
+            ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            : discoveryWide
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              : "space-y-1"
+        }
+      >
+        {skeletonRows(4)}
+      </section>
+    ) : nearbyStops.length > 0 ? (
         <section aria-label="Nearby stops" data-nearby-list
           className={
             discoverySheet
@@ -551,6 +582,8 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           </ul>
         ) : api.busStopsCustom ? (
           <p className="text-sm text-muted-foreground">No bus stop yet.</p>
+        ) : api.panelTarget("bus") === "loading" ? (
+          skeletonRows(2)
         ) : null}
       </section>
       {shown.map((stop) =>
