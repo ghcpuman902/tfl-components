@@ -54,12 +54,15 @@ export const formatStationName = (name: string): string => {
   // Heathrow Terminals 2 & 3 → 2&3 (no spaces around &)
   next = next.replace(/(\d+)\s*&\s*(\d+)/g, "$1&$2")
 
+  // Official brand spelling. TfL StopPoint / sequence data uses "ExCel".
+  next = next.replace(/\bExCel\b/g, "ExCeL")
+
   return next.replace(/\s+/g, " ").trim()
 }
 
 /**
  * Attraction / destination pointers such as Cutty Sark (for Maritime Greenwich)
- * and Custom House (for ExCel). These do not fit a two-line name box — the
+ * and Custom House (for ExCeL). These do not fit a two-line name box — the
  * core name stays in the box; the bracket is painted outside at half size.
  * Place-name parens (Olympia, London, Berks) are not this pattern.
  */

@@ -57,7 +57,7 @@ export type StationNameProps = {
   fontSize?: number
   maxLines?: 1 | 2
   allowAbbreviation?: boolean
-  /** Deepest abbreviation tier `layout="auto"` may use (default 1). */
+  /** Deepest abbreviation tier `layout="auto"` may use (default 2). */
   abbreviationTier?: StationAbbreviationTier
   /**
    * Fit in a layout effect when fonts are already loaded, so the first
@@ -265,7 +265,7 @@ export const StationName = ({
   fontSize: fontSizeProp,
   maxLines = 2,
   allowAbbreviation = false,
-  abbreviationTier = 1,
+  abbreviationTier = 2,
   fitBeforePaint = false,
   allowScaleDown = true,
   minScale,

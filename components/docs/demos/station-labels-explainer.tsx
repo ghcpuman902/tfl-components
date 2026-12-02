@@ -45,16 +45,18 @@ const ARRIVALS_ROW_RULE =
 export const StationWidthDemo = () => (
   <ul className="flex flex-col gap-6">
     {WIDTH_STEPS.map((width) => (
-      <li key={width} className="flex items-center gap-3">
+      <li
+        key={width}
+        className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto] items-center gap-3"
+      >
         <div
-          className="relative flex shrink-0 items-center justify-center px-2.5 py-2.5 text-white"
+          className="relative flex min-w-0 max-w-full items-center justify-center px-2.5 py-2.5 text-white"
           style={{ width, backgroundColor: TFL_BLUE }}
           data-station-width-box={width}
         >
           <StationName
             name={WIDTH_DEMO_NAME}
             layout="auto"
-            maxWidth={stationWidthDemoInnerWidth(width)}
             fontSize={LABEL_FONT_SIZE}
             maxLines={2}
             allowAbbreviation
@@ -63,7 +65,10 @@ export const StationWidthDemo = () => (
             className="font-medium text-white"
           />
         </div>
-        <span className="text-xs text-muted-foreground tabular-nums">
+        <span
+          className="shrink-0 text-xs text-muted-foreground tabular-nums"
+          data-station-width-label={width}
+        >
           {width}px
         </span>
       </li>

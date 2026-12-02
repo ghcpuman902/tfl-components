@@ -19,8 +19,15 @@ describe("splitStationPlaceQualifier", () => {
       splitStationPlaceQualifier("Custom House (for ExCel)"),
       {
         core: "Custom House",
-        qualifier: "(for ExCel)",
+        qualifier: "(for ExCeL)",
       }
+    )
+  })
+
+  it("normalises TfL's ExCel spelling to the official ExCeL brand", () => {
+    assert.equal(
+      formatStationName("Custom House (for ExCel)"),
+      "Custom House (for ExCeL)"
     )
   })
 

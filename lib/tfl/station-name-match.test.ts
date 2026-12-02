@@ -111,7 +111,7 @@ describe("stationNameMatchesQuery", () => {
     has("harrow on the hill", "Harrow-on-the-Hill")
     has("bromley by bow", "Bromley-by-Bow")
     has("elephant and castle", "Elephant & Castle")
-    has("excel", "Custom House (for ExCel)")
+    has("excel", "Custom House (for ExCeL)")
   })
 
   it("returns every station for an empty or punctuation-only query", () => {

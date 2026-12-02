@@ -2,13 +2,14 @@ import { expect, test, type Page } from "@playwright/test"
 
 test.use({ viewport: { width: 390, height: 844 } })
 
-const SHORT_LINE = "Liverpool St"
+const TIER1_LINE = "Liverpool St"
+const TIGHT_LINE = "Lvp St"
 const FULL_LINE = "Liverpool Street"
 
 const visiblePaint = async (page: Page, width: number) =>
   page.locator(`#width [data-station-width-box="${width}"]`).evaluate((box) => {
     const paint = box.querySelector("[aria-hidden='true']")
-    if (!paint) return { text: "", lines: [] as string[], overflowX: 0, minInset: 0 }
+    if (!paint) return { text: "", lines: [] as string[], overflowX: 0, minInset: 0, ellipsis: "", fontSize: 0 }
     const boxRect = box.getBoundingClientRect()
     const lineSpans = [...paint.querySelectorAll(":scope > span.whitespace-nowrap, :scope span.whitespace-nowrap")]
     const unique = lineSpans.length
@@ -45,12 +46,17 @@ const visiblePaint = async (page: Page, width: number) =>
       r.left - boxRect.left,
       boxRect.right - r.right,
     ])
+    const sized = unique.length ? unique : []
+    const fontSize = sized.length
+      ? Number.parseFloat(getComputedStyle(sized[0]).fontSize)
+      : 0
     return {
       text: lines.join("\n"),
       lines,
       overflowX: box.scrollWidth - box.clientWidth,
       minInset: insets.length ? Math.min(...insets) : 0,
       ellipsis: getComputedStyle(paint).textOverflow,
+      fontSize,
     }
   })
 
@@ -68,13 +74,18 @@ const openSection = async (page: Page, theme: "light" | "dark") => {
   await page.locator("#width").scrollIntoViewIfNeeded()
 }
 
-test("88 and 120 px boxes use the short form with horizontal clearance, light and dark", async ({
+test("88 and 120 px boxes use typography short forms at full size with clearance", async ({
   page,
 }) => {
   for (const theme of ["light", "dark"] as const) {
     await openSection(page, theme)
 
-    for (const width of [88, 120]) {
+    const expected = {
+      120: TIER1_LINE,
+      88: TIGHT_LINE,
+    } as const
+
+    for (const width of [88, 120] as const) {
       const box = page.locator(`#width [data-station-width-box="${width}"]`)
       await expect(box).toBeVisible()
 
@@ -82,11 +93,22 @@ test("88 and 120 px boxes use the short form with horizontal clearance, light an
         .poll(async () => (await visiblePaint(page, width)).text, {
           timeout: 8_000,
         })
-        .toContain(SHORT_LINE)
+        .toContain(expected[width])
 
       const paint = await visiblePaint(page, width)
-      expect(paint.lines.join(" "), `${theme} ${width}px lines`).not.toContain(
-        FULL_LINE
+      const joined = paint.lines.join(" ")
+      expect(joined, `${theme} ${width}px lines`).not.toContain(FULL_LINE)
+      if (width === 88) {
+        expect(joined, `${theme} 88px still on Liverpool St`).not.toContain(
+          TIER1_LINE
+        )
+      }
+      if (width === 120) {
+        expect(joined, `${theme} 120px jumped to Lvp`).not.toContain(TIGHT_LINE)
+      }
+      expect(paint.fontSize, `${theme} ${width}px should not shrink`).toBeCloseTo(
+        16,
+        0
       )
       expect(paint.overflowX, `${theme} ${width}px overflow`).toBeLessThanOrEqual(
         0.5
@@ -98,6 +120,28 @@ test("88 and 120 px boxes use the short form with horizontal clearance, light an
       )
     }
   }
+})
+
+test("the 320px width label stays fully visible at a 390 px screen", async ({
+  page,
+}) => {
+  await openSection(page, "light")
+  const label = page.locator('#width [data-station-width-label="320"]')
+  await expect(label).toBeVisible()
+  await expect(label).toHaveText("320px")
+  const box = await label.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return {
+      text: el.textContent,
+      left: r.left,
+      right: r.right,
+      overflow: el.scrollWidth - el.clientWidth,
+    }
+  })
+  expect(box.text).toBe("320px")
+  expect(box.left).toBeGreaterThanOrEqual(0)
+  expect(box.right).toBeLessThanOrEqual(390)
+  expect(box.overflow).toBeLessThanOrEqual(0.5)
 })
 
 test("qualifier captions stay TfL blue in light mode and use the foreground token in dark mode", async ({
@@ -116,7 +160,7 @@ test("qualifier captions stay TfL blue in light mode and use the foreground toke
     }, label)
 
   await openSection(page, "light")
-  for (const label of ["(for Maritime Greenwich)", "(for ExCel)"]) {
+  for (const label of ["(for Maritime Greenwich)", "(for ExCeL)"]) {
     const color = await colourOf(label)
     expect(color, `light ${label}`).toBe("rgb(0, 25, 168)")
   }
@@ -131,7 +175,7 @@ test("qualifier captions stay TfL blue in light mode and use the foreground toke
     probe.remove()
     return color
   })
-  for (const label of ["(for Maritime Greenwich)", "(for ExCel)"]) {
+  for (const label of ["(for Maritime Greenwich)", "(for ExCeL)"]) {
     const color = await colourOf(label)
     expect(color, `dark ${label} (fg ${fg} / ${fgRgb})`).toBe(fgRgb)
   }
