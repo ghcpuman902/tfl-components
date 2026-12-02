@@ -55,7 +55,6 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
   // While typing, the listed stations are pins too and the map frames them.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
-  const [searched, setSearched] = useState(false)
 
   /** The id the Board knows for a catalogue station (its own, else a member's). */
   const boardId = (point: { id: string; aliasIds?: readonly string[] }) => {
@@ -101,10 +100,14 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     : basePoints
   const chosenIds = new Set(points.filter(isChosen).map((point) => point.id))
   const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
-  // After a clear, back to the stations it showed before.
-  const homeBounds = searched
-    ? lngLatBoundsOfPoints([...chosenPoints, ...nearPoints])
-    : undefined
+  // At rest, and again after a clear: the chosen stations and the nearest ones (every station is drawn).
+  // Taken once when the stations first load, so choosing or removing one never moves the camera.
+  const [homeBounds, setHomeBounds] = useState<
+    ReturnType<typeof lngLatBoundsOfPoints>
+  >(null)
+  if (homeBounds == null && chosenPoints.length + nearPoints.length > 0) {
+    setHomeBounds(lngLatBoundsOfPoints([...chosenPoints, ...nearPoints]))
+  }
   const nearbyStations = pointsByDistance(nearPoints, origin).slice(
     0,
     NEARBY_STATIONS
@@ -258,10 +261,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}
-      onResultPoints={(found) => {
-        setResults(found)
-        if (found?.length) setSearched(true)
-      }}
+      onResultPoints={setResults}
     />
   )
   return (
