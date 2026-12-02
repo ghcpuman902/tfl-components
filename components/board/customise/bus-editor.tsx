@@ -1,6 +1,10 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import {
+  EditorDiscovery,
+  useEditorMapSlot,
+} from "@/components/board/customise/editor-sheet"
 import { XIcon } from "lucide-react"
 import {
   CustomiseEditorMap,
@@ -224,6 +228,9 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     [chosenKey]
   )
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  // Two-column modal: search and nearby rows float over the map on the right.
+  const discoveryWide = useEditorMapSlot() != null
+  const [searching, setSearching] = useState(false)
   const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest stops, in place.
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
@@ -282,9 +289,30 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     ),
   })
 
+  const nearbyStopsList =
+    nearbyStops.length > 0 ? (
+        <section aria-label="Nearby stops" data-nearby-list
+          className={discoveryWide ? "min-h-0 overflow-y-auto overscroll-contain px-4" : "space-y-1"}>
+          <ul className="border-y border-border">
+            {nearbyStops.map((point) => (
+              <StopRow
+                key={point.id}
+                id={point.id}
+                stop={stopOfPoint(point)}
+                noLiveTimes={noLiveTimes.has(point.id)}
+                chosen={chosenIds.has(point.id)}
+                onToggle={() => api.toggleBusStop(point.id)}
+                hovered={hoveredId === point.id}
+                onHoverChange={hoverRow(point.id)}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null
   return (
     <>
-      <div className="-mt-4">
+      {discoveryWide ? (
+        <EditorDiscovery>
         <EditorSearch
           api={api}
           mode="bus"
@@ -295,8 +323,26 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
               api.setBusStops([...ids, hit.id])
           }}
           onLocate={setLocated}
+          onOpenChange={setSearching}
         />
-      </div>
+          {searching ? null : nearbyStopsList}
+        </EditorDiscovery>
+      ) : (
+        <div className="-mt-4">
+        <EditorSearch
+          api={api}
+          mode="bus"
+          placeholder="Add a bus stop"
+          chosenIds={ids}
+          onSelect={(hit) => {
+            if (hit.kind === "bus" && !ids.includes(hit.id))
+              api.setBusStops([...ids, hit.id])
+          }}
+          onLocate={setLocated}
+          onOpenChange={setSearching}
+        />
+        </div>
+      )}
       <CustomiseEditorMap
         points={points}
         selectedIds={chosenIds}
@@ -329,24 +375,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           ) : null
         }
       />
-      {nearbyStops.length > 0 ? (
-        <section aria-label="Nearby stops" data-nearby-list className="space-y-1">
-          <ul className="border-y border-border">
-            {nearbyStops.map((point) => (
-              <StopRow
-                key={point.id}
-                id={point.id}
-                stop={stopOfPoint(point)}
-                noLiveTimes={noLiveTimes.has(point.id)}
-                chosen={chosenIds.has(point.id)}
-                onToggle={() => api.toggleBusStop(point.id)}
-                hovered={hoveredId === point.id}
-                onHoverChange={hoverRow(point.id)}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      {discoveryWide ? null : nearbyStopsList}
       <section aria-labelledby="customise-bus-stops" className="space-y-1">
         <div className="flex items-center justify-between gap-3">
           <SectionHeading id="customise-bus-stops">Stops</SectionHeading>

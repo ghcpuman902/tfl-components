@@ -1,6 +1,10 @@
 "use client"
 
 import { useCallback, useMemo, useState, type ReactNode } from "react"
+import {
+  EditorDiscovery,
+  useEditorMapSlot,
+} from "@/components/board/customise/editor-sheet"
 import { Search, Undo2Icon } from "lucide-react"
 import {
   CustomiseEditorMap,
@@ -73,6 +77,7 @@ export const EditorSearch = ({
   onSelectDock,
   restingValue,
   onLocate,
+  onOpenChange,
 }: {
   api: CustomiseController
   mode: SearchMode
@@ -82,8 +87,12 @@ export const EditorSearch = ({
   onSelectDock?: (dock: ExplorerPoint) => void
   restingValue?: string
   onLocate?: (at: { lat: number; lon: number }) => void
+  onOpenChange?: (open: boolean) => void
 }) => (
   <PlaceSearch
+    // Inside the two-column modal the open view stays in the discovery column.
+    contained={useEditorMapSlot() != null}
+    onOpenChange={onOpenChange}
     stations={api.search.stations}
     hubStationIds={api.search.hubStationIds}
     anchor={api.search.near}
@@ -193,6 +202,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
   const { docks, ready: docksReady } = useCycleDocks(ids)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  // Two-column modal: search and nearby rows float over the map on the right.
+  const discoveryWide = useEditorMapSlot() != null
+  const [searching, setSearching] = useState(false)
   const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest docks, in place.
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
@@ -238,9 +250,32 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       ),
     }
   }
+  const nearbyDocksList =
+    nearbyDocks.length > 0 ? (
+        <section aria-label="Nearby docks" data-nearby-list
+          className={discoveryWide ? "min-h-0 overflow-y-auto overscroll-contain px-4" : "space-y-1"}>
+          <ul>
+            {nearbyDocks.map((dock) => (
+              <SearchResultRow
+                key={dock.id}
+                name={tidyDisplayName(dock.name)}
+                detail={dockCounts(dock)}
+                onSelect={() => api.toggleCycleDock(dock.id)}
+                pressed={chosen.has(dock.id)}
+                end={<ChosenMark chosen={chosen.has(dock.id)} />}
+                hovered={hoveredId === dock.id}
+                onHoverChange={(hovered) =>
+                  setHoveredId(hovered ? dock.id : null)
+                }
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null
   return (
     <>
-      <div className="-mt-4">
+      {discoveryWide ? (
+        <EditorDiscovery>
         <EditorSearch
           api={api}
           mode="cycle"
@@ -250,8 +285,25 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
             if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
           }}
           onLocate={setLocated}
+          onOpenChange={setSearching}
         />
-      </div>
+          {searching ? null : nearbyDocksList}
+        </EditorDiscovery>
+      ) : (
+        <div className="-mt-4">
+        <EditorSearch
+          api={api}
+          mode="cycle"
+          placeholder="Add a dock"
+          chosenIds={ids.map(formatBikePointId)}
+          onSelectDock={(dock) => {
+            if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
+          }}
+          onLocate={setLocated}
+          onOpenChange={setSearching}
+        />
+        </div>
+      )}
       <CustomiseEditorMap
         points={points}
         selectedIds={chosen}
@@ -289,26 +341,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           ) : null
         }
       />
-      {nearbyDocks.length > 0 ? (
-        <section aria-label="Nearby docks" data-nearby-list className="space-y-1">
-          <ul>
-            {nearbyDocks.map((dock) => (
-              <SearchResultRow
-                key={dock.id}
-                name={tidyDisplayName(dock.name)}
-                detail={dockCounts(dock)}
-                onSelect={() => api.toggleCycleDock(dock.id)}
-                pressed={chosen.has(dock.id)}
-                end={<ChosenMark chosen={chosen.has(dock.id)} />}
-                hovered={hoveredId === dock.id}
-                onHoverChange={(hovered) =>
-                  setHoveredId(hovered ? dock.id : null)
-                }
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      {discoveryWide ? null : nearbyDocksList}
       {ids.length > 0 ? (
         <section aria-labelledby="customise-cycle-docks" className="space-y-1">
           <SectionHeading id="customise-cycle-docks">

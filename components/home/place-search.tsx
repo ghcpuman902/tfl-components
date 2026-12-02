@@ -454,6 +454,12 @@ export type PlaceSearchProps = {
   aside?: ReactNode
   onOpenChange?: (open: boolean) => void
   /**
+   * Customise discovery on a wide screen: the open view stays inside its
+   * container (the right column over the editor's own map) instead of
+   * covering the page. No second map; the results list is the one scroller.
+   */
+  contained?: boolean
+  /**
    * Bus or dock editor: "Near me" hands your position to the editor (its own
    * map flies there) instead of opening the search view over the page.
    */
@@ -483,6 +489,7 @@ export const PlaceSearch = ({
   aside,
   onOpenChange,
   onLocate,
+  contained = false,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -1015,16 +1022,21 @@ export const PlaceSearch = ({
       {/* Open: covers only the main area under the header; the nav stays visible and on top. */}
       <div
         className={
-          open
-            ? "fixed inset-x-0 top-(--site-header-height) bottom-0 flex justify-center bg-background"
-            : undefined
+          contained
+            ? "flex min-h-0 flex-col"
+            : open
+              ? "fixed inset-x-0 top-(--site-header-height) bottom-0 flex justify-center bg-background"
+              : undefined
         }
       >
         <div
-          className={cn("flex w-full flex-col", open && "h-full max-w-3xl min-w-0")}
-          style={open ? { paddingTop: openTop } : undefined}
+          className={cn(
+            "flex w-full flex-col",
+            contained ? "min-h-0" : open && "h-full max-w-3xl min-w-0"
+          )}
+          style={open && !contained ? { paddingTop: openTop } : undefined}
         >
-          <div className={cn(open && "shrink-0 px-4 sm:px-8")}>
+          <div className={cn(contained ? "shrink-0 px-4" : open && "shrink-0 px-4 sm:px-8")}>
             {/* Square hairline underline, no fill: the approved A5 field (the DROP SQUARE exception). */}
             <div
               ref={fieldRef}
@@ -1122,6 +1134,7 @@ export const PlaceSearch = ({
           </div>
           {open ? (
             <>
+              {contained ? null : (
               <div data-search-map className="relative min-h-0 flex-1">
                 <SearchMap
                   points={points}
@@ -1177,15 +1190,18 @@ export const PlaceSearch = ({
                   className="min-h-0 rounded-none border-0"
                 />
               </div>
+              )}
               <div
                 id={listId}
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
-                className="shrink-0"
+                data-search-results={contained ? "contained" : undefined}
+                className={contained ? "min-h-0 overflow-y-auto overscroll-contain" : "shrink-0"}
               >
                 <div
                   className={cn(
-                    "flex min-h-16 items-center gap-3 px-4 py-2 sm:px-8",
+                    "flex min-h-16 items-center gap-3 px-4 py-2",
+                    !contained && "sm:px-8",
                     head && "cursor-pointer bg-muted"
                   )}
                   {...(head ? optionProps(head.option, 0) : { role: "presentation" })}
@@ -1196,8 +1212,8 @@ export const PlaceSearch = ({
                 <ul
                   role="group"
                   aria-label="More results"
-                  className="overflow-y-auto overscroll-contain px-4 sm:px-8"
-                  style={{ height: keyboardPx }}
+                  className={contained ? "px-4" : "overflow-y-auto overscroll-contain px-4 sm:px-8"}
+                  style={contained ? undefined : { height: keyboardPx }}
                 >
                   {entries.map((entry, at) =>
                     at === 0 && head ? null : (
@@ -1258,7 +1274,7 @@ export const PlaceSearch = ({
         ) : null}
       </div>
       {/* Holds the field's place in the page while the field sits in the open view. */}
-      {open ? <div aria-hidden className="h-[4.5rem] sm:h-[5.5rem]" /> : null}
+      {open && !contained ? <div aria-hidden className="h-[4.5rem] sm:h-[5.5rem]" /> : null}
     </div>
   )
 }

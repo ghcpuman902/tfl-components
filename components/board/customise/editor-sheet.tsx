@@ -9,15 +9,40 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
+import { createPortal } from "react-dom"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
 
 /**
- * On a wide screen, the left half of the editor modal: an editor's map is
- * portalled here so it fills the modal's height beside the list.
+ * On a wide screen, the right half of the editor modal (discovery): an
+ * editor's map is portalled here so it fills the modal's height beside the
+ * config column, with the search field floating over it.
  */
 const MapSlotContext = createContext<HTMLElement | null>(null)
 export const useEditorMapSlot = () => useContext(MapSlotContext)
+
+/**
+ * Discovery over the map on a wide screen: the search field pinned at the top
+ * of the right column, results growing down under it (never over the config
+ * column). Without the two-column modal it renders in place.
+ */
+export const EditorDiscovery = ({ children }: { children: ReactNode }) => {
+  const slot = useEditorMapSlot()
+  if (!slot) return <>{children}</>
+  return createPortal(
+    <div
+      data-editor-discovery
+      // Clear of the map's zoom buttons on the right.
+      className="pointer-events-none absolute top-4 right-14 bottom-4 left-4 z-10 flex flex-col"
+    >
+      {/* The search's own root lays out as a column too, so its results list can scroll. */}
+      <div className="pointer-events-auto flex max-h-[60%] min-h-0 flex-col border border-border bg-background [&>div]:flex [&>div]:min-h-0 [&>div]:flex-col">
+        {children}
+      </div>
+    </div>,
+    slot
+  )
+}
 
 const useMediaQuery = (query: string) =>
   useSyncExternalStore(
@@ -61,8 +86,9 @@ const useBackCloses = (open: boolean, onClose: () => void) => {
  * A part's editor over the page. Changes apply as they are made, so every way
  * out keeps them: Done, Esc, Back, a click or tap outside, or a swipe down.
  * From md up it is a centred modal with a very light scrim and no blur; from
- * 1024 px it splits in two, the map on the left at full height. On a phone it
- * is the bottom sheet.
+ * 1024 px it splits in two: config on the left (it stays put while you
+ * search), discovery on the right (the map at full height, search over it).
+ * On a phone it is the bottom sheet.
  */
 export const EditorSheet = ({
   open,
@@ -112,15 +138,9 @@ export const EditorSheet = ({
               : "max-w-[min(880px,100%)] flex-col"
           )}
         >
-          {wide ? (
-            <div
-              ref={setMapSlot}
-              data-editor-map-slot
-              className="relative h-full w-1/2 shrink-0 border-r border-border"
-            />
-          ) : null}
           <MapSlotContext.Provider value={wide ? mapSlot : null}>
             <div
+              data-editor-config
               className={cn(
                 "min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6",
                 wide && "h-full"
@@ -129,6 +149,13 @@ export const EditorSheet = ({
               {children}
             </div>
           </MapSlotContext.Provider>
+          {wide ? (
+            <div
+              ref={setMapSlot}
+              data-editor-map-slot
+              className="relative h-full w-1/2 shrink-0 border-l border-border"
+            />
+          ) : null}
         </div>
       </div>
     )

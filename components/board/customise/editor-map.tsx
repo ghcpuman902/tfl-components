@@ -99,7 +99,8 @@ export const CustomiseEditorMap = ({
     if (box)
       setShown((last) => ({ box, key: (last?.key ?? 0) + 1, over: asked }))
   }
-  // In the two-column modal the map fills the left half at full height.
+  // In the two-column modal the map fills the right half at full height,
+  // under the search panel; the pin card stays below that panel.
   const slot = useEditorMapSlot()
   const height = slot
     ? "h-full min-h-0"
@@ -109,7 +110,9 @@ export const CustomiseEditorMap = ({
       data-customise-editor-map
       data-map-center={center}
       className={cn(
-        slot ? "h-full" : "h-[40svh] md:h-[min(52dvh,520px)]",
+        slot
+          ? "h-full [&_[data-pin-preview]]:max-h-[34%]"
+          : "h-[40svh] md:h-[min(52dvh,520px)]",
         "relative w-full overflow-hidden rounded-none [&>div]:rounded-none"
       )}
     >
@@ -134,7 +137,11 @@ export const CustomiseEditorMap = ({
           variant="outline"
           size="lg"
           data-outside-note
-          className="absolute top-3 left-3 z-10 min-h-11 dark:bg-background"
+          className={cn(
+            "absolute left-3 z-10 min-h-11 dark:bg-background",
+            // The search panel holds the top of the map in the two-column modal.
+            slot ? "bottom-3" : "top-3"
+          )}
           onClick={showAll}
         >
           {outside.length} more selected outside the map

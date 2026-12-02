@@ -8,19 +8,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { BoardAdvancedConfig } from "@/components/board/board-config-form"
-import { BoardModeRoundel } from "@/components/board/board-mode-roundel"
-import {
-  BoardExtraStatusLineEditor,
-  BoardServingLineEditor,
-} from "@/components/board/board-status-line-editor"
 import { BoardPreview } from "@/components/board/board-preview"
 import {
   BoardBuilderOverrides,
   BoardPreviewModePills,
 } from "@/components/board/board-preview-mode"
 import { BoardShareCard } from "@/components/board/board-share-card"
-import { BoardStationSearch } from "@/components/board/board-station-search"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
 import { EditorSheet } from "@/components/board/customise/editor-sheet"
 import type {
@@ -29,7 +22,6 @@ import type {
 } from "@/components/board/customise/types"
 import { CustomiseVariantR } from "@/components/board/customise/variant-r"
 import { CUSTOMISE_PANEL_LABEL } from "@/lib/tfl/board-customise"
-import { TflApiKeyField } from "@/components/tfl-api-key-field"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { Button } from "@/components/ui/button"
 import {
@@ -51,7 +43,6 @@ import {
   draftForStationPick,
   draftWithLayout,
   followStationStatusLines,
-  layoutSettingsAsOverrides,
   nearbyModesForLayout,
   panelHasTarget,
   panelShown,
@@ -62,7 +53,6 @@ import {
   setPanelOn as layoutSetPanelOn,
   statusStationPending,
   toggleSoloPanel,
-  touchesLayoutSettings,
   undoStationStatusLines,
   withStatusOrder,
   withoutLayoutSettings,
@@ -114,14 +104,11 @@ import {
   type LocateFailure,
 } from "@/lib/tfl/board-locate"
 import {
-  boardSlotsInclude,
   formatBikePointId,
-  resolveBoardSlots,
   type BoardPanelKind,
 } from "@/lib/tfl/board-panels"
 import {
   BOARD_STATUS_CORE_LINE_IDS,
-  type BoardSettingId,
 } from "@/lib/tfl/board-settings"
 import {
   completeBoardStage,
@@ -136,26 +123,20 @@ import {
   statusLineOrderFromDraft,
   BOARD_SETUP_DRAFT_STORAGE_KEY,
   BOARD_SETUP_DRAFT_V1_STORAGE_KEY,
-  type BoardNearbyMode,
   type BoardScreenProfile,
   type BoardSetupDraft,
   type BoardCustomiseLayout,
   type BoardSetupStage,
 } from "@/lib/tfl/board-setup-state"
 import {
-  BOARD_VIEW_PATH,
   DEFAULT_BOARD_CONFIG,
   buildBoardHref,
-  describeBoardHrefSegments,
   hashHasBoardConfig,
   parseBoardConfig,
   type BoardConfig,
-  type BoardSlotsConfig,
 } from "@/lib/tfl/board-url-state"
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
-import { LINE_ORDER } from "tfl-ts"
-import { getLineNameTiers } from "@/lib/tfl/line-names"
 import { cn } from "@/lib/utils"
 
 const subscribe = () => () => undefined
@@ -189,30 +170,6 @@ const readDraft = (): BoardSetupDraft | null =>
     readStored(BOARD_SETUP_DRAFT_V1_STORAGE_KEY)
   )
 
-const formSettingsFromConfig = (config: BoardConfig): BoardSettingId[] => {
-  const resolved = resolveBoardSlots(config.slots.p1, config.slots.p2)
-  const ids = new Set<BoardSettingId>(["behaviour", "view"])
-  if (boardSlotsInclude(resolved, "rail")) {
-    ids.add("stop")
-    ids.add("arrivalsLines")
-    ids.add("arrivalsRows")
-  }
-  if (boardSlotsInclude(resolved, "bus")) {
-    ids.add("busStop")
-    ids.add("busRoutes")
-    ids.add("busRows")
-  }
-  if (boardSlotsInclude(resolved, "river")) {
-    ids.add("riverStop")
-    ids.add("riverRows")
-  }
-  if (boardSlotsInclude(resolved, "cycle")) {
-    ids.add("cycleDocks")
-    ids.add("cycleSurface")
-    ids.add("cycleTiles")
-  }
-  return [...ids]
-}
 
 const extraStatusLineIdsForServing = (servingIds: readonly string[]) =>
   BOARD_STATUS_CORE_LINE_IDS.filter((id) => !servingIds.includes(id))
@@ -303,27 +260,7 @@ const mergeBoardConfig = (
   status: { ...base.status, ...extra.status },
 })
 
-const nearbyModesFromSlots = (slots: BoardSlotsConfig): BoardNearbyMode[] => {
-  const resolved = resolveBoardSlots(slots.p1, slots.p2)
-  const modes: BoardNearbyMode[] = []
-  if (boardSlotsInclude(resolved, "bus")) modes.push("bus")
-  if (boardSlotsInclude(resolved, "river")) modes.push("river")
-  if (boardSlotsInclude(resolved, "cycle")) modes.push("cycle")
-  return modes
-}
 
-const mergePartialBoardConfig = (
-  current: Partial<BoardConfig>,
-  next: Partial<BoardConfig>
-): Partial<BoardConfig> => ({
-  ...current,
-  ...next,
-  arrivals: { ...current.arrivals, ...next.arrivals },
-  bus: { ...current.bus, ...next.bus },
-  river: { ...current.river, ...next.river },
-  cycle: { ...current.cycle, ...next.cycle },
-  status: { ...current.status, ...next.status },
-})
 
 type BoardStagedBuilderProps = {
   stationLines: BoardStationLinesIndex
@@ -499,7 +436,6 @@ export const BoardStagedBuilder = ({
   const servingLines = lookupBoardStationLines(stationLines, config.stop) ?? []
   const lineGroups = lookupBoardStationLineGroups(config.stop)
   const autoStopName = lookupBoardStationName(stationNames, config.stop)
-  const formSettings = useMemo(() => formSettingsFromConfig(config), [config])
   const origin = useSyncExternalStore(subscribe, getOrigin, getServerOrigin)
 
   const forUrl = useMemo(
@@ -511,14 +447,8 @@ export const BoardStagedBuilder = ({
     }),
     [autoStopName, config]
   )
-  const shareConfig = forUrl
   const href = useMemo(() => buildBoardHref(forUrl), [forUrl])
-  const segments = useMemo(
-    () => describeBoardHrefSegments(shareConfig),
-    [shareConfig]
-  )
   const absoluteUrl = origin ? `${origin}${href}` : href
-  const legendPath = origin ? `${origin}${BOARD_VIEW_PATH}` : BOARD_VIEW_PATH
   const announce = draft.continueWithoutStop
     ? "Network status"
     : (draft.stopName ?? autoStopName ?? "")
@@ -658,75 +588,7 @@ export const BoardStagedBuilder = ({
     )
   }
 
-  const handleConfigChange = (change: Partial<BoardConfig>) => {
-    // The draft owns each stop's routes, so they never sit in the overrides.
-    const next: Partial<BoardConfig> = { ...change }
-    if (change.bus) {
-      next.bus = { ...change.bus }
-      delete next.bus.stopRoutes
-    }
-    const handover =
-      draft.layout && touchesLayoutSettings(next)
-        ? layoutSettingsAsOverrides(config)
-        : null
-    setAdvancedConfig((current) => {
-      const merged = mergePartialBoardConfig(
-        handover ? mergePartialBoardConfig(current, handover) : current,
-        next
-      )
-      // Glance owns row count — drop a.rows when enabling glance.
-      if (next.view === "glance" && merged.arrivals?.rows !== undefined) {
-        return {
-          ...merged,
-          arrivals: { ...merged.arrivals, rows: undefined },
-        }
-      }
-      return merged
-    })
-    updateDraft((current) => ({
-      ...current,
-      layout: handover ? null : current.layout,
-      statusOrder:
-        next.arrivals?.lineOrder !== undefined ||
-        next.status?.lines !== undefined
-          ? null
-          : current.statusOrder,
-      stopId: next.stop !== undefined ? next.stop || null : current.stopId,
-      stopName:
-        next.stopName !== undefined ? next.stopName || null : current.stopName,
-      lineIds: next.arrivals?.lineOrder ?? current.lineIds,
-      statusLineIds: next.status?.lines ?? current.statusLineIds,
-      nearbyModes:
-        next.slots !== undefined
-          ? nearbyModesFromSlots(next.slots)
-          : current.nearbyModes,
-      busStopId:
-        next.bus?.stop !== undefined ? next.bus.stop || null : current.busStopId,
-      busStopsCustom:
-        next.bus?.stop !== undefined ? true : current.busStopsCustom,
-      busStopRoutes: change.bus
-        ? (change.bus.stopRoutes ?? {})
-        : current.busStopRoutes,
-      riverStopId:
-        next.river?.stop !== undefined
-          ? next.river.stop || null
-          : current.riverStopId,
-      cycleDockIds:
-        next.cycle?.docks !== undefined
-          ? next.cycle.docks
-          : current.cycleDockIds,
-      cycleDocksCustom:
-        next.cycle?.docks !== undefined ? true : current.cycleDocksCustom,
-    }))
-  }
 
-  const servingIds = servingLines.map((line) => line.lineId)
-  const extraStatusLines = LINE_ORDER.filter((id) => !servingIds.includes(id)).map(
-    (lineId) => ({
-      lineId,
-      lineName: getLineNameTiers(lineId).full,
-    })
-  )
 
   const handlePreviewMode = (profile: BoardScreenProfile) => {
     updateDraft((current) =>
@@ -1187,7 +1049,7 @@ export const BoardStagedBuilder = ({
                     />
                   </button>
                 </div>
-                {advancedOpen && controller ? (
+                {advancedOpen ? (
                   <div className="pt-1">
                     {/* The part list stays on the page; a part's editor opens over it. */}
                     <CustomiseShell
@@ -1217,134 +1079,6 @@ export const BoardStagedBuilder = ({
                         <CustomiseVariantR api={controller} />
                       </CustomiseShell>
                     </EditorSheet>
-                  </div>
-                ) : advancedOpen ? (
-                  <div className="space-y-4 pt-1">
-                    <div ref={searchWrapRef}>
-                      <BoardStationSearch
-                        stations={stations}
-                        stopId={draft.stopId ?? undefined}
-                        onStopChange={(stop) => pickStation(stop, false)}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="text-sm text-muted-foreground underline underline-offset-4 aria-pressed:text-foreground"
-                      aria-pressed={draft.continueWithoutStop}
-                      onClick={() => {
-                        updateDraft((current) => {
-                          const next = startIfNeeded({
-                            ...current,
-                            continueWithoutStop: !current.continueWithoutStop,
-                          })
-                          if (
-                            !current.continueWithoutStop &&
-                            current.statusLineIds.length === 0
-                          ) {
-                            const serving = (
-                              lookupBoardStationLines(
-                                stationLines,
-                                current.stopId ?? undefined
-                              ) ?? []
-                            ).map((line) => line.lineId)
-                            return {
-                              ...next,
-                              statusLineIds: extraStatusLineIdsForServing(serving),
-                            }
-                          }
-                          return next
-                        })
-                        finishStage(2)
-                      }}
-                    >
-                      {draft.continueWithoutStop
-                        ? "Both rail and status"
-                        : "Change to status only"}
-                    </button>
-                    {draft.continueWithoutStop ? null : (
-                      <div className="space-y-4">
-                        <div>
-                          <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                            <BoardModeRoundel variant="underground" />
-                            At this stop
-                          </h3>
-                          <BoardServingLineEditor
-                            servingLines={servingLines}
-                            lineGroups={lineGroups}
-                            selected={draft.lineIds}
-                            onChange={(lineOrder) =>
-                              updateDraft((current) => ({
-                                ...current,
-                                lineIds: [...lineOrder],
-                                statusOrder: null,
-                              }))
-                            }
-                          />
-                        </div>
-                        <div>
-                          <div className="flex items-baseline justify-between gap-3">
-                            <h3 className="flex items-center gap-1.5 text-sm font-medium">
-                              <BoardModeRoundel variant="tfl" />
-                              Also prioritise
-                            </h3>
-                            <button
-                              type="button"
-                              className="text-sm text-muted-foreground underline underline-offset-4 aria-pressed:text-foreground"
-                              aria-pressed={draft.statusOnlyThese}
-                              onClick={() =>
-                                updateDraft((current) => ({
-                                  ...current,
-                                  statusOnlyThese: !current.statusOnlyThese,
-                                }))
-                              }
-                            >
-                              Only show these lines
-                            </button>
-                          </div>
-                          <BoardExtraStatusLineEditor
-                            lines={extraStatusLines}
-                            selected={draft.statusLineIds}
-                            onChange={(lineOrder) =>
-                              updateDraft((current) => ({
-                                ...current,
-                                statusLineIds: [...lineOrder],
-                                statusOrder: null,
-                              }))
-                            }
-                          />
-                        </div>
-                      </div>
-                    )}
-                    <BoardAdvancedConfig
-                      config={config}
-                      formSettings={formSettings}
-                      servingLines={servingLines}
-                      lineGroups={lineGroups}
-                      autoStopName={autoStopName}
-                      stations={stations}
-                      segments={segments}
-                      legendPath={legendPath}
-                      onChange={handleConfigChange}
-                      open
-                      onOpenChange={setAdvancedOpen}
-                      hideTrigger
-                    />
-                    <section aria-labelledby="board-key-heading" className="space-y-2">
-                      <h3
-                        id="board-key-heading"
-                        className="text-sm font-medium"
-                      >
-                        Your own TfL key
-                      </h3>
-                      <p className="text-sm text-muted-foreground">
-                        Optional. Boards on this browser use it instead of the
-                        shared key. It stays here and is not in the link.
-                      </p>
-                      <TflApiKeyField
-                        id="board-tfl-key"
-                        labelledBy="board-key-heading"
-                      />
-                    </section>
                   </div>
                 ) : null}
               </section>

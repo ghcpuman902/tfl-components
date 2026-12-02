@@ -1,0 +1,59 @@
+import { expect, test, type Page } from "@playwright/test"
+
+const SHEET = "[data-editor-sheet]"
+
+// A click on Customise before hydration does nothing, so retry until the part list shows.
+const openBuses = async (page: Page) => {
+  await page.goto("/board")
+  const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
+  await expect(async () => {
+    if (!(await editor.isVisible())) {
+      await page.getByRole("button", { name: "Customise", exact: true }).click()
+    }
+    await expect(editor).toBeVisible({ timeout: 3_000 })
+  }).toPass({ timeout: 30_000 })
+  await editor.click()
+  await expect(
+    page.locator(`${SHEET} [data-customise-editor-map]`)
+  ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+}
+
+const box = async (page: Page, selector: string) => {
+  const found = await page.locator(selector).first().boundingBox()
+  expect(found).not.toBeNull()
+  return found!
+}
+
+test.describe("Customise discovery at 1440px", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("config on the left, map and search on the right; typing never moves the field or covers the config", async ({
+    page,
+  }) => {
+    await openBuses(page)
+    await expect(page.locator(SHEET)).toHaveAttribute("data-editor-columns", "2")
+    const config = await box(page, "[data-editor-config]")
+    const slot = await box(page, "[data-editor-map-slot]")
+    expect(config.x).toBeLessThan(slot.x)
+    // The search panel sits inside the map's column.
+    const discovery = await box(page, "[data-editor-discovery]")
+    expect(discovery.x).toBeGreaterThanOrEqual(slot.x)
+
+    const field = page.locator(`${SHEET} [role=combobox]`).first()
+    const before = await field.boundingBox()
+    await field.click()
+    await field.fill("Tower")
+    const results = page.locator("[data-search-results=contained]")
+    await expect(results.locator("[role=option]").first()).toBeVisible({
+      timeout: 20_000,
+    })
+    const after = await field.boundingBox()
+    for (const key of ["x", "y", "width", "height"] as const) {
+      expect(Math.abs(after![key] - before![key])).toBeLessThanOrEqual(1)
+    }
+    const list = (await results.boundingBox())!
+    expect(list.x).toBeGreaterThanOrEqual(config.x + config.width - 1)
+    // No page-covering search layer and no second map inside the modal.
+    await expect(page.locator(`${SHEET} [data-search-map]`)).toHaveCount(0)
+  })
+})

@@ -64,7 +64,7 @@ test.describe("editor modal at 1440px", () => {
     permissions: ["geolocation"],
   })
 
-  test("puts the map in the left half at full height and the list on the right", async ({
+  test("keeps config on the left and puts the map in the right half at full height, the field over it", async ({
     page,
   }) => {
     await openCustomise(page, "Cycle hire")
@@ -74,10 +74,12 @@ test.describe("editor modal at 1440px", () => {
     const dialog = (await sheet.boundingBox())!
     const map = (await page.locator(`${SHEET} [data-customise-editor-map]`).boundingBox())!
     const field = (await page.locator(`${SHEET} [role=combobox]`).first().boundingBox())!
-    expect(Math.abs(map.x - dialog.x)).toBeLessThan(2)
+    expect(Math.abs(map.x + map.width - (dialog.x + dialog.width))).toBeLessThan(2)
     expect(Math.abs(map.width - dialog.width / 2)).toBeLessThan(4)
     expect(map.height).toBeGreaterThan(dialog.height - 4)
-    expect(field.x).toBeGreaterThan(map.x + map.width)
+    // The field floats over the map, inside the right column.
+    expect(field.x).toBeGreaterThanOrEqual(map.x)
+    expect(field.x + field.width).toBeLessThanOrEqual(map.x + map.width)
     // No heading pushes the options down.
     await expect(page.locator(`${SHEET} [data-nearby-list] h2, ${SHEET} [data-nearby-list] h3`)).toHaveCount(0)
   })
