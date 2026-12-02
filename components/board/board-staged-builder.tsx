@@ -54,6 +54,7 @@ import {
   layoutSettingsAsOverrides,
   nearbyModesForLayout,
   panelHasTarget,
+  panelShown,
   placePanel as layoutPlacePanel,
   placeOnBoard as layoutPlaceOnBoard,
   setPanelColumn as layoutSetPanelColumn,
@@ -75,6 +76,7 @@ import {
 } from "@/lib/tfl/board-bus-stops"
 import {
   customiseSelectionReducer,
+  EMPTY_SELECTION,
   withRoutes,
   type CustomiseSelection,
   type StopRoutes,
@@ -113,6 +115,7 @@ import {
 } from "@/lib/tfl/board-locate"
 import {
   boardSlotsInclude,
+  formatBikePointId,
   resolveBoardSlots,
   type BoardPanelKind,
 } from "@/lib/tfl/board-panels"
@@ -848,6 +851,23 @@ export const BoardStagedBuilder = ({
       : "none"
   }
 
+  const busSelection: CustomiseSelection = {
+    ids: parseBusStopIds(draft.busStopId),
+    routes: draft.busStopRoutes,
+    removedRoutes: removedBusRoutes,
+  }
+  const saveBusSelection = (selection: CustomiseSelection) => {
+    setRemovedBusRoutes(selection.removedRoutes)
+    updateDraft((current) =>
+      startIfNeeded({
+        ...current,
+        busStopId: serializeBusStopIds(selection.ids) ?? null,
+        busStopRoutes: selection.routes,
+        busStopsCustom: true,
+      })
+    )
+  }
+
   const controller: CustomiseController | null = {
           variant: "r",
           log: customiseLog,
@@ -894,12 +914,12 @@ export const BoardStagedBuilder = ({
           setBusAdding,
           busStops: parseBusStopIds(draft.busStopId),
           busStopsCustom: draft.busStopsCustom,
+          toggleBusStop: (id) =>
+            saveBusSelection(
+              customiseSelectionReducer(busSelection, { type: "toggle", id })
+            ),
           setBusStops: (ids) => {
-            let selection: CustomiseSelection = {
-              ids: parseBusStopIds(draft.busStopId),
-              routes: draft.busStopRoutes,
-              removedRoutes: removedBusRoutes,
-            }
+            let selection = busSelection
             for (const id of selection.ids) {
               if (!ids.includes(id))
                 selection = customiseSelectionReducer(selection, {
@@ -912,18 +932,15 @@ export const BoardStagedBuilder = ({
                 type: "add",
                 id,
               })
-            setRemovedBusRoutes(selection.removedRoutes)
-            updateDraft((current) =>
-              startIfNeeded({
-                ...current,
-                busStopId: serializeBusStopIds(ids) ?? null,
-                busStopRoutes: selection.routes,
-                busStopsCustom: true,
-              })
-            )
+            saveBusSelection({ ...selection, ids })
           },
           resetBusStops: () => {
             nearbyFill.reset()
+            // A stop chosen again after a reset still gets its routes back.
+            setRemovedBusRoutes((current) => ({
+              ...current,
+              ...draft.busStopRoutes,
+            }))
             updateDraft((current) => ({
               ...current,
               busStopId: null,
@@ -958,6 +975,29 @@ export const BoardStagedBuilder = ({
                 cycleDocksCustom: true,
               })
             ),
+          toggleCycleDock: (dockId) => {
+            // A link may hold the dock as a bare number.
+            const id =
+              draft.cycleDockIds.find(
+                (item) => formatBikePointId(item) === formatBikePointId(dockId)
+              ) ?? dockId
+            const { ids } = customiseSelectionReducer(
+              { ...EMPTY_SELECTION, ids: draft.cycleDockIds },
+              { type: "toggle", id }
+            )
+            updateDraft((current) =>
+              startIfNeeded({
+                ...current,
+                cycleDockIds: [...ids],
+                cycleDocksCustom: true,
+              })
+            )
+            if (
+              ids.length > draft.cycleDockIds.length &&
+              !panelShown(displayLayout, "cycle")
+            )
+              editLayout((layout) => layoutSetPanelOn(layout, "cycle", true))
+          },
           search: {
             stations: searchStations,
             hubStationIds,

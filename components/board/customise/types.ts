@@ -46,6 +46,8 @@ export type CustomiseController = {
   /** True once the user chose the stops; false while they are the nearest. */
   busStopsCustom: boolean
   setBusStops: (ids: readonly string[]) => void
+  /** Adds the stop at the end, or takes it off; its routes come back with it. */
+  toggleBusStop: (id: string) => void
   /** Back to the nearest stops to the default place. */
   resetBusStops: () => void
   /** Routes shown at each stop (`b.sr`); no entry shows every route. */
@@ -62,6 +64,8 @@ export type CustomiseController = {
   /** True once the user chose the docks; false while they are the nearest. */
   cycleDocksCustom: boolean
   setCycleDocks: (ids: readonly string[]) => void
+  /** Adds the dock at the end (and Cycle hire to the board), or takes it off. */
+  toggleCycleDock: (id: string) => void
   /** The editors' search (the homepage's): stations, their hubs, and where the board's station is. */
   search: {
     stations: readonly ExplorerTubeRailPoint[]

@@ -1270,6 +1270,10 @@ export const SearchResultRow = ({
   lines,
   routes,
   onSelect,
+  pressed,
+  end,
+  hovered,
+  onHoverChange,
 }: {
   name: string
   detail?: string
@@ -1277,8 +1281,18 @@ export const SearchResultRow = ({
   /** River route ids (`rb1`). Drawn with the Board's river chip, not line dashes. */
   routes?: readonly string[]
   onSelect: () => void
+  /** Set where the row toggles: whether it is chosen, with its mark in `end`. */
+  pressed?: boolean
+  end?: ReactNode
+  /** Its pin is under the pointer. */
+  hovered?: boolean
+  onHoverChange?: (hovered: boolean) => void
 }) => (
-  <li>
+  <li
+    className={hovered ? "bg-muted" : undefined}
+    onMouseEnter={onHoverChange && (() => onHoverChange(true))}
+    onMouseLeave={onHoverChange && (() => onHoverChange(false))}
+  >
     <button
       type="button"
       className={
@@ -1286,6 +1300,7 @@ export const SearchResultRow = ({
           ? "flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 border-b border-border py-2.5 text-left"
           : "flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
       }
+      aria-pressed={pressed}
       onClick={onSelect}
     >
       <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
@@ -1321,6 +1336,7 @@ export const SearchResultRow = ({
           <LineMarks lines={lines} />
         </span>
       ) : null}
+      {end}
     </button>
   </li>
 )

@@ -38,7 +38,7 @@ export const useNearbyCycleMapPoints = (
     return [...byId.values()]
   }, [nearby, selected])
 
-  return { points, ready: nearby !== null }
+  return { points, nearby: nearby ?? NO_POINTS, ready: nearby !== null }
 }
 
 /** Every mapped river pier, for the River boats default view. */
@@ -58,7 +58,8 @@ export const useRiverMapPiers = () => {
 
 /** Board bus stops with coordinates, for the Buses editor map. */
 export const useBusMapPoints = (ids: readonly string[]) => {
-  const key = ids.join(",")
+  // Sorted: a new order is the same set of pins, so it reads nothing again.
+  const key = [...ids].sort().join(",")
   const [read, setRead] = useState<{ key: string; points: ExplorerPoint[] }>({
     key: "",
     points: [],
@@ -73,10 +74,12 @@ export const useBusMapPoints = (ids: readonly string[]) => {
       live = false
     }
   }, [key])
-  return {
-    points: key ? (read.key === key ? read.points : []) : [],
-    ready: !key || read.key === key,
-  }
+  // Pins already read stay drawn while a changed set loads.
+  const points = useMemo(() => {
+    const wanted = new Set(key.split(","))
+    return read.points.filter((point) => wanted.has(point.id))
+  }, [key, read])
+  return { points, ready: !key || read.key === key }
 }
 
 /**
@@ -111,8 +114,8 @@ export const useNearbyBusMapPoints = (
     }
   }, [lat, lon])
   return key && read.key === key
-    ? { points: read.points, routes: read.routes }
-    : { points: NO_POINTS, routes: NO_ROUTES }
+    ? { points: read.points, routes: read.routes, ready: true }
+    : { points: NO_POINTS, routes: NO_ROUTES, ready: !key }
 }
 
 const NO_POINTS: ExplorerPoint[] = []

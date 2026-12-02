@@ -146,6 +146,22 @@ const LUCIDE_MARS_ARROW_PATHS = `
 type ExplorerPointMapProps = {
   points: readonly ExplorerPoint[]
   selectedId?: string | null
+  /**
+   * Several chosen points, instead of `selectedId`. The rest of the bus and
+   * cycle pins fade, and a click goes to the nearest pin where they overlap.
+   * Keep the set stable between renders.
+   */
+  selectedIds?: ReadonlySet<string>
+  /** The bus or cycle pin to raise, because its list row is under the pointer. */
+  hoveredId?: string | null
+  /** The bus or cycle pin under a mouse, or null. Never fires for touch. */
+  onHoverChange?: (id: string | null) => void
+  /** Bus and cycle pins with no live data: full strength, dashed outline. */
+  unavailableIds?: ReadonlySet<string>
+  /** Fit the points once, so later changes to them never move the camera. */
+  fitOnce?: boolean
+  /** Bump to fly to the same `flyToBounds` again. */
+  flyToKey?: number
   onSelect: (point: ExplorerPoint) => void
   className?: string
   /** Omit to hide the Search here control (Tube & rail catalog map). */
@@ -355,6 +371,48 @@ const paintSearchCircle = (
 
 const setMarkerZIndex = (element: HTMLElement, selected: boolean) => {
   element.style.zIndex = selected ? MARKER_Z_SELECTED : MARKER_Z_DEFAULT
+}
+
+/** How the pins are marked: chosen, faded (only with several chosen), no live data. */
+type PinMarks = {
+  selected: ReadonlySet<string>
+  multi: boolean
+  unavailable: ReadonlySet<string>
+}
+
+const NO_IDS: ReadonlySet<string> = new Set()
+
+/** Classes for the drawn part of a DOM pin, under the marker's `data-hovered`. */
+const pinMarkClass = (id: string, marks: PinMarks) => {
+  if (marks.unavailable.has(id))
+    return "rounded-full outline-2 outline-dashed outline-foreground"
+  return marks.multi && !marks.selected.has(id)
+    ? "opacity-55 in-data-hovered:opacity-100"
+    : ""
+}
+
+const pinIdOf = (target: EventTarget | null): string | null =>
+  (target instanceof Element
+    ? target.closest<HTMLElement>("[data-point-id]")
+    : null
+  )?.dataset.pointId ?? null
+
+/** Pins overlap, and the top one is not always the one meant: the nearest centre wins. */
+const nearestPinId = (
+  markers: Iterable<readonly [string, HTMLElement]>,
+  at: { clientX: number; clientY: number }
+): string | null => {
+  let best: { id: string; d: number } | null = null
+  for (const [id, element] of markers) {
+    if (element.style.display === "none") continue
+    const box = element.getBoundingClientRect()
+    const d = Math.hypot(
+      box.left + box.width / 2 - at.clientX,
+      box.top + box.height / 2 - at.clientY
+    )
+    if (d <= MIN_TAP_TARGET_PX && (!best || d < best.d)) best = { id, d }
+  }
+  return best?.id ?? null
 }
 
 const resultCircleOrigin = (
@@ -833,7 +891,7 @@ const selectPointFromEvent = (
 
 const toExplorerGeojson = (
   points: readonly ExplorerPoint[],
-  selectedId?: string | null,
+  marks: PinMarks,
   pointLabel?: (point: ExplorerPoint) => string,
   pointLabelRank?: (point: ExplorerPoint) => number | undefined
 ) => ({
@@ -849,7 +907,7 @@ const toExplorerGeojson = (
       const properties: PointFeatureProperties = {
         id: point.id,
         name: pointLabel ? pointLabel(point) : point.name,
-        selected: point.id === selectedId,
+        selected: marks.selected.has(point.id),
         marker,
         stopLetter: bus ? (point.stopLetter ?? "") : "",
         labelRank: pointLabelRank?.(point) ?? labelRank({ ...point, marker }),
@@ -954,11 +1012,13 @@ const spreadBusPins = (
 
 const createBusStopMarkerElement = (
   point: ExplorerPoint,
-  selected: boolean,
-  onSelect: (point: ExplorerPoint) => void
+  marks: PinMarks,
+  onSelect: (point: ExplorerPoint, event: MouseEvent) => void
 ): HTMLButtonElement => {
+  const selected = marks.selected.has(point.id)
   const button = document.createElement("button")
   button.type = "button"
+  button.dataset.pointId = point.id
   // The button is the unscaled 44 px tap target; the pin and arrow inside it
   // keep their 36 px box and shrink with zoom.
   button.className =
@@ -966,8 +1026,10 @@ const createBusStopMarkerElement = (
   button.style.width = `${MIN_TAP_TARGET_PX}px`
   button.style.height = `${MIN_TAP_TARGET_PX}px`
   const mark = document.createElement("span")
-  mark.className =
-    "pointer-events-none relative flex size-9 items-center justify-center overflow-visible"
+  mark.className = cn(
+    "pointer-events-none relative flex size-9 items-center justify-center overflow-visible",
+    pinMarkClass(point.id, marks)
+  )
   mark.setAttribute("style", SCALED_MARK_STYLE)
   button.append(mark)
   const letter = point.stopLetter ?? ""
@@ -977,6 +1039,7 @@ const createBusStopMarkerElement = (
       point.name,
       letter ? `stop ${letter}` : null,
       point.towards ? `towards ${point.towards}` : null,
+      marks.multi && selected ? "on the board" : null,
     ]
       .filter(Boolean)
       .join(", ")
@@ -1011,6 +1074,7 @@ const createBusStopMarkerElement = (
       size="sm"
       className={cn(
         "shadow-[0_0_0_1.5px_white]",
+        "in-data-hovered:ring-2 in-data-hovered:ring-foreground",
         selected && "ring-2 ring-foreground"
       )}
     />
@@ -1019,7 +1083,7 @@ const createBusStopMarkerElement = (
 
   button.addEventListener("click", (event) => {
     event.stopPropagation()
-    onSelect(point)
+    onSelect(point, event)
   })
   return button
 }
@@ -1395,7 +1459,7 @@ const showBusPins = (
 const syncBusMarkers = (
   map: maplibregl.Map,
   points: readonly ExplorerPoint[],
-  selectedId: string | null | undefined,
+  marks: PinMarks,
   onSelect: (point: ExplorerPoint) => void,
   markers: Map<string, maplibregl.Marker>,
   pinMinZoom?: number,
@@ -1413,20 +1477,27 @@ const syncBusMarkers = (
     removeBusMarker(marker)
     markers.delete(id)
   }
+  // A key press has no position (detail 0), so it picks its own pin.
+  const pick = (point: ExplorerPoint, event: MouseEvent) => {
+    const id =
+      marks.multi && event.detail > 0
+        ? nearestPinId(
+            [...markers].map(([key, pin]) => [key, pin.getElement()] as const),
+            event
+          )
+        : null
+    onSelect(busPoints.find((entry) => entry.id === id) ?? point)
+  }
   for (const point of busPoints) {
     const existing = markers.get(point.id)
     if (existing) removeBusMarker(existing)
     const marker = new maplibregl.Marker({
-      element: createBusStopMarkerElement(
-        point,
-        point.id === selectedId,
-        onSelect
-      ),
+      element: createBusStopMarkerElement(point, marks, pick),
       anchor: "center",
     })
       .setLngLat([point.lon!, point.lat!])
       .addTo(map)
-    setMarkerZIndex(marker.getElement(), point.id === selectedId)
+    setMarkerZIndex(marker.getElement(), marks.selected.has(point.id))
     markers.set(point.id, marker)
   }
   showBusPins(map, markers, pinMinZoom, alwaysPinIds)
@@ -1453,23 +1524,29 @@ const toCycleDock = (point: ExplorerPoint): CycleHireDock => {
 
 const ExplorerCyclePin = ({
   point,
-  selected,
+  marks,
 }: {
   point: ExplorerPoint
-  selected: boolean
+  marks: PinMarks
 }) => {
+  const selected = marks.selected.has(point.id)
   const size = selected ? CYCLE_SELECTED_SIZE : CYCLE_MARKER_SIZE
   const hit = Math.max(size, MIN_TAP_TARGET_PX)
   // The button keeps a 44 px tap target; only the drawn ring scales with zoom.
   return (
     <button
       type="button"
-      aria-label={point.name}
+      aria-label={
+        marks.multi && selected ? `${point.name}, on the board` : point.name
+      }
       className="relative flex cursor-pointer items-center justify-center border-0 bg-transparent p-0"
       style={{ width: hit, height: hit }}
     >
       <span
-        className="pointer-events-none block"
+        className={cn(
+          "pointer-events-none block rounded-full in-data-hovered:ring-2 in-data-hovered:ring-foreground",
+          pinMarkClass(point.id, marks)
+        )}
         style={{
           width: size,
           height: size,
@@ -1497,16 +1574,14 @@ const disposeCycleMarker = (entry: CycleMarkerEntry) => {
   })
 }
 
-const paintCycleMarker = (entry: CycleMarkerEntry, selected: boolean) => {
-  entry.root.render(
-    <ExplorerCyclePin point={entry.point} selected={selected} />
-  )
+const paintCycleMarker = (entry: CycleMarkerEntry, marks: PinMarks) => {
+  entry.root.render(<ExplorerCyclePin point={entry.point} marks={marks} />)
 }
 
 const syncCycleMarkers = (
   map: maplibregl.Map,
   points: readonly ExplorerPoint[],
-  selectedId: string | null | undefined,
+  marks: PinMarks,
   onSelect: (point: ExplorerPoint) => void,
   markers: Map<string, CycleMarkerEntry>
 ) => {
@@ -1523,17 +1598,18 @@ const syncCycleMarkers = (
     markers.delete(id)
   }
   for (const point of cyclePoints) {
-    const selected = point.id === selectedId
+    const selected = marks.selected.has(point.id)
     const existing = markers.get(point.id)
     if (existing) {
       existing.point = point
       existing.onSelect = onSelect
       existing.marker.setLngLat([point.lon!, point.lat!])
       setMarkerZIndex(existing.marker.getElement(), selected)
-      paintCycleMarker(existing, selected)
+      paintCycleMarker(existing, marks)
       continue
     }
     const el = document.createElement("div")
+    el.dataset.pointId = point.id
     const root = createRoot(el)
     const marker = new maplibregl.Marker({ element: el, anchor: "center" })
       .setLngLat([point.lon!, point.lat!])
@@ -1545,7 +1621,7 @@ const syncCycleMarkers = (
       const current = markers.get(point.id)
       current?.onSelect(current.point)
     })
-    paintCycleMarker(entry, selected)
+    paintCycleMarker(entry, marks)
     markers.set(point.id, entry)
   }
 }
@@ -1560,7 +1636,7 @@ const thinCycleMarkers = (
   map: maplibregl.Map,
   markers: Map<string, CycleMarkerEntry>,
   points: readonly ExplorerPoint[],
-  selectedId: string | null | undefined
+  marks: PinMarks
 ) => {
   if (markers.size === 0) return
   const scale = markerScaleAtZoom(map.getZoom())
@@ -1574,7 +1650,7 @@ const thinCycleMarkers = (
       const at = map.project([point.lon, point.lat])
       if (isCyclePoint(point)) {
         if (!markers.has(point.id)) continue
-        const selected = point.id === selectedId
+        const selected = marks.selected.has(point.id)
         ranked.push({
           id: point.id,
           x: at.x,
@@ -1783,6 +1859,12 @@ const pointsFitSignature = (points: readonly ExplorerPoint[]) =>
 export const ExplorerPointMap = ({
   points,
   selectedId,
+  selectedIds,
+  hoveredId = null,
+  onHoverChange,
+  unavailableIds,
+  fitOnce = false,
+  flyToKey = 0,
   onSelect,
   className,
   onSearchHere,
@@ -1824,7 +1906,16 @@ export const ExplorerPointMap = ({
   const onSearchHereRef = useRef(onSearchHere)
   const onViewChangeRef = useRef(onViewChange)
   const pointsRef = useRef(points)
-  const selectedIdRef = useRef(selectedId)
+  const marks = useMemo<PinMarks>(
+    () => ({
+      selected: selectedIds ?? new Set(selectedId ? [selectedId] : []),
+      multi: selectedIds !== undefined,
+      unavailable: unavailableIds ?? NO_IDS,
+    }),
+    [selectedId, selectedIds, unavailableIds]
+  )
+  const marksRef = useRef(marks)
+  const hoverRef = useRef(onHoverChange)
   const pointLabelRef = useRef(pointLabel)
   const symbolAvoidEdgesRef = useRef(symbolAvoidEdges)
   const collapseAttributionRef = useRef(collapseAttribution)
@@ -1877,8 +1968,8 @@ export const ExplorerPointMap = ({
   }, [showSearchHere])
 
   useEffect(() => {
-    selectedIdRef.current = selectedId
-  }, [selectedId])
+    marksRef.current = marks
+  }, [marks])
 
   useEffect(() => {
     searchOriginRef.current = searchOrigin
@@ -1907,8 +1998,8 @@ export const ExplorerPointMap = ({
   }, [routeLines, mapEpoch, dark])
 
   const geojson = useMemo(
-    () => toExplorerGeojson(points, selectedId, pointLabel, pointLabelRank),
-    [points, selectedId, pointLabel, pointLabelRank]
+    () => toExplorerGeojson(points, marks, pointLabel, pointLabelRank),
+    [points, marks, pointLabel, pointLabelRank]
   )
 
   useEffect(() => {
@@ -1974,6 +2065,34 @@ export const ExplorerPointMap = ({
     }
     const handleLeave = () => {
       map.getCanvas().style.cursor = ""
+    }
+
+    // DOM pins sit inside the map's canvas container, so their moves come here too.
+    let hovered: string | null = null
+    const reportHover = (id: string | null) => {
+      if (id === hovered) return
+      hovered = id
+      hoverRef.current?.(id)
+    }
+    const canHover = window.matchMedia("(hover: hover)").matches
+    const handlePointerMove = (event: maplibregl.MapMouseEvent) => {
+      if (!hoverRef.current || !canHover) return
+      const over = pinIdOf(event.originalEvent.target)
+      reportHover(
+        over &&
+          (nearestPinId(
+            [
+              ...[...busMarkersRef.current].map(
+                ([id, marker]) => [id, marker.getElement()] as const
+              ),
+              ...[...cycleMarkersRef.current].map(
+                ([id, entry]) => [id, entry.marker.getElement()] as const
+              ),
+            ],
+            event.originalEvent
+          ) ??
+            over)
+      )
     }
 
     const handleMoveStart = (event: maplibregl.MapLibreEvent) => {
@@ -2066,7 +2185,7 @@ export const ExplorerPointMap = ({
       syncBusMarkers(
         map,
         pointsRef.current,
-        selectedIdRef.current,
+        marksRef.current,
         onSelectRef.current,
         busMarkers,
         pinMinZoomRef.current,
@@ -2075,7 +2194,7 @@ export const ExplorerPointMap = ({
       syncCycleMarkers(
         map,
         pointsRef.current,
-        selectedIdRef.current,
+        marksRef.current,
         onSelectRef.current,
         cycleMarkers
       )
@@ -2083,7 +2202,7 @@ export const ExplorerPointMap = ({
         map,
         cycleMarkers,
         pointsRef.current,
-        selectedIdRef.current
+        marksRef.current
       )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
@@ -2093,6 +2212,8 @@ export const ExplorerPointMap = ({
         radiusMeters: searchRadiusRef.current,
       })
       map.on("click", handlePointClick)
+      map.on("mousemove", handlePointerMove)
+      map.on("mouseout", () => reportHover(null))
       map.on("mouseenter", HIT_LAYER_ID, handleEnter)
       map.on("mouseenter", LABEL_LAYER_ID, handleEnter)
       map.on("mouseenter", SELECTED_LABEL_LAYER_ID, handleEnter)
@@ -2108,7 +2229,7 @@ export const ExplorerPointMap = ({
           map,
           cycleMarkers,
           pointsRef.current,
-          selectedIdRef.current
+          marksRef.current
         )
       })
       map.on("zoom", () => {
@@ -2183,7 +2304,7 @@ export const ExplorerPointMap = ({
       syncBusMarkers(
         map,
         pointsRef.current,
-        selectedIdRef.current,
+        marksRef.current,
         onSelectRef.current,
         busMarkersRef.current,
         pinMinZoomRef.current,
@@ -2192,7 +2313,7 @@ export const ExplorerPointMap = ({
       syncCycleMarkers(
         map,
         pointsRef.current,
-        selectedIdRef.current,
+        marksRef.current,
         onSelectRef.current,
         cycleMarkersRef.current
       )
@@ -2200,7 +2321,7 @@ export const ExplorerPointMap = ({
         map,
         cycleMarkersRef.current,
         pointsRef.current,
-        selectedIdRef.current
+        marksRef.current
       )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
@@ -2236,7 +2357,7 @@ export const ExplorerPointMap = ({
       syncBusMarkers(
         map,
         points,
-        selectedId,
+        marks,
         onSelectRef.current,
         busMarkersRef.current,
         pinMinZoomRef.current,
@@ -2245,11 +2366,11 @@ export const ExplorerPointMap = ({
       syncCycleMarkers(
         map,
         points,
-        selectedId,
+        marks,
         onSelectRef.current,
         cycleMarkersRef.current
       )
-      thinCycleMarkers(map, cycleMarkersRef.current, points, selectedId)
+      thinCycleMarkers(map, cycleMarkersRef.current, points, marks)
     }
 
     // Our layers are there once the style has loaded; tiles still streaming in after a move must not hold the pins back.
@@ -2262,7 +2383,24 @@ export const ExplorerPointMap = ({
     return () => {
       map.off("idle", updateSource)
     }
-  }, [geojson, points, selectedId])
+  }, [geojson, points, marks])
+
+  useEffect(() => {
+    hoverRef.current = onHoverChange
+  }, [onHoverChange])
+
+  // After the sync above, so a rebuilt pin keeps its raised look.
+  useEffect(() => {
+    const raise = (id: string, element: HTMLElement) => {
+      const hovered = id === hoveredId
+      element.toggleAttribute("data-hovered", hovered)
+      setMarkerZIndex(element, hovered || marks.selected.has(id))
+    }
+    for (const [id, marker] of busMarkersRef.current)
+      raise(id, marker.getElement())
+    for (const [id, entry] of cycleMarkersRef.current)
+      raise(id, entry.marker.getElement())
+  }, [hoveredId, geojson, points, marks])
 
   useEffect(() => {
     const map = mapRef.current
@@ -2283,6 +2421,7 @@ export const ExplorerPointMap = ({
       ? fitBoundsSignature(fitBounds)
       : pointsFitSignature(points)
     if (!signature || signature === lastFitSignatureRef.current) return
+    if (fitOnce && lastFitSignatureRef.current) return
     const paddingForMap = () => {
       const box = map.getContainer()
       return fitPadding ?? defaultFitPadding(box.clientWidth, box.clientHeight)
@@ -2307,7 +2446,7 @@ export const ExplorerPointMap = ({
     return () => {
       map.off("idle", apply)
     }
-  }, [points, fitToPoints, fitBounds, fitPadding, mapEpoch])
+  }, [points, fitToPoints, fitOnce, fitBounds, fitPadding, mapEpoch])
 
   const userLat = userLocation?.lat
   const userLon = userLocation?.lon
@@ -2516,7 +2655,7 @@ export const ExplorerPointMap = ({
     return () => {
       map.off("idle", apply)
     }
-  }, [flySignature, fitPadding, mapEpoch])
+  }, [flySignature, flyToKey, fitPadding, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current
@@ -2542,7 +2681,7 @@ export const ExplorerPointMap = ({
     const map = mapRef.current
     if (!map || !selectedId || !followSelected) return
     if (skipFollowSelectedRef.current) return
-    const selected = points.find((point) => point.id === selectedId)
+    const selected = points.find(({ id }) => id === selectedId)
     if (
       !selected ||
       typeof selected.lat !== "number" ||

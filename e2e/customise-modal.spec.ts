@@ -28,9 +28,18 @@ const openEditor = async (page: Page, part: string) => {
   ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
 }
 
-/** Adds the first dock in the nearby list and returns its name. */
+/** Adds the first unchosen dock in the nearby list and returns its name. */
 const addNearestDock = async (page: Page) => {
-  const row = page.locator(`${SHEET} [data-nearby-list] li`).first()
+  const unchosen = page
+    .locator(`${SHEET} [data-nearby-list] li`)
+    .filter({ has: page.locator('button[aria-pressed="false"]') })
+    .first()
+  await expect(unchosen).toBeVisible({ timeout: 20_000 })
+  // Held by position: once chosen, the row no longer matches the filter.
+  const index = await unchosen.evaluate((li) =>
+    [...li.parentElement!.children].indexOf(li)
+  )
+  const row = page.locator(`${SHEET} [data-nearby-list] li`).nth(index)
   await expect(row).toBeVisible({ timeout: 20_000 })
   const name = (await row.innerText()).split("\n")[0]!.trim()
   await row.locator("button").first().click()

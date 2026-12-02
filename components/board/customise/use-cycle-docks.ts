@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { getBoardCycleDocks } from "@/lib/tfl/board-place-search-action"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
@@ -22,9 +22,15 @@ export const useCycleDocks = (ids: readonly string[]) => {
       live = false
     }
   }, [key])
-  const byId = new Map(read.docks.map((dock) => [dock.id, dock]))
+  // Stable between renders, so a hover does not redraw the map's pins.
+  const docks = useMemo(() => {
+    const byId = new Map(read.docks.map((dock) => [dock.id, dock]))
+    return key
+      ? key.split(",").map((id) => byId.get(formatBikePointId(id)))
+      : []
+  }, [key, read])
   return {
-    docks: ids.map((id) => byId.get(formatBikePointId(id))),
+    docks,
     ready: !key || read.key === key,
   }
 }

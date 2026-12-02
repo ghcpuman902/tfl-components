@@ -1,12 +1,71 @@
 "use client"
 
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { XIcon } from "lucide-react"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import type { ExplorerPointMapLazyProps } from "@/components/explorer/explorer-point-map-lazy"
 import { useEditorMapSlot } from "@/components/board/customise/editor-sheet"
+import { ICON_BUTTON } from "@/components/board/customise/parts"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import {
+  lngLatBoundsOfPoints,
+  pointsOutsideView,
+} from "@/lib/tfl/customise-editor-map"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+
+type Bounds = { west: number; east: number; south: number; north: number }
+
+// One function for every render: a new one would make the map rebuild its pins.
+const tidyPointLabel = (point: ExplorerPoint) => tidyDisplayName(point.name)
+
+const boundsKey = (box: Bounds | undefined) =>
+  box ? `${box.west},${box.east},${box.south},${box.north}` : ""
+
+/** A clicked pin: what it is, and Add or Remove. The row in the list toggles instead. */
+export const PinPreview = ({
+  name,
+  chosen,
+  onToggle,
+  onClose,
+  children,
+}: {
+  name: string
+  chosen: boolean
+  onToggle: () => void
+  onClose: () => void
+  children: ReactNode
+}) => (
+  <div
+    role="group"
+    aria-label={name}
+    data-pin-preview
+    className="absolute inset-x-3 bottom-10 z-10 max-h-[70%] overflow-y-auto rounded-lg border border-border bg-background p-3 shadow-md"
+  >
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">{children}</div>
+      <button
+        type="button"
+        aria-label="Close preview"
+        className={cn(ICON_BUTTON, "-mt-2 -mr-2")}
+        onClick={onClose}
+      >
+        <XIcon className="size-5" aria-hidden />
+      </button>
+    </div>
+    <Button
+      type="button"
+      size="lg"
+      variant={chosen ? "outline" : "default"}
+      className="mt-3 min-h-11 w-full"
+      onClick={onToggle}
+    >
+      {chosen ? "Remove" : "Add"}
+    </Button>
+  </div>
+)
 
 /**
  * In-page map for a Customise editor. Reuses the explorer / search
@@ -16,10 +75,30 @@ import { tidyDisplayName } from "@/lib/tfl/display-name"
 export const CustomiseEditorMap = ({
   className,
   onViewChange,
+  preview,
+  flyToBounds,
   ...props
-}: ExplorerPointMapLazyProps) => {
+}: ExplorerPointMapLazyProps & {
+  /** The clicked pin's card, over the bottom of the map. */
+  preview?: ReactNode
+}) => {
   // The camera's centre as "lat,lon", for tests; nothing is drawn from it.
   const [center, setCenter] = useState<string>()
+  const [view, setView] = useState<Bounds>()
+  // "Outside the map" tapped: that box, until the editor asks for another.
+  const [shown, setShown] = useState<{ box: Bounds; key: number; over: string }>()
+  const asked = boundsKey(flyToBounds)
+  const outside =
+    props.selectedIds && view
+      ? pointsOutsideView(props.points, props.selectedIds, view)
+      : []
+  const showAll = () => {
+    const box = lngLatBoundsOfPoints(
+      props.points.filter((point) => props.selectedIds?.has(point.id))
+    )
+    if (box)
+      setShown((last) => ({ box, key: (last?.key ?? 0) + 1, over: asked }))
+  }
   // In the two-column modal the map fills the left half at full height.
   const slot = useEditorMapSlot()
   const height = slot
@@ -31,21 +110,37 @@ export const CustomiseEditorMap = ({
       data-map-center={center}
       className={cn(
         slot ? "h-full" : "h-[40svh] md:h-[min(52dvh,520px)]",
-        "w-full overflow-hidden rounded-none [&>div]:rounded-none"
+        "relative w-full overflow-hidden rounded-none [&>div]:rounded-none"
       )}
     >
       <ExplorerPointMapLazy
         cooperativeGestures={false}
         followSelected={false}
         collapseAttribution
-        pointLabel={(point) => tidyDisplayName(point.name)}
+        pointLabel={tidyPointLabel}
         className={cn(height, "w-full rounded-none", className)}
-        onViewChange={(view) => {
-          setCenter(`${view.center.lat.toFixed(5)},${view.center.lon.toFixed(5)}`)
-          onViewChange?.(view)
+        onViewChange={(next) => {
+          setCenter(`${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`)
+          setView(next.bounds)
+          onViewChange?.(next)
         }}
+        flyToBounds={shown && shown.over === asked ? shown.box : flyToBounds}
+        flyToKey={shown?.key ?? 0}
         {...props}
       />
+      {outside.length > 0 ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          data-outside-note
+          className="absolute top-3 left-3 z-10 min-h-11 dark:bg-background"
+          onClick={showAll}
+        >
+          {outside.length} more selected outside the map
+        </Button>
+      ) : null}
+      {preview ? <div className="contents">{preview}</div> : null}
     </div>
   )
   return slot ? createPortal(map, slot) : map

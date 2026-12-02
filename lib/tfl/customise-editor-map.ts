@@ -141,7 +141,12 @@ export const pointsByDistance = <
 
 export const pointInBounds = (
   point: { lat: number; lon: number },
-  bounds = CENTRAL_THAMES_BOUNDS
+  bounds: {
+    west: number
+    east: number
+    south: number
+    north: number
+  } = CENTRAL_THAMES_BOUNDS
 ) =>
   point.lat >= bounds.south &&
   point.lat <= bounds.north &&
@@ -162,6 +167,40 @@ export const boardStopView = (
 /** Same sentence as today, as a single line (no line break). */
 export const nothingNearLine = (stationName: string) =>
   `Nothing near ${stationName}, so this part stays off the board.`
+
+/** Chosen points with a position that the map's current view does not show. */
+export const pointsOutsideView = <
+  T extends { id: string; lat?: number; lon?: number },
+>(
+  points: readonly T[],
+  chosen: ReadonlySet<string>,
+  view: { west: number; east: number; south: number; north: number }
+): T[] =>
+  points.filter(
+    (point) =>
+      chosen.has(point.id) &&
+      typeof point.lat === "number" &&
+      typeof point.lon === "number" &&
+      !pointInBounds({ lat: point.lat, lon: point.lon }, view)
+  )
+
+/**
+ * Stops whose live times failed to load or came back empty. Nothing is known
+ * while the first read is under way, so no stop is marked then.
+ */
+export const stopsWithoutLiveTimes = (
+  ids: readonly string[],
+  read: {
+    data: readonly { naptanId?: string }[]
+    fetchError: string | null
+    fetchedAt: number | null
+  }
+): ReadonlySet<string> => {
+  if (read.fetchError) return new Set(ids)
+  if (read.fetchedAt === null) return new Set()
+  const live = new Set(read.data.map((row) => row.naptanId?.trim()))
+  return new Set(ids.filter((id) => !live.has(id)))
+}
 
 /** Append a dock id, keeping order and dropping duplicates. */
 export const selectCycleDock = (

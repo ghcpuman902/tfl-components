@@ -2,10 +2,14 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react"
 import { Search, Undo2Icon } from "lucide-react"
-import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
+import {
+  CustomiseEditorMap,
+  PinPreview,
+} from "@/components/board/customise/editor-map"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
   BoardStationHeader,
+  ChosenMark,
   HeightStepper,
   PanelTargetNote,
   SectionHeading,
@@ -42,7 +46,6 @@ import {
   nothingNearLine,
   pierMapLabel,
   pointsByDistance,
-  selectCycleDock,
   selectRiverPier,
   trainsMapStations,
   nearMeFitBounds,
@@ -185,18 +188,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   )
 }
 
-const addCycleDock = (api: CustomiseController, dockId: string) => {
-  const next = selectCycleDock(api.cycleDocks, dockId)
-  api.setCycleDocks(next)
-  if (next.length > 0 && !panelShown(api.layout, "cycle")) {
-    api.setPanelOn("cycle", true)
-  }
-}
-
 /** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
-  const { docks } = useCycleDocks(ids)
+  const { docks, ready: docksReady } = useCycleDocks(ids)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest docks, in place.
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
   const origin = located ??
@@ -204,12 +201,24 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       lat: CENTRAL_THAMES_VIEW.lat,
       lon: CENTRAL_THAMES_VIEW.lon,
     }
-  const { points, ready } = useNearbyCycleMapPoints(origin, docks)
-  // The nearest docks not yet on the Board, to add with one tap.
-  const chosen = new Set(ids.map(formatBikePointId))
-  const nearbyDocks = pointsByDistance(points, origin)
-    .filter((dock) => !chosen.has(dock.id))
-    .slice(0, 8)
+  const { points, nearby, ready } = useNearbyCycleMapPoints(origin, docks)
+  const chosenKey = ids.map(formatBikePointId).join(",")
+  const chosen = useMemo(
+    () => new Set(chosenKey ? chosenKey.split(",") : []),
+    [chosenKey]
+  )
+  const noCounts = useMemo(
+    () =>
+      new Set(
+        points
+          .filter((dock) => dock.bikes == null && dock.spaces == null)
+          .map((dock) => dock.id)
+      ),
+    [points]
+  )
+  // The nearest docks; a chosen one stays, marked, so a second tap takes it off.
+  const nearbyDocks = pointsByDistance(nearby, origin).slice(0, 8)
+  const previewDock = points.find((dock) => dock.id === previewId)
   const item = (id: string) => {
     const dock = docks[ids.indexOf(id)]
     return {
@@ -237,19 +246,48 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           mode="cycle"
           placeholder="Add a dock"
           chosenIds={ids.map(formatBikePointId)}
-          onSelectDock={(dock) => addCycleDock(api, dock.id)}
+          onSelectDock={(dock) => {
+            if (!chosen.has(dock.id)) api.toggleCycleDock(dock.id)
+          }}
           onLocate={setLocated}
         />
       </div>
       <CustomiseEditorMap
         points={points}
-        selectedId={ids.at(-1) ?? null}
+        selectedIds={chosen}
+        hoveredId={hoveredId}
+        onHoverChange={setHoveredId}
+        unavailableIds={noCounts}
         initialView={boardStopView(api.search.near)}
-        flyToBounds={located ? nearMeFitBounds(located, points) : undefined}
+        flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
         userLocation={located}
-        fitToPoints
+        // Once, with the chosen docks and the nearby ones both in.
+        fitToPoints={ready && docksReady}
+        fitOnce
         symbolAvoidEdges
-        onSelect={(point) => addCycleDock(api, point.id)}
+        onSelect={(point) => setPreviewId(point.id)}
+        preview={
+          previewDock ? (
+            <PinPreview
+              name={tidyDisplayName(previewDock.name)}
+              chosen={chosen.has(previewDock.id)}
+              onToggle={() => api.toggleCycleDock(previewDock.id)}
+              onClose={() => setPreviewId(null)}
+            >
+              <div className="flex items-start gap-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-lg leading-snug text-pretty">
+                    {tidyDisplayName(previewDock.name)}
+                  </span>
+                  <span className="block text-sm text-balance text-muted-foreground">
+                    {dockCounts(previewDock)}
+                  </span>
+                </span>
+                <DockMarker dock={previewDock} />
+              </div>
+            </PinPreview>
+          ) : null
+        }
       />
       {nearbyDocks.length > 0 ? (
         <section aria-label="Nearby docks" data-nearby-list className="space-y-1">
@@ -259,7 +297,13 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
                 key={dock.id}
                 name={tidyDisplayName(dock.name)}
                 detail={dockCounts(dock)}
-                onSelect={() => addCycleDock(api, dock.id)}
+                onSelect={() => api.toggleCycleDock(dock.id)}
+                pressed={chosen.has(dock.id)}
+                end={<ChosenMark chosen={chosen.has(dock.id)} />}
+                hovered={hoveredId === dock.id}
+                onHoverChange={(hovered) =>
+                  setHoveredId(hovered ? dock.id : null)
+                }
               />
             ))}
           </ul>
@@ -294,6 +338,8 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
     </>
   )
 }
+
+const pierPointLabel = (point: ExplorerPoint) => pierMapLabel(point.name)
 
 /** River boats: central Thames map of every pier; off the board until one is picked. */
 export const RiverEditor = ({ api }: { api: CustomiseController }) => {
@@ -346,7 +392,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
             fitPadding={RIVER_EDITOR_OPEN_PADDING}
             symbolAvoidEdges
-            pointLabel={(point) => pierMapLabel(point.name)}
+            pointLabel={pierPointLabel}
             pointLabelRank={pierLabelRank}
             stationCircleFill={RIVER_SERVICES_HEX}
             routeLines={routeLines}

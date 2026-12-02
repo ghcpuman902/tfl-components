@@ -46,6 +46,17 @@ export const TEXT_LINK =
 export const SQUARE_CHECK =
   "size-5 shrink-0 appearance-none border border-input bg-background checked:border-foreground checked:bg-foreground checked:shadow-[inset_0_0_0_3px_var(--background)]"
 
+/** Row end: the square tick when chosen, + when not. The whole row is the button. */
+export const ChosenMark = ({ chosen }: { chosen: boolean }) =>
+  chosen ? (
+    <span
+      aria-hidden
+      className="mt-1 size-5 shrink-0 border border-foreground bg-foreground shadow-[inset_0_0_0_3px_var(--background)]"
+    />
+  ) : (
+    <PlusIcon aria-hidden className="mt-1 size-5 shrink-0" />
+  )
+
 const ROUNDEL: Record<BoardPanelKind, RoundelPreset> = {
   rail: "underground",
   bus: "buses",

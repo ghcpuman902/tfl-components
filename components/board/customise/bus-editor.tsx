@@ -2,13 +2,17 @@
 
 import { useMemo, useState } from "react"
 import { XIcon } from "lucide-react"
-import { CustomiseEditorMap } from "@/components/board/customise/editor-map"
+import {
+  CustomiseEditorMap,
+  PinPreview,
+} from "@/components/board/customise/editor-map"
 import { EditorSearch } from "@/components/board/customise/editors"
 import {
   OrderedLineList,
   type OrderedItem,
 } from "@/components/board/customise/ordered-line-list"
 import {
+  ChosenMark,
   HeightStepper,
   ICON_BUTTON,
   PanelTargetNote,
@@ -40,34 +44,31 @@ import {
   boardStopView,
   nearMeFitBounds,
   pointsByDistance,
+  stopsWithoutLiveTimes,
 } from "@/lib/tfl/customise-editor-map"
 import { routesOf } from "@/lib/tfl/customise-selection"
+import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
+import { cn } from "@/lib/utils"
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
   (row.lineId ?? "").toLowerCase() === route.toLowerCase() ||
   (row.lineName ?? "").toLowerCase() === route.toLowerCase()
 
-/** A stop as the search lists it: name, letter, towards, routes, ✕. */
-const StopRow = ({
-  id,
+/** A stop's name, letter, direction and routes, in a row and in the map's preview. */
+const StopBody = ({
   stop,
-  onRemove,
-  onAdd,
+  noLiveTimes,
+  allRoutes,
 }: {
-  id: string
   stop: BusStopInfo | undefined
-  onRemove?: () => void
-  /** In the nearby list: the whole row adds the stop, and there is no remove. */
-  onAdd?: () => void
+  noLiveTimes?: boolean
+  /** The preview shows every route; a row shows six. */
+  allRoutes?: boolean
 }) => {
-  const Body = onAdd ? "button" : "span"
+  const routes = dayRoutes(stop?.routes ?? [])
   return (
-  <li className="flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0">
-    <Body
-      {...(onAdd ? { type: "button" as const, onClick: onAdd } : {})}
-      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
-    >
+    <>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start text-lg leading-snug">
           <span className="min-w-0 flex-1 text-pretty">{stop?.name ?? " "}</span>
@@ -82,11 +83,67 @@ const StopRow = ({
         <span className="block text-sm text-pretty text-muted-foreground">
           {stop?.context ?? " "}
         </span>
+        {noLiveTimes ? (
+          <span className="block text-sm text-muted-foreground">
+            No live times
+          </span>
+        ) : null}
       </span>
       <RouteChipColumn
-        routes={dayRoutes(stop?.routes ?? []).slice(0, 6)}
+        routes={allRoutes ? routes : routes.slice(0, 6)}
         className="max-w-[45%] pt-0.5"
       />
+    </>
+  )
+}
+
+/** A stop as the search lists it: name, letter, towards, routes, ✕ or its mark. */
+const StopRow = ({
+  id,
+  stop,
+  noLiveTimes,
+  onRemove,
+  onToggle,
+  chosen = false,
+  hovered,
+  onHoverChange,
+}: {
+  id: string
+  stop: BusStopInfo | undefined
+  noLiveTimes?: boolean
+  onRemove?: () => void
+  /** In the nearby list: the whole row adds the stop or takes it off. */
+  onToggle?: () => void
+  chosen?: boolean
+  /** Its pin is under the pointer. */
+  hovered: boolean
+  onHoverChange: (hovered: boolean) => void
+}) => {
+  const Body = onToggle ? "button" : "span"
+  return (
+  <li
+    className={cn(
+      "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
+      hovered && "bg-muted"
+    )}
+    onMouseEnter={() => onHoverChange(true)}
+    onMouseLeave={() => onHoverChange(false)}
+  >
+    <Body
+      {...(onToggle
+        ? {
+            type: "button" as const,
+            onClick: onToggle,
+            "aria-pressed": chosen,
+          }
+        : {})}
+      className={cn(
+        "flex min-w-0 flex-1 items-start gap-2 text-left",
+        onToggle && "cursor-pointer"
+      )}
+    >
+      <StopBody stop={stop} noLiveTimes={noLiveTimes} />
+      {onToggle ? <ChosenMark chosen={chosen} /> : null}
     </Body>
     {onRemove ? (
       <button
@@ -160,19 +217,26 @@ const StopRoutesSection = ({
 export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.busStops
   const { stops } = useBusStops(ids)
-  const { points: boardPoints } = useBusMapPoints(ids)
+  const { points: boardPoints, ready: boardReady } = useBusMapPoints(ids)
+  const chosenKey = ids.join(",")
+  const chosenIds = useMemo(
+    () => new Set(chosenKey ? chosenKey.split(",") : []),
+    [chosenKey]
+  )
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
   // "Near me": the map flies to you and the nearest stops, in place.
   const [located, setLocated] = useState<{ lat: number; lon: number }>()
   // Before "Near me", the stops around the Board's place.
-  const { points: nearby, routes: nearbyRoutes } = useNearbyBusMapPoints(
-    located ?? api.search.near
-  )
+  const {
+    points: nearby,
+    routes: nearbyRoutes,
+    ready: nearbyReady,
+  } = useNearbyBusMapPoints(located ?? api.search.near)
+  // Chosen stops stay in the list, marked, so a second click takes them off.
   const nearbyStops = pointsByDistance(
     // Individual stops a route serves, as the search lists them.
-    nearby.filter(
-      (point) =>
-        !ids.includes(point.id) && (nearbyRoutes.get(point.id)?.length ?? 0) > 0
-    ),
+    nearby.filter((point) => (nearbyRoutes.get(point.id)?.length ?? 0) > 0),
     located ?? api.search.near ?? { lat: 51.5074, lon: -0.1278 }
   ).slice(0, 8)
   const points = useMemo(() => {
@@ -184,6 +248,26 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     ...busArrivalsRequest(ids.join(",")),
     siteScope: "board",
   })
+  const noTimesKey = [...stopsWithoutLiveTimes(ids, arrivals)].join(",")
+  const noLiveTimes = useMemo(
+    () => new Set(noTimesKey ? noTimesKey.split(",") : []),
+    [noTimesKey]
+  )
+  const hoverRow = (id: string) => (hovered: boolean) =>
+    setHoveredId(hovered ? id : null)
+
+  const stopOfPoint = (point: ExplorerPoint): BusStopInfo => ({
+    id: point.id,
+    name: point.name,
+    letter: point.stopLetter,
+    context: point.towards ? `towards ${point.towards}` : undefined,
+    routes: nearbyRoutes.get(point.id) ?? [],
+  })
+  const previewPoint = points.find((point) => point.id === previewId)
+  const preview = previewPoint
+    ? (stops.find((stop) => stop?.id === previewPoint.id) ??
+      stopOfPoint(previewPoint))
+    : undefined
 
   const item = (route: string) => ({
     name: `route ${route}`,
@@ -215,14 +299,35 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       </div>
       <CustomiseEditorMap
         points={points}
-        selectedId={ids[0] ?? null}
+        selectedIds={chosenIds}
+        hoveredId={hoveredId}
+        onHoverChange={setHoveredId}
+        unavailableIds={noLiveTimes}
         initialView={boardStopView(api.search.near)}
         flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
         userLocation={located}
-        fitToPoints={!located && nearby.length > 0}
-        onSelect={(point) => {
-          if (!ids.includes(point.id)) api.setBusStops([...ids, point.id])
-        }}
+        // Once, with the chosen stops and the nearby ones both in.
+        fitToPoints={!located && boardReady && nearbyReady}
+        fitOnce
+        onSelect={(point) => setPreviewId(point.id)}
+        preview={
+          preview ? (
+            <PinPreview
+              name={`${preview.name}${preview.letter ? ` stop ${preview.letter}` : ""}`}
+              chosen={chosenIds.has(preview.id)}
+              onToggle={() => api.toggleBusStop(preview.id)}
+              onClose={() => setPreviewId(null)}
+            >
+              <div className="flex items-start gap-2">
+                <StopBody
+                  stop={preview}
+                  noLiveTimes={noLiveTimes.has(preview.id)}
+                  allRoutes
+                />
+              </div>
+            </PinPreview>
+          ) : null
+        }
       />
       {nearbyStops.length > 0 ? (
         <section aria-label="Nearby stops" data-nearby-list className="space-y-1">
@@ -231,14 +336,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
               <StopRow
                 key={point.id}
                 id={point.id}
-                stop={{
-                  id: point.id,
-                  name: point.name,
-                  letter: point.stopLetter,
-                  context: point.towards ? `towards ${point.towards}` : undefined,
-                  routes: nearbyRoutes.get(point.id) ?? [],
-                }}
-                onAdd={() => api.setBusStops([...ids, point.id])}
+                stop={stopOfPoint(point)}
+                noLiveTimes={noLiveTimes.has(point.id)}
+                chosen={chosenIds.has(point.id)}
+                onToggle={() => api.toggleBusStop(point.id)}
+                hovered={hoveredId === point.id}
+                onHoverChange={hoverRow(point.id)}
               />
             ))}
           </ul>
@@ -267,9 +370,10 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
                 key={id}
                 id={id}
                 stop={stops[index]}
-                onRemove={() =>
-                  api.setBusStops(ids.filter((item) => item !== id))
-                }
+                noLiveTimes={noLiveTimes.has(id)}
+                onRemove={() => api.toggleBusStop(id)}
+                hovered={hoveredId === id}
+                onHoverChange={hoverRow(id)}
               />
             ))}
           </ul>
