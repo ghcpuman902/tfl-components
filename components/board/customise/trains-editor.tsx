@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react"
 import {
   AddStopsSheet,
   EditorDiscovery,
+  useDiscoveryFitPadding,
   useEditorMapSlot,
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
@@ -20,7 +21,7 @@ import {
   SectionHeading,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
-import { SearchResultRow } from "@/components/home/place-search"
+import { SCROLL_GUTTER, SearchResultRow } from "@/components/home/place-search"
 import {
   addLine,
   moveLineToTop,
@@ -35,7 +36,9 @@ import {
   pointsByDistance,
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
+import { withMinimumFrame } from "@/lib/tfl/board-trains-stations"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { cn } from "@/lib/utils"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 
 /** How many nearby stations the list offers under the field. */
@@ -99,7 +102,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     ? [...basePoints, ...results.filter((point) => !seen.has(point.id))]
     : basePoints
   const chosenIds = new Set(points.filter(isChosen).map((point) => point.id))
-  const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
+  // One result is a point: give it about a kilometre each way so the streets around it read.
+  const resultBounds = results?.length
+    ? withMinimumFrame(lngLatBoundsOfPoints(results))
+    : undefined
+  // The panel sits over the map's top at rest too (nearest list), so every fit pads for it.
+  const framePadding = useDiscoveryFitPadding(discoveryWide)
   // At rest, and again after a clear: the chosen stations and the nearest ones (every station is drawn).
   // Taken once when the stations first load, so choosing or removing one never moves the camera.
   const [homeBounds, setHomeBounds] = useState<
@@ -151,9 +159,9 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
         className={
           discoverySheet
             ? // Takes only the space left under the field and the map, so neither shrinks over it.
-              "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4"
+              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
             : discoveryWide
-              ? "min-h-0 overflow-y-auto overscroll-contain px-4"
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
               : "space-y-1"
         }
       >
@@ -215,17 +223,8 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
           : (homeBounds ?? undefined))
       }
       userLocation={located}
-      // Results frame in the map's open part, below the results panel (60% at most).
-      fitPadding={
-        resultBounds && mapSlot
-          ? {
-              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
-              right: 32,
-              bottom: 32,
-              left: 32,
-            }
-          : undefined
-      }
+      // The frame sits in the map's open part, below the panel.
+      fitPadding={framePadding}
       onSelect={(point) => setPreviewId(point.id)}
       preview={
         preview ? (

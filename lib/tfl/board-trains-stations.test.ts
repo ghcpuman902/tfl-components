@@ -4,6 +4,7 @@ import { createBoardSetupDraft } from "@/lib/tfl/board-setup-state"
 import {
   draftWithStationPlaced,
   draftWithStationToggled,
+  withMinimumFrame,
 } from "@/lib/tfl/board-trains-stations"
 
 const LINES: Record<string, string[]> = {
@@ -51,5 +52,21 @@ describe("draftWithStationPlaced", () => {
     assert.equal(next.stopId, "C")
     assert.equal(next.stopName, "Station C")
     assert.deepEqual(next.moreStopIds, ["A", "B"])
+  })
+})
+
+describe("withMinimumFrame", () => {
+  it("gives one point about a kilometre each way, centred on it", () => {
+    const box = withMinimumFrame({ west: -0.1, east: -0.1, south: 51.5, north: 51.5 })!
+    assert.ok(box.east - box.west >= 0.0145 - 1e-9)
+    assert.ok(box.north - box.south >= 0.009 - 1e-9)
+    assert.ok(Math.abs((box.east + box.west) / 2 + 0.1) < 1e-9)
+  })
+  it("leaves a larger frame alone", () => {
+    const big = { west: -0.2, east: -0.05, south: 51.4, north: 51.55 }
+    assert.deepEqual(withMinimumFrame(big), big)
+  })
+  it("passes nothing through", () => {
+    assert.equal(withMinimumFrame(null), undefined)
   })
 })
