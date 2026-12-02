@@ -88,6 +88,14 @@ const StopBody = ({
   allRoutes?: boolean
 }) => {
   const routes = dayRoutes(stop?.routes ?? [])
+  // Nothing known yet: square bars of the final row's size, so Height and the lists never jump.
+  if (!stop)
+    return (
+      <span aria-hidden data-stop-skeleton className="min-w-0 flex-1 animate-pulse">
+        <span className="block h-[1.55rem] w-2/3 bg-muted" />
+        <span className="mt-0.5 block h-5 w-1/3 bg-muted" />
+      </span>
+    )
   return (
     <>
       <span className="min-w-0 flex-1">
@@ -336,9 +344,17 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     context: point.towards ? `towards ${point.towards}` : undefined,
     routes: nearbyRoutes.get(point.id) ?? [],
   })
+  // A chosen stop the server has not answered for yet shows what the map and the nearby list know.
+  const pointOf = new Map(
+    [...boardPoints, ...nearby].map((point) => [point.id, point] as const)
+  )
+  const shown = ids.map((id, index) => {
+    const point = pointOf.get(id)
+    return stops[index] ?? (point ? stopOfPoint(point) : undefined)
+  })
   const previewPoint = points.find((point) => point.id === previewId)
   const preview = previewPoint
-    ? (stops.find((stop) => stop?.id === previewPoint.id) ??
+    ? (shown.find((stop) => stop?.id === previewPoint.id) ??
       stopOfPoint(previewPoint))
     : undefined
 
@@ -398,7 +414,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           <StopRow
             key={id}
             id={id}
-            stop={stops[index]}
+            stop={shown[index]}
             noLiveTimes={noLiveTimes.has(id)}
             onRemove={() => api.toggleBusStop(id)}
             hovered={hoveredId === id}
@@ -525,7 +541,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
               <StopRow
                 key={id}
                 id={id}
-                stop={stops[index]}
+                stop={shown[index]}
                 noLiveTimes={noLiveTimes.has(id)}
                 onRemove={() => api.toggleBusStop(id)}
                 hovered={hoveredId === id}
@@ -537,7 +553,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           <p className="text-sm text-muted-foreground">No bus stop yet.</p>
         ) : null}
       </section>
-      {stops.map((stop) =>
+      {shown.map((stop) =>
         stop && stop.routes.length > 0 ? (
           <StopRoutesSection key={stop.id} api={api} stop={stop} item={itemAt(stop.id)} />
         ) : null
