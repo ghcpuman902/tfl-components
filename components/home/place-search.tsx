@@ -658,6 +658,12 @@ export const PlaceSearch = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [located])
 
+  // The station list arrived after a query was typed: work the same query out again.
+  const stationCount = stations.length
+  useEffect(() => {
+    if (stationCount > 0) searchRef.current?.indexReady()
+  }, [stationCount])
+
   // The index is a big static chunk: fetched when the browser is idle or the box is focused.
   const ensureIndex = () => {
     if (kitRef.current) return
@@ -1010,12 +1016,15 @@ export const PlaceSearch = ({
     )
   }
 
+  // The station list is a separate load: until it is in, "no match" would be a guess.
+  const stationsReady = mode !== "rail" || stations.length > 0
+  const waitingForList = mode === "rail" && Boolean(state.query.trim()) && rows.length === 0 && !stationsReady
   const empty =
     mode === "river"
       ? docks.length === 0 && Boolean(state.query.trim())
       : mode === "cycle"
       ? !dockSearch.pending && !dockSearch.error && docks.length === 0 && Boolean(state.query.trim())
-      : state.query.trim() && rows.length === 0 && indexReady && (state.status === "ok" || state.status === "idle")
+      : state.query.trim() && rows.length === 0 && indexReady && stationsReady && (state.status === "ok" || state.status === "idle")
   const nearestNote = mode && !state.query.trim() && entries.length > 0 ? "Nearest first." : null
   const footer =
     mode === "river"
@@ -1026,7 +1035,9 @@ export const PlaceSearch = ({
         ? "Searching bus stops…"
         : state.status === "failed"
           ? state.message
-          : empty
+          : waitingForList
+            ? "Loading stations…"
+            : empty
             ? mode
               ? noMatchFor(mode)
               : NO_PLACES
