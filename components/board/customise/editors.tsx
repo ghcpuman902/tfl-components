@@ -55,6 +55,7 @@ import {
   selectRiverPier,
   trainsMapStations,
   nearMeFitBounds,
+  lngLatBoundsOfPoints,
 } from "@/lib/tfl/customise-editor-map"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import {
@@ -81,6 +82,7 @@ export const EditorSearch = ({
   onLocate,
   onOpenChange,
   between,
+  onResultPoints,
 }: {
   api: CustomiseController
   mode: SearchMode
@@ -93,11 +95,14 @@ export const EditorSearch = ({
   onOpenChange?: (open: boolean) => void
   /** Phone Add stops sheet: the editor's map, between the field and the results. */
   between?: ReactNode
+  /** While typing: the listed results, for the editor's map. */
+  onResultPoints?: (points: readonly ExplorerPoint[] | null) => void
 }) => (
   <PlaceSearch
     // In the two-column modal and the phone's Add stops sheet the open view stays in its container.
     contained={useEditorMapSlot() != null || between != null}
     between={between}
+    onResultPoints={onResultPoints}
     onOpenChange={onOpenChange}
     stations={api.search.stations}
     hubStationIds={api.search.hubStationIds}
@@ -230,7 +235,22 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       lat: CENTRAL_THAMES_VIEW.lat,
       lon: CENTRAL_THAMES_VIEW.lon,
     }
-  const { points, nearby, ready } = useNearbyCycleMapPoints(origin, docks)
+  const { points: basePoints, nearby, ready } = useNearbyCycleMapPoints(origin, docks)
+  // While typing: the search's docks, pinned on this map and framed once per result set.
+  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
+  const points = useMemo(() => {
+    if (!results) return basePoints
+    const seen = new Set(basePoints.map((dock) => dock.id))
+    return [...basePoints, ...results.filter((dock) => !seen.has(dock.id))]
+  }, [basePoints, results])
+  const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
+  const mapSlot = useEditorMapSlot()
+  // After a search, the camera comes back to the docks it framed before.
+  const [searched, setSearched] = useState(false)
+  const homeBounds = useMemo(
+    () => (searched ? lngLatBoundsOfPoints(basePoints) : undefined),
+    [searched, basePoints]
+  )
   const chosenKey = ids.map(formatBikePointId).join(",")
   const chosen = useMemo(
     () => new Set(chosenKey ? chosenKey.split(",") : []),
@@ -239,11 +259,12 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const noCounts = useMemo(
     () =>
       new Set(
-        points
+        // Search results carry no counts (TfL's search sends none); only known docks can be "no data".
+        basePoints
           .filter((dock) => dock.bikes == null && dock.spaces == null)
           .map((dock) => dock.id)
       ),
-    [points]
+    [basePoints]
   )
   // The nearest docks; a chosen one stays, marked, so a second tap takes it off.
   const nearbyDocks = pointsByDistance(nearby, origin).slice(0, 8)
@@ -319,8 +340,22 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       onHoverChange={setHoveredId}
       unavailableIds={noCounts}
       initialView={boardStopView(api.search.near)}
-      flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
+      flyToBounds={
+        resultBounds ??
+        (located ? nearMeFitBounds(located, nearby) : (homeBounds ?? undefined))
+      }
       userLocation={located}
+      // Results frame in the map's open part, below the results panel (60% at most).
+      fitPadding={
+        resultBounds && mapSlot
+          ? {
+              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
+              right: 32,
+              bottom: 32,
+              left: 32,
+            }
+          : undefined
+      }
       // Once, with the chosen docks and the nearby ones both in.
       fitToPoints={ready && docksReady}
       fitOnce
@@ -362,6 +397,10 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}
+      onResultPoints={(found) => {
+        setResults(found)
+        if (found?.length) setSearched(true)
+      }}
     />
   )
   return (

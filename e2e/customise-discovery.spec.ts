@@ -97,6 +97,7 @@ test.describe("Customise discovery at 390px", () => {
     const map = page.locator(`${add} [data-customise-editor-map]`)
     await expect(map).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
 
+    const centreBefore = await map.getAttribute("data-map-center")
     const field = page.locator(`${add} [role=combobox]`).first()
     const before = await field.boundingBox()
     await field.click()
@@ -112,10 +113,35 @@ test.describe("Customise discovery at 390px", () => {
     expect(await scrollers(page, add)).toBeLessThanOrEqual(1)
     await expect(page.locator(`${add} [data-search-map]`)).toHaveCount(0)
 
+    // The map frames the typed results (once per result set), away from the Board's stop.
+    await expect
+      .poll(() => map.getAttribute("data-map-center"), { timeout: 10_000 })
+      .not.toBe(centreBefore)
     await field.fill("")
-    const pin = map.locator(".maplibregl-marker").first()
-    await expect(pin).toBeVisible({ timeout: 20_000 })
-    await pin.tap({ force: true })
+    // Cleared: the camera flies back to the stops it framed before; wait until it settles.
+    await expect
+      .poll(async () => {
+        const first = await map.getAttribute("data-map-center")
+        await page.waitForTimeout(400)
+        return first === (await map.getAttribute("data-map-center"))
+      }, { timeout: 10_000 })
+      .toBe(true)
+    // Tap a pin that is on screen in the map.
+    await expect(map.locator(".maplibregl-marker").first()).toBeAttached({ timeout: 20_000 })
+    const at = await map.evaluate((element) => {
+      const frame = element.getBoundingClientRect()
+      for (const marker of element.querySelectorAll(".maplibregl-marker")) {
+        const box = marker.getBoundingClientRect()
+        const x = box.x + box.width / 2
+        const y = box.y + box.height / 2
+        if (x > frame.left && x < frame.right && y > frame.top && y < frame.bottom &&
+            marker.contains(document.elementFromPoint(x, y)))
+          return { x, y }
+      }
+      return null
+    })
+    expect(at).not.toBeNull()
+    await page.touchscreen.tap(at!.x, at!.y)
     await expect(page.locator(`${add} [data-pin-preview]`)).toBeVisible()
   })
 })

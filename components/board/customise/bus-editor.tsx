@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { getBoardBusStopDestinations } from "@/lib/tfl/board-place-search-action"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -36,6 +37,7 @@ import {
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { useDualPathArrivals } from "@/hooks/use-dual-path-arrivals"
 import { busArrivalsRequest } from "@/lib/tfl/board-bus-stops"
@@ -48,6 +50,7 @@ import {
 } from "@/lib/tfl/board-customise"
 import {
   boardStopView,
+  lngLatBoundsOfPoints,
   nearMeFitBounds,
   pointsByDistance,
   stopsWithoutLiveTimes,
@@ -56,6 +59,11 @@ import { routesOf } from "@/lib/tfl/customise-selection"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
 import { cn } from "@/lib/utils"
+
+/** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
+const pointsWithHover = (event: { pointerType: string }) =>
+  event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
+
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
   (row.lineId ?? "").toLowerCase() === route.toLowerCase() ||
@@ -132,8 +140,13 @@ const StopRow = ({
       "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
       hovered && "bg-muted"
     )}
-    onMouseEnter={() => onHoverChange(true)}
-    onMouseLeave={() => onHoverChange(false)}
+    // A real pointer only: a tap must not leave the row lit (touch has no hover).
+    onPointerEnter={(event) => {
+      if (pointsWithHover(event)) onHoverChange(true)
+    }}
+    onPointerLeave={(event) => {
+      if (pointsWithHover(event)) onHoverChange(false)
+    }}
   >
     <Body
       {...(onToggle
@@ -231,7 +244,8 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   )
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Two-column modal: search and nearby rows float over the map on the right.
-  const discoveryWide = useEditorMapSlot() != null
+  const mapSlot = useEditorMapSlot()
+  const discoveryWide = mapSlot != null
   // Phone: discovery is its own sheet over the mode config (Add stops).
   const discoverySheet = useInPhoneEditorSheet()
   const [searching, setSearching] = useState(false)
@@ -250,10 +264,23 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     nearby.filter((point) => (nearbyRoutes.get(point.id)?.length ?? 0) > 0),
     located ?? api.search.near ?? { lat: 51.5074, lon: -0.1278 }
   ).slice(0, 8)
+  // While typing: the search's results, pinned on this map and framed once per result set.
+  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
   const points = useMemo(() => {
     const seen = new Set(boardPoints.map((point) => point.id))
-    return [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
-  }, [boardPoints, nearby])
+    const all = [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
+    for (const point of all) seen.add(point.id)
+    return results
+      ? [...all, ...results.filter((point) => !seen.has(point.id))]
+      : all
+  }, [boardPoints, nearby, results])
+  const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
+  // After a search, the camera comes back to the stops it framed before.
+  const [searched, setSearched] = useState(false)
+  const homeBounds = useMemo(
+    () => (searched ? lngLatBoundsOfPoints([...boardPoints, ...nearby]) : undefined),
+    [searched, boardPoints, nearby]
+  )
   // Only for each route's destination.
   const arrivals = useDualPathArrivals({
     ...busArrivalsRequest(ids.join(",")),
@@ -264,6 +291,22 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     () => new Set(noTimesKey ? noTimesKey.split(",") : []),
     [noTimesKey]
   )
+  // Timetable destinations, for routes with no bus due right now.
+  const idsKey = ids.join(",")
+  const [destinations, setDestinations] = useState<{
+    key: string
+    byStop: Record<string, Record<string, string>>
+  }>({ key: "", byStop: {} })
+  useEffect(() => {
+    if (!idsKey) return
+    let live = true
+    void getBoardBusStopDestinations(idsKey.split(",")).then((byStop) => {
+      if (live) setDestinations({ key: idsKey, byStop })
+    })
+    return () => {
+      live = false
+    }
+  }, [idsKey])
   const hoverRow = (id: string) => (hovered: boolean) =>
     setHoveredId(hovered ? id : null)
 
@@ -280,14 +323,17 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       stopOfPoint(previewPoint))
     : undefined
 
-  const item = (route: string) => ({
+  const itemAt = (stopId: string) => (route: string) => ({
     name: `route ${route}`,
     body: (
       <>
         <BusNumberChip label={route} />
         {/* Wraps under itself, so the chip and the first line stay at the row's top. */}
         <span className="min-w-0 flex-1 text-sm leading-5 text-pretty text-muted-foreground">
-          {arrivals.data.find((row) => sameRoute(row, route))?.destinationName}
+          {arrivals.data.find((row) => sameRoute(row, route))?.destinationName ??
+            (destinations.byStop[stopId]?.[route.toLowerCase()]
+              ? tidyDisplayName(destinations.byStop[stopId][route.toLowerCase()])
+              : undefined)}
         </span>
       </>
     ),
@@ -348,8 +394,22 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       onHoverChange={setHoveredId}
       unavailableIds={noLiveTimes}
       initialView={boardStopView(api.search.near)}
-      flyToBounds={located ? nearMeFitBounds(located, nearby) : undefined}
+      flyToBounds={
+        resultBounds ??
+        (located ? nearMeFitBounds(located, nearby) : (homeBounds ?? undefined))
+      }
       userLocation={located}
+      // Results frame in the map's open part, below the results panel (60% at most).
+      fitPadding={
+        resultBounds && mapSlot
+          ? {
+              top: Math.round(mapSlot.clientHeight * 0.6) + 24,
+              right: 32,
+              bottom: 32,
+              left: 32,
+            }
+          : undefined
+      }
       // Once, with the chosen stops and the nearby ones both in.
       fitToPoints={!located && boardReady && nearbyReady}
       fitOnce
@@ -387,6 +447,10 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}
+      onResultPoints={(found) => {
+        setResults(found)
+        if (found?.length) setSearched(true)
+      }}
     />
   )
   return (
@@ -442,7 +506,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       </section>
       {stops.map((stop) =>
         stop && stop.routes.length > 0 ? (
-          <StopRoutesSection key={stop.id} api={api} stop={stop} item={item} />
+          <StopRoutesSection key={stop.id} api={api} stop={stop} item={itemAt(stop.id)} />
         ) : null
       )}
       {panelShown(api.layout, "bus") ? (

@@ -16,6 +16,17 @@ describe("tidyDisplayName", () => {
     ])
       assert.equal(tidyDisplayName(name), name)
   })
+  it("drops the part TfL cut mid-word at its 40-character cap", () => {
+    assert.equal(
+      tidyDisplayName("Oxford Circus Station  / Great Titchfiel"),
+      "Oxford Circus Station"
+    )
+    // Shorter names keep every part.
+    assert.equal(
+      tidyDisplayName("Oxford Circus Station / Regent Street"),
+      "Oxford Circus Station / Regent Street"
+    )
+  })
   it("tidies the Board's dock names for display and keeps ids and counts", () => {
     const clean = { id: "BikePoints_2", name: "Crosswall, Tower", bikes: 10 }
     const docks = [{ id: "BikePoints_1", name: "Tower Gardens , Tower", bikes: 11 }, clean]

@@ -73,6 +73,40 @@ export async function getBoardBusStopRoutes(
   }
 }
 
+/**
+ * Where each route at a stop is heading, from TfL's timetable (not live
+ * arrivals), so a route with no bus due (a night route by day) still names
+ * its destination. Keyed by stop, then by lower-case route id.
+ */
+export async function getBoardBusStopDestinations(
+  stopIds: readonly string[]
+): Promise<Record<string, Record<string, string>>> {
+  const ids = [
+    ...new Set(stopIds.map((id) => id.trim()).filter(isBoardableBusStopId)),
+  ].slice(0, MAX_CYCLE_DOCK_LABELS)
+  const client = getTflClient()
+  const entries = await Promise.all(
+    ids.map(async (id) => {
+      const byRoute: Record<string, string> = {}
+      try {
+        for (const section of await client.stopPoint.getRoute(id)) {
+          const route = (section.lineId ?? "").toLowerCase()
+          const text = (
+            section.vehicleDestinationText ||
+            section.destinationName ||
+            ""
+          ).trim()
+          if (route && text && !byRoute[route]) byRoute[route] = text
+        }
+      } catch {
+        // No timetable for this stop: its rows fall back to live arrivals only.
+      }
+      return [id, byRoute] as const
+    })
+  )
+  return Object.fromEntries(entries)
+}
+
 export async function getBoardRiverPiers(): Promise<SearchBoardPlacesResult> {
   try {
     const piers = await getExplorerRiverPiers()

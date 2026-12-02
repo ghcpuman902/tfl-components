@@ -99,6 +99,11 @@ import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { cn } from "@/lib/utils"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
 
+/** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
+const pointsWithHover = (event: { pointerType: string }) =>
+  event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
+
+
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
 const INSTANT_LIMIT = 40
 /** The most of the screen the open view will leave above the field to keep it in place. */
@@ -462,6 +467,11 @@ export type PlaceSearchProps = {
   /** Contained only: shown between the field and the results (the phone sheet's map). */
   between?: ReactNode
   /**
+   * Contained only: the listed results as map points while a query is typed
+   * (null otherwise), so the editor's own map can pin and frame them.
+   */
+  onResultPoints?: (points: readonly ExplorerPoint[] | null) => void
+  /**
    * Bus or dock editor: "Near me" hands your position to the editor (its own
    * map flies there) instead of opening the search view over the page.
    */
@@ -493,6 +503,7 @@ export const PlaceSearch = ({
   onLocate,
   contained = false,
   between,
+  onResultPoints,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -829,6 +840,32 @@ export const PlaceSearch = ({
     // approved search view stays pixel-identical.
     return mapStoreArmed ? storedMapPoints : listed
   }, [docks, mode, rows, mapStoreArmed, storedMapPoints])
+
+  // Contained: hand the listed results to the editor's map while typing.
+  const resultPointsRef = useRef(onResultPoints)
+  useEffect(() => {
+    resultPointsRef.current = onResultPoints
+  })
+  // Only the rows the list shows, so the map frames what you can read.
+  // Keyed by ids: the list arrays are rebuilt every render.
+  const listedRows = [best, ...items.map((item) => item.row)].filter(
+    (row): row is StopRow => row != null && row.lat != null && row.lon != null
+  )
+  const listedKey = listedRows.map((row) => row.id).join(",")
+  const listedPoints = useMemo(
+    () =>
+      mode === "cycle"
+        ? points
+        : listedKey
+          ? listedRows.map(pointOfRow)
+          : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, points, listedKey]
+  )
+  const shownResults = contained && open && typed ? listedPoints : null
+  useEffect(() => {
+    resultPointsRef.current?.(shownResults)
+  }, [shownResults])
 
   // Typed: the result stops stay pins at any zoom; the other stops in view are the dots below the pin zoom.
   const drawsDots = mode === undefined || mode === "bus"
@@ -1310,8 +1347,19 @@ export const SearchResultRow = ({
 }) => (
   <li
     className={hovered ? "bg-muted" : undefined}
-    onMouseEnter={onHoverChange && (() => onHoverChange(true))}
-    onMouseLeave={onHoverChange && (() => onHoverChange(false))}
+    // A real pointer only: a tap must not leave the row lit (touch has no hover).
+    onPointerEnter={
+      onHoverChange &&
+      ((event) => {
+        if (pointsWithHover(event)) onHoverChange(true)
+      })
+    }
+    onPointerLeave={
+      onHoverChange &&
+      ((event) => {
+        if (pointsWithHover(event)) onHoverChange(false)
+      })
+    }
   >
     <button
       type="button"
