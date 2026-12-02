@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { XIcon } from "lucide-react"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
@@ -14,12 +14,34 @@ import {
   pointsOutsideView,
 } from "@/lib/tfl/customise-editor-map"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { distanceMeters } from "@/lib/tfl/geo"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 
 type Bounds = { west: number; east: number; south: number; north: number }
 
 // One function for every render: a new one would make the map rebuild its pins.
 const tidyPointLabel = (point: ExplorerPoint) => tidyDisplayName(point.name)
+
+/** Two stops this close with the same name (the two sides of a road) share one label. */
+const SHARED_LABEL_METRES = 250
+
+/** Pins whose label repeats a nearby pin's name: drawn, but not labelled twice. */
+const repeatedLabelIds = (points: readonly ExplorerPoint[]) => {
+  const labelled: { name: string; lat: number; lon: number }[] = []
+  const repeated = new Set<string>()
+  for (const point of points) {
+    if (point.lat == null || point.lon == null) continue
+    const name = tidyDisplayName(point.name)
+    const near = labelled.some(
+      (other) =>
+        other.name === name &&
+        distanceMeters(other.lat, other.lon, point.lat!, point.lon!) < SHARED_LABEL_METRES
+    )
+    if (near) repeated.add(point.id)
+    else labelled.push({ name, lat: point.lat, lon: point.lon })
+  }
+  return repeated
+}
 
 const boundsKey = (box: Bounds | undefined) =>
   box ? `${box.west},${box.east},${box.south},${box.north}` : ""
@@ -101,6 +123,14 @@ export const CustomiseEditorMap = ({
   }
   // In the two-column modal the map fills the right half at full height,
   // under the search panel; the pin card stays below that panel.
+  const repeatedKey = [...repeatedLabelIds(props.points)].join(",")
+  // Stable while the repeats are the same, so the map does not rebuild its pins.
+  const pointLabel = useMemo(() => {
+    if (!repeatedKey) return tidyPointLabel
+    const repeated = new Set(repeatedKey.split(","))
+    return (point: ExplorerPoint) =>
+      repeated.has(point.id) ? "" : tidyDisplayName(point.name)
+  }, [repeatedKey])
   const slot = useEditorMapSlot()
   const height = slot
     ? "h-full min-h-0"
@@ -120,7 +150,7 @@ export const CustomiseEditorMap = ({
         cooperativeGestures={false}
         followSelected={false}
         collapseAttribution
-        pointLabel={tidyPointLabel}
+        pointLabel={pointLabel}
         className={cn(height, "w-full rounded-none", className)}
         onViewChange={(next) => {
           setCenter(`${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`)
@@ -131,17 +161,14 @@ export const CustomiseEditorMap = ({
         flyToKey={shown?.key ?? 0}
         {...props}
       />
-      {outside.length > 0 ? (
+      {outside.length > 0 && slot ? (
         <Button
           type="button"
           variant="outline"
           size="lg"
           data-outside-note
-          className={cn(
-            "absolute left-3 z-10 min-h-11 dark:bg-background",
-            // The search panel holds the top of the map in the two-column modal.
-            slot ? "bottom-3" : "top-3"
-          )}
+          // The search panel holds the top of the map in the two-column modal.
+          className="absolute bottom-3 left-3 z-10 min-h-11 dark:bg-background"
           onClick={showAll}
         >
           {outside.length} more selected outside the map
@@ -150,5 +177,25 @@ export const CustomiseEditorMap = ({
       {preview ? <div className="contents">{preview}</div> : null}
     </div>
   )
-  return slot ? createPortal(map, slot) : map
+  if (slot) return createPortal(map, slot)
+  // Above a list (phone sheet, narrow modal) the note sits under the map, so it covers no labels.
+  return (
+    <>
+      {map}
+      {outside.length > 0 ? (
+        <div className="px-4 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            data-outside-note
+            className="min-h-11 w-full dark:bg-background"
+            onClick={showAll}
+          >
+            {outside.length} more selected outside the map
+          </Button>
+        </div>
+      ) : null}
+    </>
+  )
 }
