@@ -108,8 +108,8 @@ test.describe("Customise reference at 1440px", () => {
     expect(below).toBeGreaterThan(0)
   })
 
-  test("panning shows more stops with no search", async ({ page }) => {
-    await openBuses(page)
+  test("panning shows more docks with no search", async ({ page }) => {
+    await openCycle(page)
     await settledCentre(page)
     const before = new Set(await pinIds(page))
     const slot = (await page.locator("[data-editor-map-slot]").boundingBox())!
@@ -172,5 +172,15 @@ test.describe("Customise reference at 1440px", () => {
     await page.mouse.move(from.x + from.width / 2, top.y + 2, { steps: 12 })
     await page.mouse.up()
     await expect.poll(names).toEqual([order[1], order[0], ...order.slice(2)])
+  })
+
+  test("route names keep one left edge from row 1 to row 10", async ({ page }) => {
+    await openBuses(page)
+    const rows = page.locator(`${SHEET} ol[aria-label^="Routes at"]`).first().locator(":scope > li")
+    await expect(rows.nth(9)).toBeVisible({ timeout: 20_000 })
+    const lefts = await rows.evaluateAll((items) =>
+      items.map((item) => Math.round((item.querySelector("[data-row-number]")?.nextElementSibling as HTMLElement).getBoundingClientRect().left))
+    )
+    expect(new Set(lefts).size).toBe(1)
   })
 })

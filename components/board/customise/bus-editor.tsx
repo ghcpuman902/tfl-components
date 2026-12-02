@@ -33,10 +33,9 @@ import {
   type BusStopInfo,
 } from "@/components/board/customise/use-bus-stops"
 import {
+  useAllBusStopDots,
   useBusMapPoints,
-  useBusStopsInView,
   useNearbyBusMapPoints,
-  useSettledUserView,
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
@@ -61,7 +60,6 @@ import {
 import { routesOf } from "@/lib/tfl/customise-selection"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
-import { PIN_MIN_ZOOM } from "@/lib/tfl/homepage-live/search-frame"
 import { ROW_HOVER, SCROLL_GUTTER } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
 
@@ -69,6 +67,9 @@ import { cn } from "@/lib/utils"
 const pointsWithHover = (event: { pointerType: string }) =>
   event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
 
+
+/** Above the map's top zoom, so the dots never give way to pins for stops that are not listed. */
+const DOTS_AT_EVERY_ZOOM = 24
 
 const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
   (row.lineId ?? "").toLowerCase() === route.toLowerCase() ||
@@ -272,18 +273,17 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   ).slice(0, 8)
   // While typing: the search's results, pinned on this map and framed once per result set.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
-  // Panned or zoomed by the user: every stop in view, with no search.
-  const { view, onViewChange } = useSettledUserView()
-  const inView = useBusStopsInView(view)
+  // Every stop is drawn at once as a dot (the cached stop index), like stations and piers.
+  const allDots = useAllBusStopDots()
   const points = useMemo(() => {
     const seen = new Set(boardPoints.map((point) => point.id))
     const all = [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
     for (const point of all) seen.add(point.id)
     const found = results ? results.filter((point) => !seen.has(point.id)) : []
     for (const point of found) seen.add(point.id)
-    return [...all, ...found, ...inView.points.filter((point) => !seen.has(point.id))]
-  }, [boardPoints, nearby, results, inView.points])
-  // The stops shown before any pan stay pins at every zoom; the rest are dots when zoomed out.
+    return [...all, ...found]
+  }, [boardPoints, nearby, results])
+  // The listed stops stay pins at every zoom; every other stop is a dot.
   const pinnedKey = [...boardPoints, ...nearby, ...(results ?? [])]
     .map((point) => point.id)
     .join(",")
@@ -333,7 +333,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     name: point.name,
     letter: point.stopLetter,
     context: point.towards ? `towards ${point.towards}` : undefined,
-    routes: nearbyRoutes.get(point.id) ?? inView.routes.get(point.id) ?? [],
+    routes: nearbyRoutes.get(point.id) ?? [],
   })
   const previewPoint = points.find((point) => point.id === previewId)
   const preview = previewPoint
@@ -417,9 +417,9 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
         (located ? nearMeFitBounds(located, nearby) : (homeBounds ?? undefined))
       }
       userLocation={located}
-      onViewChange={onViewChange}
-      busDots={inView.dots}
-      pinMinZoom={PIN_MIN_ZOOM}
+      busDots={allDots}
+      // Dots at every zoom: only the listed stops (alwaysPinIds) are pins.
+      pinMinZoom={DOTS_AT_EVERY_ZOOM}
       alwaysPinIds={pinnedIds}
       // Results frame and centre in the map's open part, below the results panel.
       fitPadding={resultsPadding}

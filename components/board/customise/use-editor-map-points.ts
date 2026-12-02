@@ -19,12 +19,8 @@ import {
   inBox,
   padView,
 } from "@/lib/tfl/customise-map-viewport"
-import { busStopDots, PIN_MIN_ZOOM } from "@/lib/tfl/homepage-live/search-frame"
-import {
-  loadStopSearch,
-  type StopRow,
-  type StopSearchKit,
-} from "@/lib/tfl/stop-index"
+import { busStopDots } from "@/lib/tfl/homepage-live/search-frame"
+import { loadStopSearch } from "@/lib/tfl/stop-index"
 
 /** Nearby docks around the Board stop, for the Cycle hire map's default view. */
 export const useNearbyCycleMapPoints = (
@@ -153,88 +149,51 @@ export const useSettledUserView = () => {
   return { view: settled, onViewChange }
 }
 
-/** Bus stops per cell, read once from the bundled stop index and kept. */
-const busCells = new Map<string, readonly StopRow[]>()
+/** All of London: every bus stop in the bundled index is a dot, drawn at once like stations and piers. */
+const LONDON_FRAME = {
+  center: { lat: 51.5074, lon: -0.1278 },
+  bounds: { west: -0.6, south: 51.25, east: 0.4, north: 51.75 },
+}
 
 /**
- * Bus stops in the user's view, from the bundled stop index (loaded once, no
- * network per pan). From PIN_MIN_ZOOM up they are pins with their routes;
- * below it every stop in view is a small dot, as on the landing search map.
+ * Every bus stop as a small dot, from the bundled stop index the landing
+ * search already caches (loaded once, no request per pan). Read once.
  */
-export const useBusStopsInView = (view: MapView | undefined) => {
-  const [kit, setKit] = useState<StopSearchKit | null>(null)
-  const wanted = view != null
+export const useAllBusStopDots = () => {
+  const [dots, setDots] = useState<[number, number][]>(NO_DOTS)
   useEffect(() => {
-    if (!wanted || kit) return
     let live = true
     loadStopSearch().then(
-      (loaded) => {
-        if (live) setKit(loaded)
+      (kit) => {
+        if (live) setDots(busStopDots(kit, LONDON_FRAME))
       },
       () => undefined
     )
     return () => {
       live = false
     }
-  }, [wanted, kit])
-  return useMemo(() => {
-    if (!kit || !view) return NO_BUS_VIEW
-    const frame = { center: view.center, bounds: view.bounds }
-    if (view.zoom < PIN_MIN_ZOOM)
-      return { ...NO_BUS_VIEW, dots: busStopDots(kit, frame) }
-    const box = padView(view.bounds)
-    const rows: StopRow[] = []
-    for (const cell of cellsInView(box)) {
-      let found = busCells.get(cell.key)
-      if (!found) {
-        found = kit
-          .searchStops(kit.index, "", {
-            near: { lat: cell.lat, lon: cell.lon },
-            kinds: ["bus"],
-            limit: BUS_CELL_SCAN,
-          })
-          .filter((row) => inBox(row, cell.box))
-        busCells.set(cell.key, found)
-      }
-      for (const row of found) if (inBox(row, box)) rows.push(row)
-    }
-    return {
-      points: rows.map((row) =>
-        busStopToExplorerPoint({
-          id: row.id,
-          name: row.name,
-          lat: row.lat,
-          lon: row.lon,
-          stopLetter: row.letter,
-          towards: row.towards,
-        })
-      ),
-      routes: new Map(rows.map((row) => [row.id, [...row.lines]])),
-      dots: NO_DOTS,
-    }
-  }, [kit, view])
+  }, [])
+  return dots
 }
 
-/** Enough index rows around a cell's centre to fill a busy central cell. */
-const BUS_CELL_SCAN = 400
 const NO_DOTS: [number, number][] = []
-const NO_BUS_VIEW: {
-  points: ExplorerPoint[]
-  routes: ReadonlyMap<string, readonly string[]>
-  dots: [number, number][]
-} = { points: [], routes: new Map(), dots: NO_DOTS }
 
 /** Docks per cell, each cell read once from TfL and kept for the session. */
 const dockCells = new Map<string, readonly ExplorerPoint[]>()
 const dockCellsLoading = new Set<string>()
 
 /**
- * Cycle docks in the user's view, from LOAD_MIN_ZOOM up: the cells in view
+ * Cycle docks in the user's view (below LOAD_MIN_ZOOM only the centre's cell): the cells in view
  * that are not read yet are read (one TfL call each), and what is read stays.
  */
 export const useCycleDocksInView = (view: MapView | undefined) => {
   const [version, setVersion] = useState(0)
-  const box = view && view.zoom >= LOAD_MIN_ZOOM ? padView(view.bounds) : undefined
+  // Zoomed out: one capped circle (the centre's cell), so a wide view never floods TfL.
+  const box = view
+    ? view.zoom >= LOAD_MIN_ZOOM
+      ? padView(view.bounds)
+      : cellsInView(view.bounds, 1)[0]?.box
+    : undefined
   const missingKey = box
     ? cellsInView(box)
         .filter((cell) => !dockCells.has(cell.key) && !dockCellsLoading.has(cell.key))

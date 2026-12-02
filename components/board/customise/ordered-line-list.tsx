@@ -109,11 +109,11 @@ export const OrderedLineList = ({
                   top && "items-start [&>button]:h-11"
                 )}
               />
-              {/* As wide as the longest number, so the grip sits close to it. */}
+              {/* Always two digits wide, so names never move when the count passes 9. */}
               <span
+                data-row-number
                 className={cn(
-                  "shrink-0 text-right text-sm text-muted-foreground tabular-nums",
-                  ids.length >= 10 ? "w-[2ch]" : "w-[1ch]",
+                  "w-[2ch] shrink-0 text-right text-sm text-muted-foreground tabular-nums",
                   top && "pt-3 leading-5"
                 )}
               >
