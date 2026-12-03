@@ -20,7 +20,6 @@ import { BoardRateLimitScreen } from "@/components/board/board-rate-limit"
 import { BoardGlanceArrivals } from "@/components/board/board-glance-arrivals"
 import { BoardSharedStrip } from "@/components/board/board-shared-strip"
 import { BoardViewFooter } from "@/components/board/board-view-footer"
-import { BoardViewHomeScreenOffer } from "@/components/board/board-view-home-screen-offer"
 import { BoardViewRecovery } from "@/components/board/board-view-recovery"
 import {
   BoardViewDemoNotice,
@@ -401,7 +400,6 @@ export const BoardDisplay = ({
     promptNativeInstall,
   } = useBoardHomeScreen()
   const busLayout = useBusLayout()
-  const [homeScreenOfferOpen, setHomeScreenOfferOpen] = useState(false)
   const boardRootRef = useRef<HTMLDivElement>(null)
 
   const [, rereadInstalled] = useReducer((version: number) => version + 1, 0)
@@ -861,17 +859,14 @@ export const BoardDisplay = ({
     })
 
   const [homeScreenTipClosed, setHomeScreenTipClosed] = useState(false)
+  // The footer's Add to Home Screen brings the tip back, even after it was closed.
+  const [homeScreenTipAsked, setHomeScreenTipAsked] = useState(false)
   const homeScreenTip =
     boardReady &&
     offerInstall &&
     platform === "ios" &&
-    !homeScreenTipClosed &&
-    !readHomeScreenOfferDismissed()
-
-  const handleDismissHomeScreenOffer = useCallback(() => {
-    writeHomeScreenOfferDismissed()
-    setHomeScreenOfferOpen(false)
-  }, [])
+    (homeScreenTipAsked ||
+      (!homeScreenTipClosed && !readHomeScreenOfferDismissed()))
 
   const [demoNoticeDismissed, setDemoNoticeDismissed] = useState(false)
   const demoNoticeOpen =
@@ -923,6 +918,7 @@ export const BoardDisplay = ({
     if (topCardParts?.homeScreen) {
       writeHomeScreenOfferDismissed()
       setHomeScreenTipClosed(true)
+      setHomeScreenTipAsked(false)
     }
   }
 
@@ -1549,7 +1545,10 @@ export const BoardDisplay = ({
           fullscreenError={fullscreen.error}
           onAddToHomeScreen={
             !isGlance && offerInstall && platform === "ios"
-              ? () => setHomeScreenOfferOpen(true)
+              ? () => {
+                  setHomeScreenTipAsked(true)
+                  window.scrollTo({ top: 0, behavior: "smooth" })
+                }
               : undefined
           }
           onChromiumInstall={
@@ -1564,12 +1563,6 @@ export const BoardDisplay = ({
           open={demoNoticeOpen}
           setupHref={demoSetupHref}
           onDismiss={handleDismissDemoNotice}
-        />
-      ) : null}
-      {offerInstall && platform === "ios" && !isGlance ? (
-        <BoardViewHomeScreenOffer
-          open={homeScreenOfferOpen}
-          onDismiss={handleDismissHomeScreenOffer}
         />
       ) : null}
     </div>
