@@ -40,7 +40,7 @@ export const EditorDiscovery = ({ children }: { children: ReactNode }) => {
   return createPortal(
     <div
       data-editor-discovery
-      className="pointer-events-none absolute top-4 right-4 bottom-4 left-4 z-10 flex flex-col"
+      className="pointer-events-none absolute top-4 right-4 bottom-4 left-[calc(1rem-1px)] z-10 flex flex-col"
     >
       {/* The search's own root lays out as a column too, so its results list can scroll.
           With the nearby list under it, the field's root never shrinks: only the list does. */}

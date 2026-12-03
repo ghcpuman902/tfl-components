@@ -75,8 +75,9 @@ test.describe("Customise reference at 1440px", () => {
     ).toHaveCount(0)
     const slot = (await page.locator("[data-editor-map-slot]").boundingBox())!
     const panel = (await page.locator("[data-editor-discovery-panel]").boundingBox())!
-    // The same 16 px inset on both sides.
-    expect(Math.abs(panel.x - slot.x - (slot.x + slot.width - panel.x - panel.width))).toBeLessThanOrEqual(2)
+    // The same 16 px visible gap on both sides, the column's 1px border included.
+    expect(Math.abs(panel.x - slot.x - 16)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(slot.x + slot.width - panel.x - panel.width - 16)).toBeLessThanOrEqual(0.5)
   })
 
   test("results take at most half the column and the map frames them below it", async ({
