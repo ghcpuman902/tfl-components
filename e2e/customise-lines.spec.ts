@@ -106,9 +106,19 @@ test.describe("Line status at 1440px", () => {
 
     // Results are pinned on the network map and framed once; a hover never moves it; clearing returns to the network.
     await expect(map).not.toHaveAttribute("data-map-center", centre!, { timeout: 30_000 })
+    // Results can arrive in two reads, each framed once: wait until the centre holds still.
+    let last: string | null = null
     await expect
-      .poll(async () => map.getAttribute("data-map-center"), { timeout: 10_000 })
-      .toBe(await map.getAttribute("data-map-center"))
+      .poll(
+        async () => {
+          const now = await map.getAttribute("data-map-center")
+          const still = now === last
+          last = now
+          return still
+        },
+        { intervals: [800], timeout: 15_000 }
+      )
+      .toBe(true)
     const framed = await map.getAttribute("data-map-center")
     const options = page.locator(`${SHEET} [role=option]`)
     await options.first().hover()

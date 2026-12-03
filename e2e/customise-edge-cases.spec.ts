@@ -1,0 +1,225 @@
+import { expect, test, type Page } from "@playwright/test"
+
+/**
+ * Edge cases found by trying to break Customise and the Board with old links,
+ * busy stops, twin names and hours with nothing due. Each reads live TfL data
+ * like the rest of this suite.
+ */
+
+const openEditor = async (page: Page, name: string, url: string) => {
+  await page.goto(url)
+  const editor = page
+    .getByRole("button", { name: new RegExp(`^(Edit )?${name}$`) })
+    .first()
+  await expect(async () => {
+    if (!(await editor.isVisible())) {
+      await page.getByRole("button", { name: "Customise", exact: true }).click()
+    }
+    await expect(editor).toBeVisible({ timeout: 3_000 })
+  }).toPass({ timeout: 30_000 })
+  await editor.click()
+  await page.locator("[data-editor-sheet]").first().waitFor({ timeout: 30_000 })
+}
+
+/** Text a person can see cut off with an ellipsis (CSS or typed). */
+const ellipsised = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = []
+    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+      if (!el.offsetParent) continue
+      const style = getComputedStyle(el)
+      const own = [...el.childNodes].some(
+        (node) =>
+          node.nodeType === 3 && (node.textContent ?? "").trim().length > 1
+      )
+      if (!own) continue
+      if (
+        style.textOverflow === "ellipsis" &&
+        el.scrollWidth > el.clientWidth + 1
+      )
+        found.push((el.textContent ?? "").trim().slice(0, 60))
+    }
+    return found
+  })
+
+const board = (page: Page, hash: string) => page.goto(`/board/view${hash}`)
+
+test.describe("Trains: the Board's own station is chosen", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("a board with no chosen station counts its own station as chosen, in the config and in the search list", async ({
+    page,
+  }) => {
+    await openEditor(page, "Trains", "/board")
+    const list = page.getByRole("list", { name: "Stations, in board order" })
+    await expect(list.getByRole("listitem")).toHaveCount(1)
+    await expect(list.getByRole("listitem").first()).toContainText(
+      "Oxford Circus"
+    )
+    const first = page
+      .locator("[data-editor-sheet] [data-nearby-list] li")
+      .first()
+    await expect(first).toContainText("Oxford Circus")
+    await expect(first.locator("[data-chosen-mark]")).toBeVisible()
+  })
+})
+
+test.describe("Board headings with nothing due", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("a stop with no routes in TfL data still names the stop", async ({
+    page,
+  }) => {
+    await board(page, "#p1=bus&b.stop=490000003DS")
+    await expect(page.locator("main")).toContainText("Aldgate", {
+      timeout: 30_000,
+    })
+  })
+
+  // Night buses run through the small hours, so the "nothing due" board only exists by day.
+  const londonHour = () =>
+    Number(
+      new Intl.DateTimeFormat("en-GB", {
+        hour: "numeric",
+        hour12: false,
+        timeZone: "Europe/London",
+      }).format(new Date())
+    )
+
+  test("a night-only stop by day names the stop and says only night buses run", async ({
+    page,
+  }) => {
+    test.skip(
+      londonHour() >= 23 || londonHour() < 6,
+      "night buses are due at this hour, so the stop is not empty"
+    )
+    await board(page, "#p1=bus&b.stop=490000077B")
+    await expect(page.locator("main")).toContainText("Euston", {
+      timeout: 30_000,
+    })
+    await expect(page.locator("main [data-night-only]")).toContainText(
+      /Night buses only/,
+      {
+        timeout: 30_000,
+      }
+    )
+  })
+
+  test("piers are named whether or not a boat is due, and an unknown pier is dropped", async ({
+    page,
+  }) => {
+    await board(page, "#p1=river&r.stop=930GBSE,930GNEL,930GPLW,930GXXX")
+    const main = page.locator("main")
+    for (const name of ["Cadogan", "Rotherhithe", "Wandsworth"])
+      await expect(main).toContainText(name, { timeout: 30_000 })
+    await expect(main).not.toContainText("930GXXX")
+  })
+
+  test("Overground and Elizabeth line stations do not wear the Underground roundel", async ({
+    page,
+  }) => {
+    await board(page, "#stop=910GRDNGSTN&a.more=910GBTHNLGR,910GCLDNNRB")
+    const heads = page.locator("[data-slot=arrivals-board]")
+    await expect(heads).toHaveCount(3, { timeout: 30_000 })
+    const texts = await heads.evaluateAll((els) =>
+      els.map((el) =>
+        (el as HTMLElement).innerText.split("\n").slice(0, 2).join(" ")
+      )
+    )
+    expect(texts.filter((text) => /UNDERGROUND/.test(text))).toEqual([])
+  })
+})
+
+test.describe("Customise rows never cut text with an ellipsis", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("seven stations, then Done: every summary line wraps", async ({
+    page,
+  }) => {
+    await page.goto(
+      "/board#stop=HUBKGX&a.more=910GBTHNLGR,940GZZLUBLG,910GRDNGSTN,HUBBAN,940GZZLUMMT,910GCLDNNRB"
+    )
+    await expect(async () => {
+      await page.getByRole("button", { name: "Customise", exact: true }).click()
+      await expect(page.getByText("On the board").first()).toBeVisible({
+        timeout: 3_000,
+      })
+    }).toPass({ timeout: 30_000 })
+    await page.waitForTimeout(2_500)
+    expect(await ellipsised(page)).toEqual([])
+  })
+})
+
+test.describe("Buses", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("a stop on 21 routes says how many more than the six chips it shows", async ({
+    page,
+  }) => {
+    await openEditor(page, "Buses", "/board#p1=bus&b.stop=490003112J")
+    const more = page.locator("[data-editor-config] [data-more-routes]").first()
+    await expect(more).toContainText(/\+\d+/, { timeout: 30_000 })
+  })
+
+  test("zoomed in, the stops in view become lettered markers; zoomed out they stay dots", async ({
+    page,
+  }) => {
+    await openEditor(page, "Buses", "/board")
+    const map = page
+      .locator("[data-editor-sheet] [data-customise-editor-map]")
+      .first()
+    const markers = page.locator(
+      "[data-editor-sheet] [data-customise-editor-map] .maplibregl-marker"
+    )
+    const zoomOf = async () => Number(await map.getAttribute("data-map-zoom"))
+    const zoomIn = page
+      .locator("[data-editor-sheet] .maplibregl-ctrl-zoom-in")
+      .first()
+    const zoomOut = page
+      .locator("[data-editor-sheet] .maplibregl-ctrl-zoom-out")
+      .first()
+    await expect(markers.first()).toBeVisible({ timeout: 30_000 })
+    // Out: past the threshold's far side, only the nearby stops are markers.
+    for (let i = 0; i < 3; i += 1) {
+      await zoomOut.click()
+      await page.waitForTimeout(500)
+    }
+    await page.waitForTimeout(2_000)
+    const out = await markers.count()
+    expect(await zoomOf()).toBeLessThan(15)
+    // In: the stops in view are loaded as markers, and one opens the card with Add.
+    for (let i = 0; i < 6 && (await zoomOf()) < 17; i += 1) {
+      await zoomIn.click()
+      await page.waitForTimeout(500)
+    }
+    await expect
+      .poll(() => markers.count(), { timeout: 15_000 })
+      .toBeGreaterThanOrEqual(out)
+    await expect(async () => {
+      const at = await page.evaluate(() => {
+        for (const marker of document.querySelectorAll(
+          "[data-editor-sheet] [data-customise-editor-map] .maplibregl-marker"
+        )) {
+          const box = marker.getBoundingClientRect()
+          const x = box.x + box.width / 2
+          const y = box.y + box.height / 2
+          if (box.width && marker.contains(document.elementFromPoint(x, y)))
+            return { x, y }
+        }
+        return null
+      })
+      expect(at).not.toBeNull()
+      await page.mouse.click(at!.x, at!.y)
+      await expect(
+        page.locator("[data-editor-sheet] [data-pin-preview]")
+      ).toBeVisible({
+        timeout: 3_000,
+      })
+    }).toPass({ timeout: 20_000 })
+    await expect(
+      page
+        .locator("[data-editor-sheet] [data-pin-preview]")
+        .getByRole("button", { name: /^(Add|Remove)$/ })
+    ).toBeVisible()
+  })
+})
