@@ -226,3 +226,29 @@ test.describe("Buses", () => {
     }).toPass({ timeout: 30_000 })
   })
 })
+
+test.describe("Desktop editor keyboard", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("while the editor is open, Tab never lands on the page behind it, and closing frees the page again", async ({
+    page,
+  }) => {
+    await openEditor(page, "Buses", "/board")
+    const inDialog = () =>
+      page.evaluate(() => {
+        const active = document.activeElement
+        return (
+          !active ||
+          active === document.body ||
+          Boolean(active.closest('[data-editor-sheet="modal"]'))
+        )
+      })
+    for (let i = 0; i < 20; i += 1) {
+      await page.keyboard.press("Tab")
+      expect(await inDialog()).toBe(true)
+    }
+    await page.keyboard.press("Escape")
+    await expect(page.locator('[data-editor-sheet="modal"]')).toHaveCount(0)
+    expect(await page.locator("[inert]").count()).toBe(0)
+  })
+})

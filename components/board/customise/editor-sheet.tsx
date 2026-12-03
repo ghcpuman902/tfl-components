@@ -81,7 +81,8 @@ export const useDiscoveryFitPadding = (
     return () => observer.disconnect()
   }, [slot, on])
   const cap = (slot?.clientHeight ?? 0) * RESULTS_PANEL_SHARE
-  const top = Math.round(on ? Math.min(panel || cap, cap) : cap) + PANEL_INSET_PX + 24
+  const top =
+    Math.round(on ? Math.min(panel || cap, cap) : cap) + PANEL_INSET_PX + 24
   return useMemo(
     () =>
       slot && (on || atRest)
@@ -120,7 +121,8 @@ const useTopSheetClose = (onClose: () => void) => {
 }
 
 /** The same light scrim as the modal, unblurred. */
-const SHEET_OVERLAY = "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
+const SHEET_OVERLAY =
+  "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
 
 /**
  * Phone sheet 3, "Add stops": nested over the mode config, laid out like the
@@ -141,7 +143,9 @@ export const AddStopsSheet = ({
   const [open, setOpen] = useState(false)
   const [inspect, setInspect] = useState(false)
   useBackCloses(open, () => setOpen(false))
-  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() => setOpen(false))
+  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() =>
+    setOpen(false)
+  )
   return (
     <>
       <Button
@@ -156,11 +160,7 @@ export const AddStopsSheet = ({
       >
         {label}
       </Button>
-      <Drawer
-        open={open}
-        onOpenChange={closeTop}
-        showSwipeHandle
-      >
+      <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
         <DrawerContent
           ref={setPopup}
           data-editor-sheet="add"
@@ -238,7 +238,8 @@ const useBackCloses = (open: boolean, onClose: () => void) => {
     return () => {
       window.removeEventListener("popstate", onPop)
       openSheets = level - 1
-      if (!popped && window.history.state?.customiseSheet === level) window.history.back()
+      if (!popped && window.history.state?.customiseSheet === level)
+        window.history.back()
     }
   }, [open])
 }
@@ -277,10 +278,35 @@ export const EditorSheet = ({
     return () => window.removeEventListener("keydown", onKey)
   }, [open, desktop, onClose])
 
+  // The page behind the modal is inert while it is open: no tab stop or click lands behind the scrim.
+  const [backdrop, setBackdrop] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!open || !desktop || !backdrop) return
+    const made: Element[] = []
+    for (
+      let node: Element = backdrop;
+      node.parentElement;
+      node = node.parentElement
+    ) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || sibling.hasAttribute("inert")) continue
+        if (sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE")
+          continue
+        sibling.setAttribute("inert", "")
+        made.push(sibling)
+      }
+      if (node.parentElement === document.body) break
+    }
+    return () => {
+      for (const sibling of made) sibling.removeAttribute("inert")
+    }
+  }, [open, desktop, backdrop])
+
   if (desktop) {
     if (!open) return null
     return (
       <div
+        ref={setBackdrop}
         data-editor-modal-backdrop
         className="fixed inset-0 z-50 flex items-start justify-center bg-[oklch(0_0_0/0.06)] px-8 pt-[calc(var(--site-header-height)+1.5rem)] pb-6 dark:bg-[oklch(1_0_0/0.04)]"
         onMouseDown={(event) => {
@@ -331,11 +357,7 @@ export const EditorSheet = ({
     )
   }
   return (
-    <Drawer
-      open={open}
-      onOpenChange={closeTop}
-      showSwipeHandle
-    >
+    <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
       <DrawerContent
         ref={setPopup}
         data-editor-sheet="drawer"
@@ -378,11 +400,7 @@ export const OverviewSheet = ({
   const { setPopup, onOpenChange: closeTop } = useTopSheetClose(onClose)
   if (desktop) return open ? <div className="pt-1">{children}</div> : null
   return (
-    <Drawer
-      open={open}
-      onOpenChange={closeTop}
-      showSwipeHandle
-    >
+    <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
       <DrawerContent
         ref={setPopup}
         data-customise-sheet="overview"
