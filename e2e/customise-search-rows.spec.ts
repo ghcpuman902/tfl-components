@@ -60,3 +60,16 @@ for (const width of [1440, 390]) {
     })
   }
 }
+
+test("bus route chips leave room for the stop name", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openEditor(page, "Buses", false)
+  const rows = page.locator("[data-nearby-list] [data-search-id]")
+  await expect(rows.first()).toBeVisible({ timeout: 30_000 })
+  for (const row of await rows.all()) {
+    const top = row.locator("[data-search-row-top]")
+    const chips = top.locator(":scope > span:last-child")
+    const widths = await Promise.all([top.boundingBox(), chips.boundingBox()])
+    if (widths[0] && widths[1]) expect(widths[1].width).toBeLessThanOrEqual(widths[0].width * 0.41)
+  }
+})

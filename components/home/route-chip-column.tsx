@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react"
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { cn } from "@/lib/utils"
 
@@ -45,6 +45,7 @@ export const RouteChipColumn = ({
   className,
   widen = false,
   renderChip,
+  collapse = false,
 }: {
   routes: readonly string[]
   className?: string
@@ -55,8 +56,11 @@ export const RouteChipColumn = ({
   widen?: boolean
   /** Defaults to the bus number chip. The River editor passes the Board's river chip. */
   renderChip?: (route: string) => ReactNode
+  collapse?: boolean
 }) => {
   const ref = useRef<HTMLSpanElement>(null)
+  const measureRef = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(0)
   // The list, not the array: parents rebuild the array on every render.
   const list = routes.join(",")
   useLayoutEffect(() => {
@@ -64,6 +68,23 @@ export const RouteChipColumn = ({
     const row = column?.parentElement
     if (!column || !row) return
     const balance = () => {
+      if (collapse) {
+        const measures = measureRef.current
+        if (!measures) return
+        const chips = [...measures.children]
+        const gap = parseFloat(getComputedStyle(column).columnGap) || 0
+        const available = row.clientWidth
+        let count = Math.min(routes.length, 6)
+        while (count > 0) {
+          const widths = chips.slice(0, count).reduce((sum, chip) => sum + chip.getBoundingClientRect().width, 0)
+          const hidden = routes.length - count
+          const more = hidden ? chips[routes.length + hidden - 1]?.getBoundingClientRect().width ?? 0 : 0
+          if (widths + more + gap * (count - 1 + (hidden ? 1 : 0)) <= available) break
+          count -= 1
+        }
+        setVisible(count)
+        return
+      }
       column.style.maxWidth = ""
       const chips = [...column.children] as HTMLElement[]
       if (chips.length < 3) return
@@ -86,19 +107,21 @@ export const RouteChipColumn = ({
     const observer = new ResizeObserver(balance)
     observer.observe(row)
     return () => observer.disconnect()
-  }, [list, widen])
+  }, [list, widen, collapse, routes.length])
   return (
-    <span
-      ref={ref}
-      className={cn("flex shrink-0 flex-wrap justify-end gap-1", className)}
-    >
-      {(list ? list.split(",") : []).map((route) =>
+    <span ref={ref} data-route-chip-area className={cn("relative flex shrink-0 flex-wrap justify-end gap-1", collapse && "w-full min-w-0 flex-nowrap", className)}>
+      {collapse ? <span ref={measureRef} aria-hidden className="pointer-events-none invisible fixed flex w-max gap-1">
+        {routes.map((route) => <Fragment key={route}>{renderChip ? renderChip(route) : <BusNumberChip label={route} />}</Fragment>)}
+        {routes.map((_, index) => <span key={index} className="shrink-0 text-sm">+{index + 1}</span>)}
+      </span> : null}
+      {(collapse ? routes.slice(0, visible) : (list ? list.split(",") : [])).map((route) =>
         renderChip ? (
           <Fragment key={route}>{renderChip(route)}</Fragment>
         ) : (
           <BusNumberChip key={route} label={route} />
         )
       )}
+      {collapse && visible < routes.length ? <span data-more-routes className="shrink-0 text-sm">+{routes.length - visible}</span> : null}
     </span>
   )
 }

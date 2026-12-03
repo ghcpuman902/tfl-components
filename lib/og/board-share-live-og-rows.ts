@@ -3,6 +3,7 @@
  * they test without TfL or Next caches. `board-share-live-og.ts` wires them.
  */
 
+import { busStopDisplayName } from "@/lib/tfl/display-name"
 import type { RealtimePrediction } from "tfl-ts"
 import { getStatusKind, getWorstCurrentStatus } from "tfl-ts"
 import { toOgLine, type BoardShareOgLine } from "@/lib/og/board-share-og"
@@ -304,9 +305,7 @@ export const toBusLive = (
     .filter((a) => a.lineId && (wanted.size === 0 || wanted.has(a.lineId)))
     .sort(byTime)
   if (usable.length === 0) return null
-  const name =
-    usable.map((a) => usableTflText(a.stationName)).find(Boolean) ??
-    fallbackName
+  const name = busStopDisplayName(fallbackName)
   const letter = resolveBusStopLetter(
     stopLetter,
     usable.map((a) => ({ platformName: a.platformName }))

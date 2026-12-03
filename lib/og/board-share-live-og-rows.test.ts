@@ -155,7 +155,7 @@ describe("toBusLive (C)", () => {
 
   it("titles with the painted stop letter and lists the next three", () => {
     const c = toBusLive(buses, { routes: [], fallbackName: "Fallback" })
-    assert.equal(c?.stopName, "Oxford Circus")
+    assert.equal(c?.stopName, "Fallback")
     assert.equal(c?.stopLetter, "G")
     assert.deepEqual(
       c?.rows.map((r) => [r.route, r.destination, r.minutes]),

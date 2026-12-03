@@ -13,7 +13,7 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
@@ -1176,10 +1176,7 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
-            const name = tidyDisplayName(
-              busArrivals.data.find((row) => row.naptanId === id)?.stationName ||
-              (info && !info.unknown ? info.name : undefined) || id
-            )
+            const name = busStopDisplayName((info && !info.unknown ? info.name : undefined) || id)
             const nightRoutes = info?.routes ?? []
             const nightOnly = rows.length === 0 && !busArrivals.loading &&
               nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))

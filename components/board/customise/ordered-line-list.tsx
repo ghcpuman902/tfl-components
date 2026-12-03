@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, type ReactNode } from "react"
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
+import { EllipsisIcon, PlusIcon, XIcon } from "lucide-react"
 import {
   DragGrip,
   PRESS_SURFACE,
@@ -13,6 +13,8 @@ import {
   SectionHeading,
   lineName,
 } from "@/components/board/customise/parts"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent } from "@/components/ui/dropdown-menu"
+import { MoveItems } from "@/components/board/customise/move-items"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import { cn } from "@/lib/utils"
 
@@ -33,12 +35,11 @@ const lineItem = (id: string): OrderedItem => ({
   body: <LineBadge lineId={id} name={lineName(id)} />,
 })
 
-export const MoveButtons = ({ name, index, count, onPlace }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
-  <>
-    <button type="button" aria-label={`Move ${name} to top`} title="Move to top" disabled={index === 0} className={ICON_BUTTON} onClick={() => onPlace(0)}><ArrowUpToLineIcon className="size-5" aria-hidden /></button>
-    <button type="button" aria-label={`Move ${name} up`} title="Move up" disabled={index === 0} className={ICON_BUTTON} onClick={() => onPlace(index - 1)}><ArrowUpIcon className="size-5" aria-hidden /></button>
-    <button type="button" aria-label={`Move ${name} down`} title="Move down" disabled={index === count - 1} className={ICON_BUTTON} onClick={() => onPlace(index + 1)}><ArrowDownIcon className="size-5" aria-hidden /></button>
-  </>
+export const MoveButtons = ({ name, ...move }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-48"><MoveItems {...move} /></DropdownMenuContent>
+  </DropdownMenu>
 )
 
 /**

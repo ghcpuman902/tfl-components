@@ -43,7 +43,7 @@ import {
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { useDualPathArrivals } from "@/hooks/use-dual-path-arrivals"
 import { busArrivalsRequest } from "@/lib/tfl/board-bus-stops"
 import {
@@ -81,17 +81,14 @@ const sameRoute = (
   (row.lineName ?? "").toLowerCase() === route.toLowerCase()
 
 /** Route chips a stop's row shows; the rest are counted ("+15"). */
-const ROW_ROUTES = 6
 
 /** A stop's name, letter, direction and routes, in a row and in the map's preview. */
 const StopBody = ({
   stop,
-  noLiveTimes,
   allRoutes,
 }: {
   stop: BusStopInfo | undefined
-  noLiveTimes?: boolean
-  /** The preview shows every route; a row shows six. */
+  /** The preview shows every route; a row fits what it can. */
   allRoutes?: boolean
 }) => {
   const routes = dayRoutes(stop?.routes ?? [])
@@ -99,20 +96,19 @@ const StopBody = ({
   if (!stop)
     return (
       <span
-        aria-hidden
         data-stop-skeleton
-        className="min-w-0 flex-1 animate-pulse"
+        className="min-w-0 flex-1"
       >
-        <span className="block h-[1.55rem] w-2/3 bg-muted" />
-        <span className="mt-0.5 block h-5 w-1/3 bg-muted" />
+        <span className="block text-lg leading-snug text-muted-foreground">Loading stop…</span>
+        <span aria-hidden className="mt-0.5 block h-5 w-1/3 animate-pulse bg-muted" />
       </span>
     )
   return (
     <SearchRowBody
-      name={tidyDisplayName(stop.name)}
+      name={busStopDisplayName(stop.name)}
       letter={stop.letter}
-      detail={[stop.context, noLiveTimes ? "No live times" : undefined].filter(Boolean).join(" · ") || undefined}
-      marks={<span className="flex max-w-[45%] items-start gap-1 sm:max-w-60"><RouteChipColumn routes={allRoutes ? routes : routes.slice(0, ROW_ROUTES)} widen />{!allRoutes && routes.length > ROW_ROUTES ? <span data-more-routes>+{routes.length - ROW_ROUTES}</span> : null}</span>}
+      detail={stop.context}
+      marks={<RouteChipColumn routes={routes} collapse={!allRoutes} widen={allRoutes} />}
     />
   )
 }
@@ -151,7 +147,6 @@ const StopRow = memo(
   function StopRow({
     id,
     stop,
-    noLiveTimes,
     action,
     api,
     chosen = false,
@@ -173,7 +168,7 @@ const StopRow = memo(
       <li
         data-search-id={id}
         className={cn(
-          "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
+          "flex min-h-14 items-start gap-2 border-b border-border py-2.5 last:border-b-0",
           hovered && ROW_HOVER
         )}
         // A real pointer only: a tap must not leave the row lit (touch has no hover).
@@ -194,7 +189,7 @@ const StopRow = memo(
                   onToggle()
                 },
                 "aria-pressed": chosen,
-                "aria-label": stop ? `${tidyDisplayName(stop.name)}${stop.letter ? `, stop ${stop.letter}` : ""}${stop.context ? `, ${stop.context}` : ""}, bus stop` : id,
+                "aria-label": stop ? `${busStopDisplayName(stop.name)}${stop.letter ? `, stop ${stop.letter}` : ""}${stop.context ? `, ${stop.context}` : ""}, bus stop` : id,
               }
             : {})}
           className={cn(
@@ -202,14 +197,15 @@ const StopRow = memo(
             onToggle && "cursor-pointer"
           )}
         >
-          <StopBody stop={stop} noLiveTimes={onToggle ? false : noLiveTimes} />
-          {onToggle ? <ChosenMark chosen={chosen} /> : null}
+          <StopBody stop={stop} />
+          {onToggle ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen} /></span> : null}
         </Body>
         {onRemove ? (
           <button
             type="button"
             aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
-            className={`${ICON_BUTTON} -my-1.5 -mr-2.5`}
+            data-row-action
+            className={`${ICON_BUTTON} -my-1.5`}
             onClick={onRemove}
           >
             <XIcon className="size-5" aria-hidden />
@@ -448,7 +444,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   ].filter((point, index, list) => list.findIndex((other) => other.id === point.id) === index)
   const stopOfPoint = (point: ExplorerPoint): BusStopInfo => ({
     id: point.id,
-    name: tidyDisplayName(point.name),
+    name: busStopDisplayName(point.name),
     letter: point.stopLetter,
     context: point.towards ? `towards ${point.towards}` : undefined,
     routes: nearbyRoutes.get(point.id) ?? inViewRoutes.get(point.id) ?? [],
@@ -590,7 +586,6 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
             <div className="flex items-start gap-2">
               <StopBody
                 stop={preview}
-                noLiveTimes={noLiveTimes.has(preview.id)}
                 allRoutes
               />
             </div>

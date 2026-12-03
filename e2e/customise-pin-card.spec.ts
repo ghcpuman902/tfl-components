@@ -66,11 +66,16 @@ test("line controls reorder rows and disable at the ends", async ({ page }) => {
   const rows = page.getByRole("list", { name: "Lines, in board order" }).locator(":scope > li")
   await expect(rows.nth(1)).toBeVisible()
   const names = () => rows.evaluateAll((items) => items.map((item) =>
-    item.querySelector('[title="Move down"]')?.getAttribute("aria-label") ?? ""
+    item.querySelector('[aria-label$=" options"]')?.getAttribute("aria-label") ?? ""
   ))
   const [first, second, ...rest] = await names()
-  await expect(rows.first().getByTitle("Move up")).toBeDisabled()
-  await expect(rows.last().getByTitle("Move down")).toBeDisabled()
-  await rows.first().getByTitle("Move down").click()
+  await rows.first().getByRole("button", { name: / options$/ }).click()
+  await expect(page.getByRole("menuitem", { name: "Move up" })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await rows.last().getByRole("button", { name: / options$/ }).click()
+  await expect(page.getByRole("menuitem", { name: "Move down" })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await rows.first().getByRole("button", { name: / options$/ }).click()
+  await page.getByRole("menuitem", { name: "Move down" }).click()
   await expect.poll(names).toEqual([second, first, ...rest])
 })

@@ -10,7 +10,6 @@ import {
   type Ref,
 } from "react"
 import { PencilIcon, PlusIcon } from "lucide-react"
-import { MoveButtons } from "@/components/board/customise/ordered-line-list"
 import { BusEditor } from "@/components/board/customise/bus-editor"
 import {
   DragGrip,
@@ -42,7 +41,7 @@ import {
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
@@ -205,8 +204,8 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
   return (
     <span className="flex min-w-0 w-full flex-col text-sm text-muted-foreground">
       {stops.map((stop) => stop ? (
-        <span key={stop.id} className="flex min-w-0 w-full items-center gap-1.5" aria-label={`${stop.name}${stop.letter ? `, stop ${stop.letter}` : ""}`}>
-          <BusesStopName name={stop.name} />
+        <span key={stop.id} className="flex min-w-0 w-full items-center gap-1.5" aria-label={`${busStopDisplayName(stop.name)}${stop.letter ? `, stop ${stop.letter}` : ""}`}>
+          <BusesStopName name={busStopDisplayName(stop.name)} />
           {stop.letter ? <StopLetterBadge letter={stop.letter} size="sm" className="shrink-0" /> : null}
         </span>
       ) : null)}
@@ -321,7 +320,6 @@ const PartRow = ({
                 <RowSummary api={api} kind={kind} off={off} />
               </span>
             </button>
-            {move ? <MoveButtons name={label} {...move} /> : null}
             {off ? (
               <button
                 type="button"
@@ -341,7 +339,7 @@ const PartRow = ({
                 >
                   <PencilIcon className="size-5" aria-hidden />
                 </button>
-                <PanelMenu api={api} kind={kind} takeOff />
+                <PanelMenu api={api} kind={kind} takeOff move={move} />
               </>
             )}
           </div>

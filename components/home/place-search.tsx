@@ -100,7 +100,7 @@ import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { ChosenMark } from "@/components/board/customise/chosen-mark"
 import { cn } from "@/lib/utils"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
@@ -155,15 +155,11 @@ const LineMarks = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const RouteChips = ({
-  routes,
-  max,
-}: {
-  routes: readonly string[]
-  max: number
-}) => (
+const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boolean }) => marked ? (
+  <RouteChipColumn routes={routes} collapse />
+) : (
   <RouteChipColumn
-    routes={routes.slice(0, max)}
+    routes={routes.slice(0, 6)}
     className="max-w-[45%] sm:max-w-60"
     widen
   />
@@ -272,7 +268,7 @@ export const SearchRowBody = ({ name, letter, detail, marks }: {
         <ListName name={name} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
-      {marks}
+      {marks ? <span className="flex w-[40%] min-w-0 shrink-0 justify-end [&>span]:max-w-full">{marks}</span> : null}
     </span>
     {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
   </span>
@@ -281,7 +277,7 @@ export const SearchRowBody = ({ name, letter, detail, marks }: {
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
     ? `${tidyDisplayName(row.name)}, station`
-    : `${tidyDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
 
 /**
  * A lit row runs edge to edge: the fill carries on over the list's side
@@ -1103,14 +1099,14 @@ export const PlaceSearch = ({
     return (
       <>
         <SearchRowBody
-          name={tidyDisplayName(row.name)}
+          name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
           letter={row.kind === "bus" ? row.letter : undefined}
           detail={detail}
           marks={row.kind === "station" ? (
             <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={station?.lines ?? row.lines} /></span>
-          ) : <RouteChips routes={dayRoutes(row.lines)} max={6} />}
+          ) : <RouteChips routes={dayRoutes(row.lines)} marked={marked} />}
         />
-        {marked ? <ChosenMark chosen={isChosen} className="self-start" /> : null}
+        {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={isChosen} className="self-start" /></span> : null}
       </>
     )
   }
@@ -1126,7 +1122,7 @@ export const PlaceSearch = ({
         detail={mode === "river" ? riverPierDirection(dock.id) : anyCounts ? dockCounts(dock) : undefined}
         marks={mode === "river" ? <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} /> : <DockMarker dock={dock} />}
       />
-      {marked ? <ChosenMark chosen={chosen.has(dock.id)} className="self-start" /> : null}
+      {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen.has(dock.id)} className="self-start" /></span> : null}
     </>
   )
   const entryBody = (entry: Entry) =>
@@ -1339,6 +1335,7 @@ export const PlaceSearch = ({
                   className={contained ? "px-4" : "overflow-y-auto overscroll-contain px-4 sm:px-8"}
                   style={contained ? undefined : { height: keyboardPx }}
                 >
+                  <div role="presentation" className={mode === "cycle" ? "grid auto-rows-fr" : undefined}>
                   {entries.map((entry, at) =>
                     at === 0 && head ? null : (
                       <li
@@ -1359,6 +1356,7 @@ export const PlaceSearch = ({
                       </li>
                     )
                   )}
+                  </div>
                   {footer || hasMore ? (
                     <li
                       role="presentation"
@@ -1497,7 +1495,7 @@ export const SearchResultRow = ({
           <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={lines} /></span>
         ) : null}
       />
-      {end}
+      {end ? <span data-row-action className="flex w-11 shrink-0 justify-center">{end}</span> : null}
     </button>
   </li>
 )

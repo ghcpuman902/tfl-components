@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { tidyDisplayName, withTidyNames, shortStationName } from "@/lib/tfl/display-name"
+import { tidyDisplayName, withTidyNames, shortStationName, busStopDisplayName } from "@/lib/tfl/display-name"
 
 describe("tidyDisplayName", () => {
   it("drops the space before a comma in a dock name", () => {
@@ -16,10 +16,10 @@ describe("tidyDisplayName", () => {
     ])
       assert.equal(tidyDisplayName(name), name)
   })
-  it("drops the part TfL cut mid-word at its 40-character cap", () => {
+  it("keeps the part TfL cut mid-word at its 40-character cap", () => {
     assert.equal(
       tidyDisplayName("Oxford Circus Station  / Great Titchfiel"),
-      "Oxford Circus Station"
+      "Oxford Circus Station / Great Titchfiel"
     )
     // Shorter names keep every part.
     assert.equal(
@@ -44,5 +44,15 @@ describe("tidyDisplayName", () => {
     assert.equal(shortStationName("Waterloo Station"), "Waterloo Station")
     assert.equal(shortStationName("Station Road"), "Station Road")
     assert.equal(shortStationName("Underground Station"), "Underground Station")
+  })
+})
+
+describe("busStopDisplayName", () => {
+  it("expands Stn and preserves slash parts including TfL's 40-character cuts", () => {
+    for (const [raw, expected] of [
+      ["Oxford Circus Stn / Margaret Street", "Oxford Circus Station / Margaret Street"],
+      ["Oxford Circus Station / Regent Street", "Oxford Circus Station / Regent Street"],
+      ["Oxford Circus Station  / Great Titchfiel", "Oxford Circus Station / Great Titchfiel"],
+    ]) assert.equal(busStopDisplayName(raw), expected)
   })
 })

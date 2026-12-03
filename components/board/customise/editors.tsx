@@ -428,6 +428,11 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     () => new Map(piers.map((pier) => [pier.id, pier])),
     [piers]
   )
+  useEffect(() => {
+    if (!ready || piers.length === 0) return
+    const unknown = ids.filter((id) => !pierById.has(id))
+    if (unknown.length) api.setRiverStops(ids.filter((id) => pierById.has(id)))
+  }, [ready, piers.length, ids, pierById, api])
   const nearbyPiers = [
     ...ids.flatMap((id) => piers.filter((pier) => pier.id === id)),
     ...pointsByDistance(
@@ -448,7 +453,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   ) => (
     <span className={cn("flex min-w-0 flex-1", card ? "pb-1" : "min-h-14 py-2")}>
       <SearchRowBody
-        name={pier ? tidyDisplayName(pier.name) : "Pier"}
+        name={tidyDisplayName(pier?.name ?? "")}
         detail={pier ? riverPierDirection(pier.id) : undefined}
         marks={pier ? <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} /> : null}
       />
@@ -458,7 +463,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     const pier = pierById.get(id)
     return {
       name: pier ? tidyDisplayName(pier.name) : "this pier",
-      body: pierBody(pier),
+      body: pier ? pierBody(pier) : <span aria-label="Loading pier" className="my-3 h-5 w-40 animate-pulse bg-muted" />,
     }
   }
   const nearbyPiersList =

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { type ReactNode } from "react"
 import {
   EllipsisIcon,
   EyeIcon,
@@ -10,6 +10,8 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { LINE_ORDER } from "tfl-ts"
+import { MoveItems } from "@/components/board/customise/move-items"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
 import { BoardModeRoundel } from "@/components/board/board-mode-roundel"
 import type { CustomiseController } from "@/components/board/customise/types"
 import {
@@ -118,116 +120,30 @@ export const PanelEye = ({
  * ⋯ on the right: "Only show this" and the column, and (`takeOff`, where a
  * list has no eye) taking the part off the board. Closes on outside tap.
  */
-export const PanelMenu = ({
-  api,
-  kind,
-  takeOff = false,
-}: {
+export const PanelMenu = ({ api, kind, takeOff = false, move }: {
   api: CustomiseController
   kind: BoardPanelKind
   takeOff?: boolean
+  move?: { index: number; count: number; onPlace: (index: number) => void }
 }) => {
-  const [open, setOpen] = useState(false)
-  const wrap = useRef<HTMLDivElement | null>(null)
   const label = CUSTOMISE_PANEL_LABEL[kind]
   const solo = api.layout.solo === kind
-  const column =
-    api.layout.panels.find((panel) => panel.kind === kind)?.column ?? "p1"
-
-  useEffect(() => {
-    if (!open) return
-    const close = (event: PointerEvent) => {
-      if (!wrap.current?.contains(event.target as Node)) setOpen(false)
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false)
-    }
-    window.addEventListener("pointerdown", close)
-    window.addEventListener("keydown", escape)
-    return () => {
-      window.removeEventListener("pointerdown", close)
-      window.removeEventListener("keydown", escape)
-    }
-  }, [open])
-
+  const column = api.layout.panels.find((panel) => panel.kind === kind)?.column ?? "p1"
+  const itemClass = "min-h-11 cursor-pointer data-highlighted:bg-accent"
   return (
-    <div ref={wrap} className="relative">
-      <button
-        type="button"
-        aria-label={`${label} options`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className={ICON_BUTTON}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <EllipsisIcon className="size-5" aria-hidden />
-      </button>
-      {open ? (
-        <div
-          role="menu"
-          aria-label={`${label} options`}
-          className="absolute top-full right-0 z-30 w-64 border border-foreground/40 bg-background p-2"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className="flex min-h-11 w-full items-center px-2 text-left text-sm"
-            onClick={() => {
-              api.toggleSolo(kind)
-              setOpen(false)
-            }}
-          >
-            {solo ? "Show everything again" : "Only show this"}
-          </button>
-          {takeOff ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!canHidePanel(api.layout, kind)}
-              title={
-                canHidePanel(api.layout, kind)
-                  ? undefined
-                  : "A board needs at least one part"
-              }
-              className="flex min-h-11 w-full items-center px-2 text-left text-sm disabled:text-muted-foreground"
-              onClick={() => {
-                api.setPanelOn(kind, false)
-                setOpen(false)
-              }}
-            >
-              Take off the board
-            </button>
-          ) : null}
-          <p
-            id={`customise-column-${kind}`}
-            className="px-2 pt-2 pb-1 text-sm text-muted-foreground"
-          >
-            Column
-          </p>
-          <div
-            role="group"
-            aria-labelledby={`customise-column-${kind}`}
-            className="grid grid-cols-2"
-          >
-            {(["p1", "p2"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={column === value}
-                className={cn(
-                  SQUARE_BUTTON,
-                  "aria-checked:border-foreground aria-checked:font-medium aria-checked:shadow-[inset_0_0_0_1px_var(--foreground)]"
-                )}
-                onClick={() => api.setPanelColumn(kind, value)}
-              >
-                {value === "p1" ? "Wide" : "Narrow"}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label={`${label} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label={`${label} options`} className="w-64">
+        {move ? <MoveItems {...move} /> : null}
+        <DropdownMenuItem className={itemClass} onClick={() => api.toggleSolo(kind)}>{solo ? "Show everything again" : "Only show this"}</DropdownMenuItem>
+        <p className="px-2 pt-2 pb-1 text-sm text-muted-foreground">Column</p>
+        <DropdownMenuRadioGroup aria-label="Column" value={column} onValueChange={(value) => { if (value === "p1" || value === "p2") api.setPanelColumn(kind, value) }}>
+          <DropdownMenuRadioItem className={itemClass} value="p1" closeOnClick={false}>Wide</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem className={itemClass} value="p2" closeOnClick={false}>Narrow</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        {takeOff ? <><DropdownMenuSeparator /><DropdownMenuItem className={itemClass} variant="destructive" disabled={!canHidePanel(api.layout, kind)} onClick={() => api.setPanelOn(kind, false)}>Take off the board</DropdownMenuItem></> : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
