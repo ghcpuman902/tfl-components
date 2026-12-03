@@ -1,5 +1,7 @@
 "use client"
 
+import { riverPierDirection } from "@/lib/tfl/river-pier-directions"
+
 import {
   useEffect,
   useId,
@@ -98,7 +100,7 @@ import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { ChosenMark } from "@/components/board/customise/chosen-mark"
 import { cn } from "@/lib/utils"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
@@ -153,15 +155,11 @@ const LineMarks = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const RouteChips = ({
-  routes,
-  max,
-}: {
-  routes: readonly string[]
-  max: number
-}) => (
+const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boolean }) => marked ? (
+  <RouteChipColumn routes={routes} collapse />
+) : (
   <RouteChipColumn
-    routes={routes.slice(0, max)}
+    routes={routes.slice(0, 6)}
     className="max-w-[45%] sm:max-w-60"
     widen
   />
@@ -243,7 +241,7 @@ const ListName = ({ name }: { name: string }) => {
     return () => cancelAnimationFrame(frame)
   }, [name, room, ref])
   return (
-    <span ref={ref} className="min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-search-row-name className="min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
         layout="auto"
@@ -258,10 +256,28 @@ const ListName = ({ name }: { name: string }) => {
 }
 
 
+export const SearchRowBody = ({ name, letter, detail, marks }: {
+  name: string
+  letter?: string
+  detail?: string
+  marks?: ReactNode
+}) => (
+  <span className="flex min-w-0 flex-1 flex-col self-center">
+    <span className="flex min-w-0 items-start gap-3" data-search-row-top>
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-snug">
+        <ListName name={name} />
+        {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
+      </span>
+      {marks ? <span className="flex w-[40%] min-w-0 shrink-0 justify-end [&>span]:max-w-full">{marks}</span> : null}
+    </span>
+    {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
+  </span>
+)
+
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
     ? `${tidyDisplayName(row.name)}, station`
-    : `${tidyDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
 
 /**
  * A lit row runs edge to edge: the fill carries on over the list's side
@@ -733,7 +749,7 @@ export const PlaceSearch = ({
     setFrame(provisionalFrame(anchor))
     setZoom(MAP_SELECTED_ZOOM)
     setOpen(true)
-    onOpenChange?.(true)
+    if (!contained) onOpenChange?.(true)
     // An editor opens on the nearest places, before anything is typed.
     if (mode) searchRef.current?.type("")
   }
@@ -904,6 +920,9 @@ export const PlaceSearch = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pointsMode, points, listedKey]
   )
+  useEffect(() => {
+    if (contained) onOpenChange?.(open && typed)
+  }, [contained, open, typed, onOpenChange])
   const shownResults = contained && open && typed ? listedPoints : null
   useEffect(() => {
     resultPointsRef.current?.(shownResults)
@@ -932,7 +951,7 @@ export const PlaceSearch = ({
   }, [open, drawsDots, zoom, index, typed, frame, rows])
 
   const close = () => {
-    onOpenChange?.(false)
+    if (!contained) onOpenChange?.(false)
     setOpen(false)
     setMapStoreArmed(false)
     initialMapViewRef.current = null
@@ -1045,6 +1064,7 @@ export const PlaceSearch = ({
 
   const optionProps = (option: Option, index: number) => ({
     id: optionId(option.id),
+    "data-search-id": option.id,
     role: "option" as const,
     "aria-selected": index === active,
     "aria-label": option.label,
@@ -1078,27 +1098,15 @@ export const PlaceSearch = ({
       )
     return (
       <>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-            <ListName name={tidyDisplayName(row.name)} />
-            {row.kind === "bus" && row.letter ? (
-              <StopLetterBadge letter={row.letter} size="sm" />
-            ) : null}
-          </span>
-          {detail ? (
-            <span className="block text-sm text-balance text-muted-foreground">
-              {detail}
-            </span>
-          ) : null}
-        </span>
-        {row.kind === "station" ? (
-          <span className="max-w-[45%] shrink-0 self-start pt-2">
-            <LineMarks lines={station?.lines ?? row.lines} />
-          </span>
-        ) : (
-          <RouteChips routes={dayRoutes(row.lines)} max={6} />
-        )}
-        {marked ? <ChosenMark chosen={isChosen} className="self-start" /> : null}
+        <SearchRowBody
+          name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
+          letter={row.kind === "bus" ? row.letter : undefined}
+          detail={detail}
+          marks={row.kind === "station" ? (
+            <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={station?.lines ?? row.lines} /></span>
+          ) : <RouteChips routes={dayRoutes(row.lines)} marked={marked} />}
+        />
+        {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={isChosen} className="self-start" /></span> : null}
       </>
     )
   }
@@ -1107,30 +1115,14 @@ export const PlaceSearch = ({
   const anyCounts = docks.some(
     (dock) => dock.bikes != null || dock.eBikes != null || dock.spaces != null
   )
-  const dockBody = (dock: ExplorerPoint) => mode === "river" ? (
+  const dockBody = (dock: ExplorerPoint) => (
     <>
-      <span className="min-w-[min(100%,12rem)] flex-1">
-        <span className="flex min-w-0 text-lg leading-snug">
-          <ListName name={tidyDisplayName(dock.name)} />
-        </span>
-      </span>
-      <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} />
-      {marked ? <ChosenMark chosen={chosen.has(dock.id)} className="self-start" /> : null}
-    </>
-  ) : (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 text-lg leading-snug">
-          <ListName name={tidyDisplayName(dock.name)} />
-        </span>
-        {anyCounts ? (
-          <span className="block text-sm text-pretty text-muted-foreground">
-            {dockCounts(dock)}
-          </span>
-        ) : null}
-      </span>
-      <DockMarker dock={dock} />
-      {marked ? <ChosenMark chosen={chosen.has(dock.id)} /> : null}
+      <SearchRowBody
+        name={tidyDisplayName(dock.name)}
+        detail={mode === "river" ? riverPierDirection(dock.id) : anyCounts ? dockCounts(dock) : undefined}
+        marks={mode === "river" ? <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} /> : <DockMarker dock={dock} />}
+      />
+      {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen.has(dock.id)} className="self-start" /></span> : null}
     </>
   )
   const entryBody = (entry: Entry) =>
@@ -1256,7 +1248,7 @@ export const PlaceSearch = ({
             ) : null}
           </div>
           {contained && between ? <div className="shrink-0">{between}</div> : null}
-          {open ? (
+          {open && (!contained || typed) ? (
             <>
               {contained ? null : (
               <div data-search-map className="relative min-h-0 flex-1">
@@ -1329,7 +1321,11 @@ export const PlaceSearch = ({
                     head && "cursor-pointer bg-muted"
                   )}
                   {...(head ? optionProps(head.option, 0) : { role: "presentation" })}
-                  onClick={() => activate(head)}
+                  onClick={(event) => {
+                    // The second click of a double-click is not a second choice: the list moves under it.
+                    if (event.detail > 1) return
+                    activate(head)
+                  }}
                 >
                   {head ? entryBody(head) : null}
                 </div>
@@ -1339,6 +1335,7 @@ export const PlaceSearch = ({
                   className={contained ? "px-4" : "overflow-y-auto overscroll-contain px-4 sm:px-8"}
                   style={contained ? undefined : { height: keyboardPx }}
                 >
+                  <div role="presentation" className={mode === "cycle" ? "grid auto-rows-fr" : undefined}>
                   {entries.map((entry, at) =>
                     at === 0 && head ? null : (
                       <li
@@ -1346,16 +1343,20 @@ export const PlaceSearch = ({
                         className={cn(
                           listRow,
                           entry.dock && mode !== "river" && "items-center",
-                          entry.dock && mode === "river" && "flex-wrap gap-y-1",
                           at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
-                        onClick={() => activate(entry)}
+                        onClick={(event) => {
+                    // The second click of a double-click is not a second choice: the list moves under it.
+                    if (event.detail > 1) return
+                    activate(entry)
+                  }}
                       >
                         {entryBody(entry)}
                       </li>
                     )
                   )}
+                  </div>
                   {footer || hasMore ? (
                     <li
                       role="presentation"
@@ -1429,7 +1430,9 @@ export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
 
 export const SearchResultRow = ({
   name,
+  id,
   detail,
+  letter,
   lines,
   routes,
   onSelect,
@@ -1440,7 +1443,9 @@ export const SearchResultRow = ({
   onHoverChange,
 }: {
   name: string
+  id?: string
   detail?: string
+  letter?: string
   lines?: readonly string[]
   /** River route ids (`rb1`). Drawn with the Board's river chip, not line dashes. */
   routes?: readonly string[]
@@ -1455,6 +1460,7 @@ export const SearchResultRow = ({
   onHoverChange?: (hovered: boolean) => void
 }) => (
   <li
+    data-search-id={id}
     className={hovered ? ROW_HOVER : undefined}
     // A real pointer only: a tap must not leave the row lit (touch has no hover).
     onPointerEnter={
@@ -1472,32 +1478,24 @@ export const SearchResultRow = ({
   >
     <button
       type="button"
-      className={
-        routes && routes.length > 0
-          ? cn("flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 py-2.5 text-left", !bare && "border-b border-border")
-          : cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")
-      }
+      className={cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")}
       aria-pressed={pressed}
-      onClick={onSelect}
+      aria-label={`${name}${letter ? `, stop ${letter}` : ""}`}
+      // The second click of a double-click is not a second choice: the list may have moved under it.
+      onClick={(event) => {
+        if (event.detail > 1) return
+        onSelect()
+      }}
     >
-      <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
-        <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-          <ListName name={name} />
-        </span>
-        {detail ? (
-          <span className="block text-sm text-balance text-muted-foreground">
-            {detail}
-          </span>
+      <SearchRowBody
+        name={name}
+        letter={letter}
+        detail={detail}
+        marks={routes && routes.length > 0 ? <SearchResultRoutes routes={routes} /> : lines && lines.length > 0 ? (
+          <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={lines} /></span>
         ) : null}
-      </span>
-      {routes && routes.length > 0 ? (
-        <SearchResultRoutes routes={routes} />
-      ) : lines && lines.length > 0 ? (
-        <span className="max-w-[45%] shrink-0 self-start pt-2">
-          <LineMarks lines={lines} />
-        </span>
-      ) : null}
-      {end}
+      />
+      {end ? <span data-row-action className="flex w-11 shrink-0 justify-center">{end}</span> : null}
     </button>
   </li>
 )

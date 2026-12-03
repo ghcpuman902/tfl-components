@@ -8,6 +8,7 @@ import {
   hashHasBoardConfig,
   normalizeBoardHash,
   parseBoardConfig,
+  dropUnknownStations,
 } from "./board-url-state"
 
 describe("parseBoardConfig", () => {
@@ -610,5 +611,27 @@ describe("s.lines order", () => {
     const parsed = parseBoardConfig(href.slice(href.indexOf("#") + 1))
     assert.deepEqual(parsed.status.lines, lines)
     assert.equal(buildBoardHref({ status: parsed.status }), href)
+  })
+})
+
+describe("dropUnknownStations", () => {
+  it("drops stations the catalog does not know, and the link writes without them", () => {
+    const parsed = parseBoardConfig(
+      "#stop=940GZZLUOXC&a.more=940GZZLUXXX,940GZZLUBST"
+    )
+    const names = {
+      "940GZZLUOXC": "Oxford Circus",
+      "940GZZLUBST": "Baker Street",
+    }
+    const clean = dropUnknownStations(parsed, names)
+    assert.deepEqual(clean.arrivals.moreStops, ["940GZZLUBST"])
+    assert.equal(
+      dropUnknownStations(
+        parseBoardConfig("#stop=940GZZLUOXC&a.more=940GZZLUXXX"),
+        names
+      ).arrivals.moreStops,
+      undefined
+    )
+    assert.ok(!buildBoardHref(clean).includes("940GZZLUXXX"))
   })
 })

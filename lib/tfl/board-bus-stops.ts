@@ -11,11 +11,18 @@ import { routesOf, type StopRoutes } from "@/lib/tfl/customise-selection"
 /** How many of the nearest stops a new board shows. */
 export const NEAREST_BUS_STOPS = 2
 
+/** TfL stop, station and pier ids are letters and digits only; anything else in a link is junk. */
+const STOP_ID_SHAPE = /^[A-Za-z0-9]+$/
+
 export const parseBusStopIds = (
   raw: string | readonly string[] | null | undefined
 ): string[] => {
   const parts = typeof raw === "string" ? raw.split(",") : (raw ?? [])
-  return [...new Set(parts.map((id) => id.trim()).filter(Boolean))]
+  return [
+    ...new Set(
+      parts.map((id) => id.trim()).filter((id) => STOP_ID_SHAPE.test(id))
+    ),
+  ]
 }
 
 /** `undefined` for no stops, so the param is left out of the link. */
@@ -95,6 +102,20 @@ const rowStop = (row: BusPanelRow, stopIds: readonly string[]) =>
     : stopIds.length === 1
       ? stopIds[0]
       : undefined
+
+/** Keep a card for every selected stop, including stops with no arrivals. */
+export const splitBusPanelRows = <T extends BusPanelRow>(
+  rows: readonly T[],
+  stopIds: readonly string[],
+  routes: StopRoutes | undefined
+) => stopIds.map((id) => ({
+  id,
+  rows: orderBusPanelRows(
+    rows.filter((row) => rowStop(row, stopIds) === id),
+    [id],
+    routes
+  ),
+}))
 
 /** Rows whose route their own stop shows. */
 export const filterBusStopRoutes = <T extends BusPanelRow>(

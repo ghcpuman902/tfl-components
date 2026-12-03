@@ -3,6 +3,8 @@ import { describe, it } from "node:test"
 import {
   partitionStatusBoardLines,
   splitByPriority,
+  STATUS_SEVERITY_SHORT,
+  statusSeverityShort,
 } from "@/lib/tfl/status-board"
 import type { StatusLine } from "@/lib/tfl/status-types"
 
@@ -290,9 +292,13 @@ describe("status line order", () => {
     id,
     name: id,
     modeName: "tube",
-    lineStatuses: [{ statusSeverity: 10, statusSeverityDescription: "Good Service" }],
+    lineStatuses: [
+      { statusSeverity: 10, statusSeverityDescription: "Good Service" },
+    ],
   })
-  const lines = ["central", "northern", "jubilee", "victoria", "bakerloo"].map(good)
+  const lines = ["central", "northern", "jubilee", "victoria", "bakerloo"].map(
+    good
+  )
 
   it("shows the chosen lines in the chosen order", () => {
     const { goodService } = partitionStatusBoardLines(lines, {
@@ -313,5 +319,22 @@ describe("status line order", () => {
       lineOrder: ["central", "northern", "victoria"],
     })
     assert.deepEqual(ids(listed.goodService), ids(plain.goodService))
+  })
+})
+
+describe("statusSeverityShort", () => {
+  it("abbreviates long labels and leaves short ones alone", () => {
+    assert.equal(statusSeverityShort("Part Suspended")?.short, "Part Susp.")
+    assert.equal(
+      statusSeverityShort(" Planned Closure ")?.short,
+      "Planned Clos."
+    )
+    assert.equal(statusSeverityShort("Good Service"), undefined)
+  })
+
+  it("only ever makes a label shorter", () => {
+    for (const [full, { short }] of Object.entries(STATUS_SEVERITY_SHORT)) {
+      assert.ok(short.length < full.length, full)
+    }
   })
 })

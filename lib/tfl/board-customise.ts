@@ -287,6 +287,30 @@ export const setPanelOn = (
   return { ...layout, panels, solo: null }
 }
 
+/** About a ten-minute walk: Pick for me turns on only the modes with a stop this close. */
+export const WALK_METERS = 800
+
+/**
+ * Pick for me: the modes come from the place, not the old board. Each stop mode is on only when
+ * it has a stop in reach; Line status keeps its own state.
+ */
+export const layoutForPickedModes = (
+  layout: BoardCustomiseLayout,
+  inReach: ReadonlySet<BoardPanelKind>
+): BoardCustomiseLayout => {
+  const panels = layout.panels.map((panel) =>
+    panel.kind === "status"
+      ? // Nothing in reach: the board still shows something.
+        { ...panel, on: panel.on || inReach.size === 0 }
+      : { ...panel, on: inReach.has(panel.kind) }
+  )
+  const solo =
+    layout.solo && (layout.solo === "status" || inReach.has(layout.solo))
+      ? layout.solo
+      : null
+  return { ...layout, panels, solo }
+}
+
 /** ⋯ "Only show this": toggles; the other panels keep their own on/off. */
 export const toggleSoloPanel = (
   layout: BoardCustomiseLayout,

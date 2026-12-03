@@ -37,12 +37,11 @@ import {
 import { DisplayRows, PanelBody } from "@/components/board/customise/sections"
 import type { CustomiseController } from "@/components/board/customise/types"
 import {
-  stopsByName,
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
@@ -65,10 +64,20 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
     api.railLines.length > 0
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
+  // Every chosen station, in board order (the first, then the rest).
+  const names = [
+    tidyDisplayName(api.stationName),
+    ...api.moreStopIds.flatMap((id) => {
+      const station = api.stations.find(
+        (item) => item.id === id || item.aliasIds.includes(id)
+      )
+      return station ? [tidyDisplayName(station.name)] : []
+    }),
+  ]
   return (
     <>
       <span className={SUB}>
-        <span className="truncate">{api.stationName}</span>
+        <span className="text-pretty">{names.join(", ")}</span>
       </span>
       {ids.length > 0 ? (
         <span className="mb-1 flex flex-wrap gap-1">
@@ -87,7 +96,7 @@ const CycleSummary = ({ api }: { api: CustomiseController }) => {
   const names = docks.flatMap((dock) => (dock ? [tidyDisplayName(dock.name)] : []))
   return (
     <span className={SUB}>
-      <span className="truncate">
+      <span className="min-w-0 text-pretty">
         {ready && names.length > 0 ? names.join(", ") : " "}
       </span>
     </span>
@@ -103,7 +112,7 @@ const RiverSummary = ({ api }: { api: CustomiseController }) => {
   })
   return (
     <span className={SUB}>
-      <span className="truncate">
+      <span className="min-w-0 text-pretty">
         {ready && names.length > 0 ? names.join(", ") : " "}
       </span>
     </span>
@@ -193,23 +202,13 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
   // Keep the name line's height while the stops are read.
   if (!ready) return <span className={SUB}>{" "}</span>
   return (
-    <span className={cn(SUB, "flex-wrap gap-y-0")}>
-      {stopsByName(stops).map((group) => (
-        <span
-          key={group.name}
-          className="inline-flex max-w-full min-w-0 items-start gap-1.5"
-        >
-          <BusesStopName name={group.name} />
-          {group.letters.map((letter) => (
-            <StopLetterBadge
-              key={letter}
-              letter={letter}
-              size="sm"
-              className="shrink-0"
-            />
-          ))}
+    <span className="flex min-w-0 w-full flex-col text-sm text-muted-foreground">
+      {stops.map((stop) => stop ? (
+        <span key={stop.id} className="flex min-w-0 w-full items-center gap-1.5" aria-label={`${busStopDisplayName(stop.name)}${stop.letter ? `, stop ${stop.letter}` : ""}`}>
+          <BusesStopName name={busStopDisplayName(stop.name)} />
+          {stop.letter ? <StopLetterBadge letter={stop.letter} size="sm" className="shrink-0" /> : null}
         </span>
-      ))}
+      ) : null)}
     </span>
   )
 }
@@ -228,7 +227,7 @@ const BusesChips = ({ api }: { api: CustomiseController }) => {
   if (shown.length === 0) return null
   return (
     <RouteChipColumn
-      routes={shown}
+      routes={shown.length > 6 ? [...shown.slice(0, 6), `+${shown.length - 6}`] : shown}
       className="mt-1 mb-1 w-full justify-start"
     />
   )
@@ -260,7 +259,7 @@ const RowSummary = ({
   const summary = panelSummary(api, kind, { hiddenRow: off })
   return summary ? (
     <span className={SUB}>
-      <span className="truncate">{summary}</span>
+      <span className="min-w-0 text-pretty">{summary}</span>
     </span>
   ) : null
 }
@@ -278,6 +277,7 @@ const PartRow = ({
   grip,
   motion,
   off = false,
+  move,
 }: {
   api: CustomiseController
   kind: BoardPanelKind
@@ -286,6 +286,7 @@ const PartRow = ({
   grip?: ReactNode
   motion?: { className?: string; style?: CSSProperties }
   off?: boolean
+  move?: { index: number; count: number; onPlace: (index: number) => void }
 }) => {
   const label = CUSTOMISE_PANEL_LABEL[kind]
   return (
@@ -338,7 +339,7 @@ const PartRow = ({
                 >
                   <PencilIcon className="size-5" aria-hidden />
                 </button>
-                <PanelMenu api={api} kind={kind} takeOff />
+                <PanelMenu api={api} kind={kind} takeOff move={move} />
               </>
             )}
           </div>
@@ -392,6 +393,7 @@ const BoardParts = ({ api }: { api: CustomiseController }) => {
       }
       motion={rowMotion(kind)}
       off={isOff}
+      move={isOff ? undefined : { index: on.findIndex((panel) => panel.kind === kind), count: on.length, onPlace: (index) => place(kind, index) }}
     />
   )
   return (

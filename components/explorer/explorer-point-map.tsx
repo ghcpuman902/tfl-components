@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
@@ -85,6 +85,8 @@ const SOURCE_ID = "explorer-points"
 const LAYER_ID = "explorer-points-circle"
 /** Invisible circles under the station marks: a 44 px tap target at every zoom. */
 const HIT_LAYER_ID = "explorer-points-hit"
+/** The invisible circle round a station dot that takes the click (60 px across, so a near miss still lands). */
+const STATION_HIT_RADIUS_PX = 30
 const LABEL_LAYER_ID = "explorer-points-label"
 const SELECTED_LABEL_LAYER_ID = "explorer-points-label-selected"
 const SEARCH_SOURCE_ID = "explorer-search-circle"
@@ -171,6 +173,8 @@ type ExplorerPointMapProps = {
    */
   flyToView?: Pick<MapView, "center" | "zoom" | "bearing" | "pitch">
   flyToViewKey?: number
+  /** Centre the camera on a point (keeping the zoom), inside `fitPadding`. Moves when `key` changes. */
+  centerOn?: { lat: number; lon: number; key: number; padding?: { top: number; right: number; bottom: number; left: number } }
   /** Bump to fly to the same `flyToBounds` again. */
   flyToKey?: number
   onSelect: (point: ExplorerPoint) => void
@@ -780,7 +784,10 @@ const addExplorerLayers = (
       source: SOURCE_ID,
       filter: STATION_ONLY,
       paint: {
-        "circle-radius": hitRadiusPx(STATION_MARK_SELECTED.outerRadius),
+        "circle-radius": Math.max(
+          hitRadiusPx(STATION_MARK_SELECTED.outerRadius),
+          STATION_HIT_RADIUS_PX
+        ),
         "circle-color": "#000000",
         "circle-opacity": 0,
         "circle-stroke-width": 0,
@@ -1548,13 +1555,9 @@ const toCycleDock = (point: ExplorerPoint): CycleHireDock => {
   }
 }
 
-const ExplorerCyclePin = ({
-  point,
-  marks,
-}: {
-  point: ExplorerPoint
-  marks: PinMarks
-}) => {
+type ExplorerCyclePinProps = { point: ExplorerPoint; marks: PinMarks }
+
+const ExplorerCyclePinPaint = ({ point, marks }: ExplorerCyclePinProps) => {
   const selected = marks.selected.has(point.id)
   const size = selected ? CYCLE_SELECTED_SIZE : CYCLE_MARKER_SIZE
   const hit = Math.max(size, MIN_TAP_TARGET_PX)
@@ -1585,6 +1588,18 @@ const ExplorerCyclePin = ({
     </button>
   )
 }
+
+/** A pin repaints only when its own dock or its own mark changes, not when another pin's does. */
+const ExplorerCyclePin = memo(
+  ExplorerCyclePinPaint,
+  (prev: ExplorerCyclePinProps, next: ExplorerCyclePinProps) =>
+    prev.point === next.point &&
+    prev.marks.multi === next.marks.multi &&
+    prev.marks.selected.has(prev.point.id) ===
+      next.marks.selected.has(next.point.id) &&
+    pinMarkClass(prev.point.id, prev.marks) ===
+      pinMarkClass(next.point.id, next.marks)
+)
 
 type CycleMarkerEntry = {
   marker: maplibregl.Marker
@@ -1894,6 +1909,7 @@ export const ExplorerPointMap = ({
   flyToKey = 0,
   flyToView,
   flyToViewKey = 0,
+  centerOn,
   onSelect,
   className,
   onSearchHere,
@@ -1964,6 +1980,7 @@ export const ExplorerPointMap = ({
   const programmaticMoveRef = useRef(false)
   const userGestureRef = useRef(false)
   const skipFollowSelectedRef = useRef(false)
+  const userMovedSinceFitRef = useRef(false)
   const lastFitKeyRef = useRef(0)
   const showSearchHereRef = useRef(false)
   const searchOriginRef = useRef(searchOrigin)
@@ -2095,8 +2112,11 @@ export const ExplorerPointMap = ({
     }
     setMapEpoch((epoch) => epoch + 1)
 
+    let pointClickEvent: MouseEvent | null = null
     const handlePointClick = (event: maplibregl.MapMouseEvent) => {
-      selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
+      pointClickEvent = selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
+        ? event.originalEvent
+        : null
     }
 
     const handleEnter = () => {
@@ -2135,7 +2155,13 @@ export const ExplorerPointMap = ({
     }
 
     const handleMoveStart = (event: maplibregl.MapLibreEvent) => {
-      if (event.originalEvent) userGestureRef.current = true
+      if (!event.originalEvent) return
+      userGestureRef.current = true
+      // The user has taken the camera: a camera call that never moved (already there) no longer counts.
+      if (programmaticMoveRef.current) {
+        programmaticMoveRef.current = false
+        skipFollowSelectedRef.current = false
+      }
     }
 
     const handleMove = () => {
@@ -2151,7 +2177,9 @@ export const ExplorerPointMap = ({
     }
 
     const handleMoveEnd = () => {
-      reportView(userGestureRef.current && !programmaticMoveRef.current)
+      const byUser = userGestureRef.current && !programmaticMoveRef.current
+      if (byUser) userMovedSinceFitRef.current = true
+      reportView(byUser)
       // Editor maps: once the view settles, offer each name only the sides
       // that fit the new frame, so a panned name never runs off the edge.
       if (
@@ -2268,6 +2296,7 @@ export const ExplorerPointMap = ({
           if (canHover) routeHoverRef.current?.(null)
         })
         map.on("click", ROUTE_SOLID_LAYER_ID, (event) => {
+          if (event.originalEvent === pointClickEvent) return
           const id = routeIdOf(event)
           if (id) routeSelectRef.current?.(id)
         })
@@ -2280,6 +2309,9 @@ export const ExplorerPointMap = ({
       map.on("mouseleave", LABEL_LAYER_ID, handleLeave)
       map.on("mouseleave", SELECTED_LABEL_LAYER_ID, handleLeave)
       map.on("movestart", handleMoveStart)
+      // A drag or wheel that takes over a camera move already in flight fires no new movestart.
+      map.on("dragstart", handleMoveStart)
+      map.on("zoomstart", handleMoveStart)
       map.on("move", handleMove)
       map.on("moveend", handleMoveEnd)
       applyMarkerScale(map, container)
@@ -2685,13 +2717,21 @@ export const ExplorerPointMap = ({
   useEffect(() => {
     flyBoxRef.current = flyToBounds
   })
+  // Only the padding changed (a panel above the map grew or shrank): refit only if the user has not
+  // moved the camera since the last fit, so a pan is never undone.
+  const paddingKey = JSON.stringify(fitPadding ?? null)
+  const lastFitAskRef = useRef("")
   useEffect(() => {
     const map = mapRef.current
     const box = flyBoxRef.current
     if (!map || !flySignature || !box) return
+    const ask = `${flySignature}|${flyToKey}|${mapEpoch}`
+    if (ask === lastFitAskRef.current && userMovedSinceFitRef.current) return
+    lastFitAskRef.current = ask
     const apply = () => {
       skipFollowSelectedRef.current = true
       programmaticMoveRef.current = true
+      userMovedSinceFitRef.current = false
       const container = map.getContainer()
       map.fitBounds(
         [
@@ -2714,7 +2754,8 @@ export const ExplorerPointMap = ({
     return () => {
       map.off("idle", apply)
     }
-  }, [flySignature, flyToKey, fitPadding, mapEpoch])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the padding is read by value (paddingKey)
+  }, [flySignature, flyToKey, paddingKey, mapEpoch])
 
   // A saved camera, restored as it was (no fit, so no drift from different padding).
   const flyViewRef = useRef(flyToView)
@@ -2737,6 +2778,37 @@ export const ExplorerPointMap = ({
       duration: prefersReducedMotion() ? 0 : 600,
     })
   }, [flyToViewKey, mapEpoch])
+
+  // Centre on a chosen point, in the part of the map the panels leave open.
+  const centerRef = useRef(centerOn)
+  const fitPaddingRef = useRef(fitPadding)
+  useEffect(() => {
+    centerRef.current = centerOn
+    fitPaddingRef.current = fitPadding
+  })
+  const lastCenterKeyRef = useRef(centerOn?.key ?? 0)
+  const centerKey = centerOn?.key ?? 0
+  useEffect(() => {
+    const map = mapRef.current
+    const target = centerRef.current
+    if (!map || !target || centerKey === lastCenterKeyRef.current) return
+    lastCenterKeyRef.current = centerKey
+    skipFollowSelectedRef.current = true
+    programmaticMoveRef.current = true
+    const padding = target.padding ?? fitPaddingRef.current
+    map.easeTo({
+      center: [target.lon, target.lat],
+      ...(padding
+        ? {
+            padding:
+              typeof padding === "number"
+                ? { top: padding, right: padding, bottom: padding, left: padding }
+                : padding,
+          }
+        : {}),
+      duration: prefersReducedMotion() ? 0 : 400,
+    })
+  }, [centerKey, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

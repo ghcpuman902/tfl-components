@@ -117,7 +117,16 @@ export type ArrivalsHeldBound = {
  */
 export const resolveHeldBounds = (
   group: Pick<ArrivalsPreparedGroup, "bounds" | "hasInformation">,
-  { loaded, pageSize = 0 }: { loaded: boolean; pageSize?: number }
+  {
+    loaded,
+    pageSize = 0,
+    overnight = false,
+  }: {
+    loaded: boolean
+    pageSize?: number
+    /** Before anything loads, in the hours the line has likely finished: hold the ended shape, not two directions. */
+    overnight?: boolean
+  }
 ): ArrivalsHeldBound[] => {
   const pageRows = Math.max(1, pageSize)
   if (group.hasInformation || group.bounds.some((bound) => bound.label)) {
@@ -127,7 +136,7 @@ export const resolveHeldBounds = (
         bound.label && pageSize > 0 ? pageSize : Math.max(1, bound.rows.length),
     }))
   }
-  if (loaded) return [{ heading: null, rows: pageRows }]
+  if (loaded || overnight) return [{ heading: null, rows: pageRows }]
   return Array.from({ length: PENDING_BOUND_COUNT }, () => ({
     heading: "pending" as const,
     rows: pageRows,

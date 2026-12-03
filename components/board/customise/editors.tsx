@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -34,6 +34,7 @@ import {
   PlaceSearch,
   SCROLL_GUTTER,
   SearchResultRow,
+  SearchRowBody,
   SearchResultRoutes,
   dockCounts,
 } from "@/components/home/place-search"
@@ -53,6 +54,7 @@ import {
   nothingNearLine,
   pierMapLabel,
   pointsByDistance,
+  pointInBounds,
   nearMeFitBounds,
   lngLatBoundsOfPoints,
 } from "@/lib/tfl/customise-editor-map"
@@ -66,6 +68,7 @@ import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
 import type { SearchMode } from "@/lib/tfl/homepage-live/search-mode"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { riverPierDirection } from "@/lib/tfl/river-pier-directions"
 import { pierFrame } from "@/lib/tfl/river-piers"
 
 /** The homepage search, limited to one kind of place, at the top of an editor. */
@@ -119,10 +122,27 @@ export const EditorSearch = ({
   />
 )
 
+/** The saved Board is still being read: a square placeholder row, never "nothing chosen yet". */
+const SavedBoardLoading = () => (
+  <div aria-hidden data-saved-loading className="flex min-h-14 animate-pulse flex-col justify-center border-y border-border py-2">
+    <span className="block h-6 w-2/3 bg-muted" />
+    <span className="block h-5 w-1/3 bg-muted" />
+  </div>
+)
+
 /** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
-  const { docks, ready: docksReady } = useCycleDocks(ids)
+  const { docks, ready: docksReady, unknownIds } = useCycleDocks(ids)
+  // A dock an old link names that TfL does not know leaves the selection: no empty row.
+  const unknownKey = unknownIds.join(",")
+  useEffect(() => {
+    if (!unknownKey) return
+    const drop = new Set(unknownKey.split(","))
+    api.setCycleDocks(ids.filter((id) => !drop.has(formatBikePointId(id))))
+    // Only when TfL's answer names new unknown docks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownKey])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Two-column modal: search and nearby rows float over the map on the right.
   const discoveryWide = useEditorMapSlot() != null
@@ -173,7 +193,16 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
     [basePoints]
   )
   // The nearest docks; a chosen one stays, marked, so a second tap takes it off.
-  const nearbyDocks = pointsByDistance(nearby, origin).slice(0, 8)
+  // Once the user pans, the list follows what the map shows (the docks nearest its centre).
+  const nearbyDockCandidates = (
+    view
+      ? pointsByDistance(inView.filter((point) => point.lat != null && point.lon != null && pointInBounds({ lat: point.lat, lon: point.lon }, view.bounds)), view.center)
+      : pointsByDistance(nearby, origin)
+  ).slice(0, 8)
+  const nearbyDocks = [
+    ...ids.flatMap((id) => points.filter((point) => point.id === formatBikePointId(id))),
+    ...nearbyDockCandidates,
+  ].filter((point, index, list) => list.findIndex((other) => other.id === point.id) === index)
   const previewDock = points.find((dock) => dock.id === previewId)
   const item = (id: string) => {
     const dock = docks[ids.indexOf(id)]
@@ -181,30 +210,48 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       name: dock ? tidyDisplayName(dock.name) : "this dock",
       body: (
         <span className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2">
-          <span className="min-w-0 flex-1">
-            <span className="block text-base text-pretty">
-              {dock ? tidyDisplayName(dock.name) : " "}
+          {dock ? (
+            <span className="min-w-0 flex-1">
+              <span className="block text-base text-pretty">{tidyDisplayName(dock.name)}</span>
+              <span className="block text-sm text-pretty text-muted-foreground">{dockCounts(dock)}</span>
             </span>
-            <span className="block text-sm text-pretty text-muted-foreground">
-              {dock ? dockCounts(dock) : " "}
+          ) : docksReady ? (
+            <span className="min-w-0 flex-1 text-sm text-pretty text-muted-foreground">
+              Could not load this dock.
             </span>
-          </span>
+          ) : (
+            // Square bars of the final row's size until the dock arrives, so nothing jumps.
+            <span aria-hidden data-dock-skeleton className="min-w-0 flex-1 animate-pulse">
+              <span className="block h-6 w-2/3 bg-muted" />
+              <span className="block h-5 w-1/3 bg-muted" />
+            </span>
+          )}
           {dock ? <DockMarker dock={dock} /> : null}
         </span>
       ),
     }
   }
+  const nearbyListClass = discoverySheet
+    ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+    : discoveryWide
+      ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+      : "space-y-1"
   const nearbyDocksList =
-    nearbyDocks.length > 0 ? (
-        <section aria-label="Nearby docks" data-nearby-list
-          className={
-            discoverySheet
-              ? // Takes only the space left under the field and the map, so neither shrinks over it.
-                cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-              : discoveryWide
-                ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-                : "space-y-1"
-          }>
+    nearbyDocks.length === 0 && !ready ? (
+      // Waiting on the server: square placeholder rows of a nearby row's height.
+      <section aria-label="Nearby docks" data-nearby-loading className={nearbyListClass}>
+        <ul aria-hidden>
+          {Array.from({ length: 4 }, (_, at) => (
+            <li key={at} className="flex min-h-14 animate-pulse flex-col py-2.5 border-b border-border">
+              <span className="block h-[1.55rem] w-2/3 bg-muted" />
+              <span className="block h-5 w-1/3 bg-muted" />
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : nearbyDocks.length > 0 ? (
+        // In the phone sheet it takes only the space left under the field and the map.
+        <section aria-label="Nearby docks" data-nearby-list className={nearbyListClass}>
           <ul>
             {nearbyDocks.map((dock) => (
               <SearchResultRow
@@ -226,21 +273,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
           </ul>
         </section>
       ) : null
-  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
-  const dockSummary = {
-    count: ids.length,
-    noun: ids.length === 1 ? "dock" : "docks",
-    items: (
-      <OrderedLineList
-        label="Docks, in board order"
-        ids={ids}
-        flush
-        item={item}
-        onPlace={(id, index) => api.setCycleDocks(placeLine(ids, id, index))}
-        onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
-      />
-    ),
-  }
+
   const editorMap = (
     <CustomiseEditorMap
       points={points}
@@ -311,7 +344,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   return (
     <>
       {discoverySheet ? (
-        <AddStopsSheet label="Add docks" summary={dockSummary}>
+        <AddStopsSheet label="Add docks">
           {field(editorMap)}
           {searching ? null : nearbyDocksList}
         </AddStopsSheet>
@@ -341,6 +374,8 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
             onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
           />
         </section>
+      ) : !api.loaded || api.panelTarget("cycle") === "loading" ? (
+        <SavedBoardLoading />
       ) : ready && points.length === 0 && !api.cycleDocksCustom ? (
         <p role="status" className="text-sm text-muted-foreground">
           {nothingNearLine(api.stationName)}
@@ -377,6 +412,8 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
       lat: CENTRAL_THAMES_VIEW.lat,
       lon: CENTRAL_THAMES_VIEW.lon,
     }
+  // Once the user pans, the list follows what the map shows.
+  const { view: userView, onViewChange: onUserView } = useSettledUserView()
   // While typing: the matching piers, framed once per result set (every pier is already a pin).
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
   const resultBounds = results?.length
@@ -391,7 +428,18 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     () => new Map(piers.map((pier) => [pier.id, pier])),
     [piers]
   )
-  const nearbyPiers = pointsByDistance(piers, origin).slice(0, 8)
+  useEffect(() => {
+    if (!ready || piers.length === 0) return
+    const unknown = ids.filter((id) => !pierById.has(id))
+    if (unknown.length) api.setRiverStops(ids.filter((id) => pierById.has(id)))
+  }, [ready, piers.length, ids, pierById, api])
+  const nearbyPiers = [
+    ...ids.flatMap((id) => piers.filter((pier) => pier.id === id)),
+    ...pointsByDistance(
+      userView ? piers.filter((point) => point.lat != null && point.lon != null && pointInBounds({ lat: point.lat, lon: point.lon }, userView.bounds)) : piers,
+      userView?.center ?? origin
+    ).slice(0, 8),
+  ].filter((pier, index, list) => list.findIndex((other) => other.id === pier.id) === index)
   const previewPier = previewId ? pierById.get(previewId) : undefined
   const routeLines = useMemo(() => buildRiverRouteLines(piers), [piers])
   const pierRanks = useMemo(() => riverPierLabelRanks(piers), [piers])
@@ -401,35 +449,21 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   )
   const pierBody = (
     pier: ExplorerPoint | undefined,
-    { card = false, detail }: { card?: boolean; detail?: string } = {}
+    { card = false }: { card?: boolean } = {}
   ) => (
-    <span
-      className={cn(
-        "flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1",
-        // A row keeps the list's row height; the pin card hugs its text.
-        card ? "pb-1" : "min-h-14 py-2"
-      )}
-    >
-      <span className="min-w-[min(100%,12rem)] flex-1">
-        <span className="block text-base text-pretty">
-          {pier ? tidyDisplayName(pier.name) : "Pier"}
-        </span>
-        {detail ? (
-          <span className="block text-sm text-pretty text-muted-foreground">
-            {detail}
-          </span>
-        ) : null}
-      </span>
-      {pier ? (
-        <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} />
-      ) : null}
+    <span className={cn("flex min-w-0 flex-1", card ? "pb-1" : "min-h-14 py-2")}>
+      <SearchRowBody
+        name={tidyDisplayName(pier?.name ?? "")}
+        detail={pier ? riverPierDirection(pier.id) : undefined}
+        marks={pier ? <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} /> : null}
+      />
     </span>
   )
   const item = (id: string) => {
     const pier = pierById.get(id)
     return {
       name: pier ? tidyDisplayName(pier.name) : "this pier",
-      body: pierBody(pier),
+      body: pier ? pierBody(pier) : <span aria-label="Loading pier" className="my-3 h-5 w-40 animate-pulse bg-muted" />,
     }
   }
   const nearbyPiersList =
@@ -450,7 +484,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
           {nearbyPiers.map((pier) => (
             <SearchResultRow
               key={pier.id}
+              id={pier.id}
               name={tidyDisplayName(pier.name)}
+              detail={riverPierDirection(pier.id)}
               routes={filterRiverBusLineIds(pier.lineIds)}
               onSelect={() => api.toggleRiverStop(pier.id)}
               pressed={chosen.has(pier.id)}
@@ -462,27 +498,14 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         </ul>
       </section>
     ) : null
-  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
-  const pierSummary = {
-    count: ids.length,
-    noun: ids.length === 1 ? "pier" : "piers",
-    items: (
-      <OrderedLineList
-        label="Piers, in board order"
-        ids={ids}
-        flush
-        item={item}
-        onPlace={(id, index) => api.setRiverStops(placeLine(ids, id, index))}
-        onRemove={(id) => api.setRiverStops(removeLine(ids, id))}
-      />
-    ),
-  }
+
   const editorMap = (
     <CustomiseEditorMap
       points={piers}
       selectedIds={chosen}
       hoveredId={hoveredId}
       onHoverChange={setHoveredId}
+      onViewChange={onUserView}
       initialView={RIVER_EDITOR_OPEN_VIEW}
       fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
       flyToBounds={
@@ -539,7 +562,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
   return (
     <>
       {discoverySheet ? (
-        <AddStopsSheet label="Add piers" summary={pierSummary}>
+        <AddStopsSheet label="Add piers">
           {field(editorMap)}
           {searching ? null : nearbyPiersList}
         </AddStopsSheet>
@@ -567,8 +590,10 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             onRemove={(id) => api.setRiverStops(removeLine(ids, id))}
           />
         </section>
+      ) : !api.loaded || api.panelTarget("river") === "loading" ? (
+        <SavedBoardLoading />
       ) : (
-        <p className="text-sm text-muted-foreground">No pier yet.</p>
+        <p data-river-empty className="text-sm text-muted-foreground">No pier yet.</p>
       )}
       {panelShown(api.layout, "river") ? (
         <HeightStepper api={api} kind="river" />

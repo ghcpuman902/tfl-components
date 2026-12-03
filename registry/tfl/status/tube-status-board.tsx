@@ -12,7 +12,9 @@ import { getLineNameTiers } from "@/lib/tfl/line-names"
 import {
   partitionStatusBoardLines,
   splitByPriority,
+  statusSeverityShort,
 } from "@/lib/tfl/status-board"
+import { FindableText } from "@/components/tfl/findable-text"
 import type { LineAnnouncement } from "@/lib/tfl/status-reason"
 import type { StatusLine } from "@/lib/tfl/status-types"
 
@@ -165,11 +167,7 @@ const CollapsedDisruptionRow = ({
           name={name}
           trailing={
             <>
-              {severity ? (
-                <span className="max-w-[40%] truncate text-base text-muted-foreground">
-                  {severity}
-                </span>
-              ) : null}
+              {severity ? <StatusLabel label={severity} /> : null}
               <span
                 aria-hidden
                 className="ml-1 shrink-0 text-lg leading-none text-muted-foreground transition-transform group-open:rotate-45"
@@ -182,6 +180,58 @@ const CollapsedDisruptionRow = ({
       </summary>
       <StatusDisruptionBlock announcements={announcements} quiet={quiet} />
     </details>
+  )
+}
+
+/** Literal classes per `fullFromRem`, so Tailwind sees each one. */
+const STATUS_LABEL_FULL_FROM = {
+  16: [
+    "hidden @min-[16rem]/status-line:inline",
+    "@min-[16rem]/status-line:hidden",
+  ],
+  18: [
+    "hidden @min-[18rem]/status-line:inline",
+    "@min-[18rem]/status-line:hidden",
+  ],
+  19: [
+    "hidden @min-[19rem]/status-line:inline",
+    "@min-[19rem]/status-line:hidden",
+  ],
+  20: [
+    "hidden @min-[20rem]/status-line:inline",
+    "@min-[20rem]/status-line:hidden",
+  ],
+  24: [
+    "hidden @min-[24rem]/status-line:inline",
+    "@min-[24rem]/status-line:hidden",
+  ],
+  25: [
+    "hidden @min-[25rem]/status-line:inline",
+    "@min-[25rem]/status-line:hidden",
+  ],
+} as const
+
+const STATUS_LABEL_CLASS =
+  "max-w-[40%] text-right text-base text-pretty text-muted-foreground"
+
+/**
+ * Status label at the end of a line row: the full label while it fits, then
+ * the short form (“Part Susp.”), then it wraps. Never an ellipsis. Find and
+ * copy still get the full label.
+ */
+const StatusLabel = ({ label }: { label: string }) => {
+  const short = statusSeverityShort(label)
+  if (!short) return <span className={STATUS_LABEL_CLASS}>{label}</span>
+  const [fullClass, shortClass] = STATUS_LABEL_FULL_FROM[short.fullFromRem]
+  return (
+    <FindableText text={label} className={STATUS_LABEL_CLASS}>
+      <span className={fullClass} aria-hidden>
+        {label}
+      </span>
+      <span className={shortClass} aria-hidden>
+        {short.short}
+      </span>
+    </FindableText>
   )
 }
 
@@ -198,7 +248,10 @@ const StatusLineHeader = ({
 }) => (
   <header
     data-line={lineId}
-    className={cn("relative flex min-w-0 items-center", TILE_CLASS)}
+    className={cn(
+      "@container/status-line relative flex min-w-0 items-center",
+      TILE_CLASS
+    )}
   >
     <h3
       className={cn(
@@ -465,11 +518,7 @@ export const TubeStatusBoard = ({
                   modeName={line.modeName}
                   name={line.name ?? line.id ?? "Line"}
                   trailing={
-                    infoLabel ? (
-                      <span className="max-w-[40%] truncate text-base text-muted-foreground">
-                        {infoLabel}
-                      </span>
-                    ) : null
+                    infoLabel ? <StatusLabel label={infoLabel} /> : null
                   }
                 />
               )

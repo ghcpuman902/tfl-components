@@ -146,7 +146,7 @@ test.describe("editor sheet at 390px", () => {
     await page.getByRole("button", { name: "Add docks", exact: true }).click()
     const name = await addNearestDock(page)
     await page
-      .locator('[data-editor-sheet="add"] [data-selection-summary]')
+      .locator('[data-editor-sheet="add"] [data-add-sheet-header]')
       .getByRole("button", { name: "Done" })
       .click()
     await expect(page.locator('[data-editor-sheet="add"]')).toHaveCount(0)

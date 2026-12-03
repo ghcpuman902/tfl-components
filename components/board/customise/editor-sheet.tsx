@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
+import { SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
@@ -81,7 +82,8 @@ export const useDiscoveryFitPadding = (
     return () => observer.disconnect()
   }, [slot, on])
   const cap = (slot?.clientHeight ?? 0) * RESULTS_PANEL_SHARE
-  const top = Math.round(on ? Math.min(panel || cap, cap) : cap) + PANEL_INSET_PX + 24
+  const top =
+    Math.round(on ? Math.min(panel || cap, cap) : cap) + PANEL_INSET_PX + 24
   return useMemo(
     () =>
       slot && (on || atRest)
@@ -120,28 +122,35 @@ const useTopSheetClose = (onClose: () => void) => {
 }
 
 /** The same light scrim as the modal, unblurred. */
-const SHEET_OVERLAY = "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
+const SHEET_OVERLAY =
+  "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
+
+export const SheetHeader = ({ children, className, ...props }: { children: ReactNode; className?: string } & React.ComponentProps<"div">) => (
+  <div className={cn("flex min-h-12 shrink-0 items-center justify-between border-b border-border", className)} {...props}>{children}</div>
+)
+
+export const SheetDone = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className="min-h-11 px-2 text-sm font-medium" onClick={onClick}>Done</button>
+)
 
 /**
  * Phone sheet 3, "Add stops": nested over the mode config, laid out like the
  * landing page's open search (field at the top, then the map, then the list,
- * which is the sheet's one scroller). A compact bar at the foot counts the
- * whole selection and opens it to inspect and deselect. Back and swipe-down
+ * which is the sheet's one scroller). Back and swipe-down
  * close only this sheet and return to the same collection.
  */
 export const AddStopsSheet = ({
   label,
-  summary,
   children,
 }: {
   label: string
-  summary: { count: number; noun: string; items: ReactNode }
   children: ReactNode
 }) => {
   const [open, setOpen] = useState(false)
-  const [inspect, setInspect] = useState(false)
   useBackCloses(open, () => setOpen(false))
-  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() => setOpen(false))
+  const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() =>
+    setOpen(false)
+  )
   return (
     <>
       <Button
@@ -149,18 +158,12 @@ export const AddStopsSheet = ({
         variant="outline"
         size="lg"
         className="min-h-11 w-full"
-        onClick={() => {
-          setInspect(false)
-          setOpen(true)
-        }}
+        onClick={() => setOpen(true)}
       >
+        <SearchIcon className="size-4" aria-hidden />
         {label}
       </Button>
-      <Drawer
-        open={open}
-        onOpenChange={closeTop}
-        showSwipeHandle
-      >
+      <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
         <DrawerContent
           ref={setPopup}
           data-editor-sheet="add"
@@ -168,36 +171,13 @@ export const AddStopsSheet = ({
           className="[--drawer-height:88svh]"
         >
           <DrawerTitle className="sr-only">{label}</DrawerTitle>
+          <SheetHeader className="px-4" data-add-sheet-header>
+            <h2 className="flex items-center text-base font-medium outline-none">{label}</h2>
+            <SheetDone onClick={() => setOpen(false)} />
+          </SheetHeader>
           {/* The search's own root lays out as a column, so only its list scrolls. */}
           <div className="flex min-h-0 flex-1 flex-col [&>div:first-child]:flex [&>div:first-child]:min-h-0 [&>div:first-child]:flex-col">
-            {inspect ? (
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
-                {summary.items}
-              </div>
-            ) : (
-              children
-            )}
-          </div>
-          <div
-            data-selection-summary
-            className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2"
-          >
-            <button
-              type="button"
-              aria-expanded={inspect}
-              className="min-h-11 border-0 bg-transparent p-0 text-left text-sm underline underline-offset-4"
-              onClick={() => setInspect((shown) => !shown)}
-            >
-              {summary.count} {summary.noun} chosen
-            </button>
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => setOpen(false)}
-            >
-              Done
-            </Button>
+            {children}
           </div>
         </DrawerContent>
       </Drawer>
@@ -238,7 +218,8 @@ const useBackCloses = (open: boolean, onClose: () => void) => {
     return () => {
       window.removeEventListener("popstate", onPop)
       openSheets = level - 1
-      if (!popped && window.history.state?.customiseSheet === level) window.history.back()
+      if (!popped && window.history.state?.customiseSheet === level)
+        window.history.back()
     }
   }, [open])
 }
@@ -277,10 +258,35 @@ export const EditorSheet = ({
     return () => window.removeEventListener("keydown", onKey)
   }, [open, desktop, onClose])
 
+  // The page behind the modal is inert while it is open: no tab stop or click lands behind the scrim.
+  const [backdrop, setBackdrop] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!open || !desktop || !backdrop) return
+    const made: Element[] = []
+    for (
+      let node: Element = backdrop;
+      node.parentElement;
+      node = node.parentElement
+    ) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || sibling.hasAttribute("inert")) continue
+        if (sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE")
+          continue
+        sibling.setAttribute("inert", "")
+        made.push(sibling)
+      }
+      if (node.parentElement === document.body) break
+    }
+    return () => {
+      for (const sibling of made) sibling.removeAttribute("inert")
+    }
+  }, [open, desktop, backdrop])
+
   if (desktop) {
     if (!open) return null
     return (
       <div
+        ref={setBackdrop}
         data-editor-modal-backdrop
         className="fixed inset-0 z-50 flex items-start justify-center bg-[oklch(0_0_0/0.06)] px-8 pt-[calc(var(--site-header-height)+1.5rem)] pb-6 dark:bg-[oklch(1_0_0/0.04)]"
         onMouseDown={(event) => {
@@ -331,11 +337,7 @@ export const EditorSheet = ({
     )
   }
   return (
-    <Drawer
-      open={open}
-      onOpenChange={closeTop}
-      showSwipeHandle
-    >
+    <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
       <DrawerContent
         ref={setPopup}
         data-editor-sheet="drawer"
@@ -378,11 +380,7 @@ export const OverviewSheet = ({
   const { setPopup, onOpenChange: closeTop } = useTopSheetClose(onClose)
   if (desktop) return open ? <div className="pt-1">{children}</div> : null
   return (
-    <Drawer
-      open={open}
-      onOpenChange={closeTop}
-      showSwipeHandle
-    >
+    <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
       <DrawerContent
         ref={setPopup}
         data-customise-sheet="overview"

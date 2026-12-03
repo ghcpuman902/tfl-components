@@ -43,6 +43,7 @@ import {
   serializeBusStopRoutes,
 } from "@/lib/tfl/board-bus-stops"
 import type { StopRoutes } from "@/lib/tfl/customise-selection"
+import type { BoardStationNamesIndex } from "@/lib/tfl/board-station-names"
 import {
   isDefaultBoardSlots,
   parseBoardPanels,
@@ -746,4 +747,24 @@ export const normalizeBoardHash = (
     }
   }
   return texts.length === 0 ? "" : `#${texts.join("&")}`
+}
+
+/**
+ * An old link can name a station the catalog does not know (a typo, or a
+ * station since renamed). It is dropped as the link is read: no row in the
+ * editor, no "Couldn't load arrivals" section on the Board, and a saved
+ * Board writes the link without it.
+ */
+export const dropUnknownStations = (
+  config: BoardConfig,
+  stationNames: BoardStationNamesIndex
+): BoardConfig => {
+  const more = config.arrivals.moreStops
+  if (!more?.length) return config
+  const known = more.filter((id) => stationNames[id] !== undefined)
+  if (known.length === more.length) return config
+  const arrivals = { ...config.arrivals }
+  if (known.length > 0) arrivals.moreStops = known
+  else delete arrivals.moreStops
+  return { ...config, arrivals }
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
   busArrivalsRequest,
+  splitBusPanelRows,
   busPanelRouteOrder,
   busStopRoutesFromBoardWide,
   mergeArrivalsByTime,
@@ -13,6 +14,10 @@ import { buildBoardHref, parseBoardConfig } from "./board-url-state"
 
 describe("b.stop as a list", () => {
   it("an old single id is a one-stop list and round-trips unchanged", () => {
+    assert.deepEqual(
+      parseBusStopIds("490003112J,garbage<b>, ,490003112J"),
+      ["490003112J"]
+    )
     assert.deepEqual(parseBusStopIds("490000173RC"), ["490000173RC"])
     const config = parseBoardConfig("#stop=940GZZLUOXC&b.stop=490000173RC")
     assert.equal(config.bus.stop, "490000173RC")
@@ -138,5 +143,22 @@ describe("Board bus read", () => {
       assert.equal(config.bus.stop, "490000173RC", href)
       assert.equal(busArrivalsRequest(config.bus.stop).siteEachStop, false)
     }
+  })
+})
+
+
+describe("splitBusPanelRows", () => {
+  it("keeps selected stops in order with only their own routes, even when empty", () => {
+    const rows = [
+      { naptanId: "RE", lineId: "22" },
+      { naptanId: "RF", lineId: "12" },
+      { naptanId: "RF", lineId: "88" },
+    ]
+    assert.deepEqual(splitBusPanelRows(rows, ["RF", "RE", "RC"], { RF: ["88"] }), [
+      { id: "RF", rows: [rows[2]] },
+      { id: "RE", rows: [rows[0]] },
+      { id: "RC", rows: [] },
+    ])
+    assert.equal(splitBusPanelRows([{ lineId: "12" }], ["RF"], {})[0]?.rows.length, 1)
   })
 })

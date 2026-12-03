@@ -9,6 +9,7 @@ import {
   followStationStatusLines,
   heightLabel,
   heightSteps,
+  layoutForPickedModes,
   layoutFromConfig,
   layoutSections,
   layoutSettingsAsOverrides,
@@ -99,6 +100,26 @@ describe("customise layout", () => {
       p1: ["status"],
       p2: [],
     })
+  })
+
+  it("Pick for me turns on only the modes in reach, whatever the old board showed", () => {
+    const cycleOnly = setPanelOn(
+      setPanelOn(
+        setPanelOn(setPanelOn(layoutFromConfig(base), "cycle", true), "rail", false),
+        "bus",
+        false
+      ),
+      "status",
+      false
+    )
+    const picked = layoutForPickedModes(cycleOnly, new Set(["bus", "river"]))
+    const on = picked.panels.filter((panel) => panel.on).map((panel) => panel.kind)
+    assert.deepEqual(on.sort(), ["bus", "river"])
+    const nothing = layoutForPickedModes(cycleOnly, new Set())
+    assert.deepEqual(
+      nothing.panels.filter((panel) => panel.on).map((panel) => panel.kind),
+      ["status"]
+    )
   })
 
   it("showing another panel ends Only show this", () => {

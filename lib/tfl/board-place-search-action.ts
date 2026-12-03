@@ -2,10 +2,7 @@
 
 import { searchBusStops } from "@/lib/tfl/actions"
 import { filterNamedPlaces } from "@/lib/tfl/board-nearby"
-import {
-  formatBikePointId,
-  normalizeBusRouteIds,
-} from "@/lib/tfl/board-panels"
+import { formatBikePointId, normalizeBusRouteIds } from "@/lib/tfl/board-panels"
 import {
   findStopPointNode,
   isBoardableBusStopId,
@@ -36,16 +33,15 @@ export type SearchBoardPlacesResult =
   { ok: true; places: BoardPlaceHit[] } | { ok: false; error: string }
 
 export type BoardBusStopRoutesResult =
-  | { ok: true; routes: readonly string[] }
-  | { ok: false; error: string }
+  { ok: true; routes: readonly string[] } | { ok: false; error: string }
 
 export type BoardCycleDockLabelsResult =
-  | { ok: true; labels: Record<string, string> }
-  | { ok: false; error: string }
+  { ok: true; labels: Record<string, string> } | { ok: false; error: string }
 
 export type BoardPlaceLabelResult =
   | { ok: true; place: BoardPlaceHit }
-  | { ok: false; error: string }
+  /** `unknown`: TfL has no such stop or pier (not a failed read), so callers may drop the id. */
+  | { ok: false; error: string; unknown?: true }
 
 const MAX_CYCLE_DOCK_LABELS = 16
 
@@ -64,7 +60,9 @@ export async function getBoardBusStopRoutes(
     const client = getTflClient()
     const details = await client.stopPoint.get([trimmed])
     const detail = Array.isArray(details) ? details[0] : details
-    const stop = detail ? mapStopPoint(findStopPointNode(detail, trimmed)) : null
+    const stop = detail
+      ? mapStopPoint(findStopPointNode(detail, trimmed))
+      : null
     return { ok: true, routes: normalizeBusRouteIds(stop?.lines ?? []) }
   } catch (err) {
     const message =
@@ -119,15 +117,13 @@ export async function getBoardRiverPiers(): Promise<SearchBoardPlacesResult> {
       })),
     }
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Could not load piers."
+    const message = err instanceof Error ? err.message : "Could not load piers."
     return { ok: false, error: message }
   }
 }
 
 export type BoardRiverPiersMapResult =
-  | { ok: true; piers: ExplorerPoint[] }
-  | { ok: false; error: string }
+  { ok: true; piers: ExplorerPoint[] } | { ok: false; error: string }
 
 /** Every river pier with coordinates, for the Customise River boats map. */
 export async function getBoardRiverPiersWithCoords(): Promise<BoardRiverPiersMapResult> {
@@ -138,20 +134,17 @@ export async function getBoardRiverPiersWithCoords(): Promise<BoardRiverPiersMap
       piers: piers
         .map(riverPierToExplorerPoint)
         .filter(
-          (pier) =>
-            typeof pier.lat === "number" && typeof pier.lon === "number"
+          (pier) => typeof pier.lat === "number" && typeof pier.lon === "number"
         ),
     }
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Could not load piers."
+    const message = err instanceof Error ? err.message : "Could not load piers."
     return { ok: false, error: message }
   }
 }
 
 export type BoardBusStopsMapResult =
-  | { ok: true; stops: ExplorerPoint[] }
-  | { ok: false; error: string }
+  { ok: true; stops: ExplorerPoint[] } | { ok: false; error: string }
 
 /** Bus stops already on the board, with coordinates, for the Customise map. */
 export async function getBoardBusStopsWithCoords(
@@ -169,9 +162,7 @@ export async function getBoardBusStopsWithCoords(
       const id = unique[index]
       if (!id || !isBoardableBusStopId(id) || !raw) continue
       const detail = Array.isArray(raw) ? raw[0] : raw
-      const stop = detail
-        ? mapStopPoint(findStopPointNode(detail, id))
-        : null
+      const stop = detail ? mapStopPoint(findStopPointNode(detail, id)) : null
       if (!stop || typeof stop.lat !== "number" || typeof stop.lon !== "number")
         continue
       stops.push(busStopToExplorerPoint(stop))
@@ -195,7 +186,7 @@ export async function getBoardPlaceLabel(
     if (kind === "river") {
       const piers = await getExplorerRiverPiers()
       const pier = piers.find((item) => item.id === trimmed)
-      if (!pier) return { ok: false, error: "Unknown pier." }
+      if (!pier) return { ok: false, error: "Unknown pier.", unknown: true }
       return {
         ok: true,
         place: {
@@ -207,13 +198,15 @@ export async function getBoardPlaceLabel(
     }
 
     if (!isBoardableBusStopId(trimmed)) {
-      return { ok: false, error: "Unknown bus stop." }
+      return { ok: false, error: "Unknown bus stop.", unknown: true }
     }
     const client = getTflClient()
     const details = await client.stopPoint.get([trimmed])
     const detail = Array.isArray(details) ? details[0] : details
-    const stop = detail ? mapStopPoint(findStopPointNode(detail, trimmed)) : null
-    if (!stop) return { ok: false, error: "Unknown bus stop." }
+    const stop = detail
+      ? mapStopPoint(findStopPointNode(detail, trimmed))
+      : null
+    if (!stop) return { ok: false, error: "Unknown bus stop.", unknown: true }
     return {
       ok: true,
       place: {
@@ -226,7 +219,10 @@ export async function getBoardPlaceLabel(
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not load stop name."
-    return { ok: false, error: message }
+    // TfL answers an id it has no record of with a 404: that is "unknown", not a failed read.
+    return /\b404\b|not found/i.test(message)
+      ? { ok: false, error: "Unknown bus stop.", unknown: true }
+      : { ok: false, error: message }
   }
 }
 
@@ -266,13 +262,14 @@ export async function getBoardCycleDockLabels(
 }
 
 export type BoardCycleDocksResult =
-  | { ok: true; docks: ExplorerPoint[] }
-  | { ok: false; error: string }
+  { ok: true; docks: ExplorerPoint[] } | { ok: false; error: string }
 
 const DOCK_NEAR_RADIUS_METERS = 500
 const DOCK_RESULT_LIMIT = 12
 
-const dockPoints = (docks: readonly Parameters<typeof normaliseBikePoint>[0][]) => {
+const dockPoints = (
+  docks: readonly Parameters<typeof normaliseBikePoint>[0][]
+) => {
   const seen = new Set<string>()
   return docks.flatMap((dock) => {
     const point = normaliseBikePoint(dock)
@@ -359,7 +356,10 @@ export async function getBoardCycleDocks(
     const docks = await Promise.all(
       unique.map((id) => client.bikePoint.getById(id).catch(() => null))
     )
-    return { ok: true, docks: dockPoints(docks.flatMap((dock) => (dock ? [dock] : []))) }
+    return {
+      ok: true,
+      docks: dockPoints(docks.flatMap((dock) => (dock ? [dock] : []))),
+    }
   } catch {
     return { ok: false, error: "Could not load these docks." }
   }

@@ -21,21 +21,19 @@ test.describe("Buses stop names", () => {
     await expect(config.first()).toBeVisible({ timeout: 30_000 })
     const nearby = page.locator("[data-nearby-list] li")
     await expect(nearby.first()).toBeVisible({ timeout: 30_000 })
+    await expect(config.locator("[data-stop-skeleton]")).toHaveCount(0, { timeout: 15_000 })
+    await expect(nearby.locator("[data-stop-skeleton]")).toHaveCount(0, { timeout: 15_000 })
     for (const rows of [config, nearby]) {
       const first = await rows.evaluateAll((items) =>
         items.map((item) => (item.querySelector("span.text-lg")?.textContent ?? "").trim())
       )
       for (const name of first) {
-        // TfL cuts names at 40 characters mid-word; a tidy name never ends that way.
         expect(name.length > 0).toBe(true)
-        expect(name.length === 40 && name.includes("/")).toBe(false)
       }
     }
-    // Chosen rows carry their name at once (from the map and the list), not a bare ✕.
-    await expect(config.locator("[data-stop-skeleton]")).toHaveCount(0, { timeout: 15_000 })
   })
 
-  test("TfL's 40-character cut never shows: a stubbed long name is tidied in the nearby list and the card", async ({ page }) => {
+  test("TfL's 40-character cut keeps the slash part in the nearby list and the card", async ({ page }) => {
     const cut = "Oxford Circus Station  / Great Titchfiel"
     expect(cut.length).toBe(40)
     let stubbed = 0
@@ -53,20 +51,20 @@ test.describe("Buses stop names", () => {
       })
     })
     await openBuses(page)
-    const nearby = page.locator("[data-nearby-list] li")
+    await expect.poll(() => stubbed, { timeout: 30_000 }).toBeGreaterThan(0)
+    const nearby = page.locator("[data-nearby-list] li:not(:has([data-chosen-mark]))")
     await expect(nearby.first()).toBeVisible({ timeout: 30_000 })
-    expect(stubbed).toBeGreaterThan(0)
     const names = await nearby.evaluateAll((items) =>
       items.map((item) => (item.querySelector("span.text-lg > span")?.textContent ?? "").trim())
     )
     expect(names.length).toBeGreaterThan(0)
     for (const name of names) {
-      expect(name).toBe("Oxford Circus Station")
-      expect(name).not.toContain("Titchfiel")
+      expect(name).toContain("Titchfiel")
+      expect(name).toContain("/")
     }
     // The pin card for a listed stop shows the same tidy name.
     await nearby.first().click()
-    await expect(page.locator("[data-editor-config]")).not.toContainText("Titchfiel")
+    await expect(page.locator("[data-editor-config]")).toContainText("Titchfiel")
     await page.unrouteAll({ behavior: "ignoreErrors" })
   })
 })

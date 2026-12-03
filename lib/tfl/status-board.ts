@@ -162,3 +162,28 @@ export const splitByPriority = (
   }
   return { priority, other }
 }
+
+/**
+ * Short forms for long status labels, TfL-style (“Part Susp.”). The board
+ * shows the full label while it fits in its 40% of the row, then this short
+ * form, then lets it wrap. Never an ellipsis. `fullFromRem` is the row width
+ * (rem, P22 at `text-base`) from which the full label fits on one line; it
+ * must match a key in `STATUS_LABEL_FULL_FROM` in the board.
+ */
+export const STATUS_SEVERITY_SHORT: Readonly<
+  Record<string, { short: string; fullFromRem: 16 | 18 | 19 | 20 | 24 | 25 }>
+> = {
+  "Severe Delays": { short: "Sev. Delays", fullFromRem: 16 },
+  "Service Closed": { short: "Svc Closed", fullFromRem: 18 },
+  "Special Service": { short: "Special Svc", fullFromRem: 18 },
+  "Part Suspended": { short: "Part Susp.", fullFromRem: 19 },
+  "Issues Reported": { short: "Issues Rptd", fullFromRem: 19 },
+  "Planned Closure": { short: "Planned Clos.", fullFromRem: 20 },
+  "Reduced Service": { short: "Reduced Svc", fullFromRem: 20 },
+  "No Step Free Access": { short: "No Step-Free", fullFromRem: 24 },
+  "Change of frequency": { short: "Freq. Change", fullFromRem: 25 },
+}
+
+/** The short form of a status label, or `undefined` when it has none. */
+export const statusSeverityShort = (label: string) =>
+  STATUS_SEVERITY_SHORT[label.trim()]

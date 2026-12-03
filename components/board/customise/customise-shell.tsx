@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronLeftIcon } from "lucide-react"
-import { useInPhoneOverviewSheet } from "@/components/board/customise/editor-sheet"
+import { SheetDone, SheetHeader, useInPhoneOverviewSheet } from "@/components/board/customise/editor-sheet"
 import { SQUARE_BUTTON } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
 import { CUSTOMISE_PANEL_LABEL } from "@/lib/tfl/board-customise"
@@ -79,7 +79,7 @@ export const CustomiseShell = ({
         !inSheet && !inOverviewSheet && "md:static md:z-auto md:h-auto md:bg-transparent"
       )}
     >
-      <div className={cn("flex min-h-12 shrink-0 items-center justify-between border-b border-border", inSheet
+      <SheetHeader className={cn(inSheet
             ? // Pinned while the modal's right column scrolls; not on a phone.
               "in-data-editor-columns:sticky in-data-editor-columns:top-0 in-data-editor-columns:z-10 in-data-editor-columns:bg-background"
             : "px-4 md:px-0")}>
@@ -102,14 +102,8 @@ export const CustomiseShell = ({
           ) : null}
           {editing ? CUSTOMISE_PANEL_LABEL[editing] : label}
         </h2>
-        <button
-          type="button"
-          className="min-h-11 px-2 text-sm font-medium"
-          onClick={onDone ?? api.done}
-        >
-          Done
-        </button>
-      </div>
+        <SheetDone onClick={onDone ?? api.done} />
+      </SheetHeader>
       <div
         ref={scroller}
         onScroll={(event) => {

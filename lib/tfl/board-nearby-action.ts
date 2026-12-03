@@ -3,6 +3,7 @@
 import { getNearbyBusStops } from "@/lib/tfl/actions"
 import { NEAREST_BUS_STOPS } from "@/lib/tfl/board-bus-stops"
 import { nearestCatalogStation, pickClosestNamed } from "@/lib/tfl/board-nearby"
+import { WALK_METERS } from "@/lib/tfl/board-customise"
 import { getTflClient } from "@/lib/tfl/client"
 import { getExplorerRiverPiers } from "@/lib/tfl/explorer/points-river"
 import { isValidLatLon, truncateLatLon } from "@/lib/tfl/geo"
@@ -17,7 +18,7 @@ const RAIL_RADIUS_METERS = 5_000
 export type BoardNearbyResult =
   | {
       ok: true
-      rail?: { id: string; name: string }
+      rail?: { id: string; name: string; meters: number }
       bus?: { id: string; name: string }
       /** The nearest few bus stops, nearest first (`bus` is the first). */
       buses?: readonly { id: string; name: string }[]
@@ -32,8 +33,11 @@ export type BoardNearbyResult =
  */
 export async function getBoardNearbyPlaces(
   lat: number,
-  lon: number
+  lon: number,
+  /** "walk": docks and piers up to a ten-minute walk away (Pick for me). */
+  reach: "stop" | "walk" = "stop"
 ): Promise<BoardNearbyResult> {
+  const walk = reach === "walk"
   if (!isValidLatLon(lat, lon)) {
     return { ok: false, error: "Invalid coordinates." }
   }
@@ -49,7 +53,7 @@ export async function getBoardNearbyPlaces(
           getTflClient().bikePoint.getByRadius({
             lat: truncatedLat,
             lon: truncatedLon,
-            radius: CYCLE_RADIUS_METERS,
+            radius: walk ? WALK_METERS : CYCLE_RADIUS_METERS,
           })
         )
         .catch(() => ({ places: [] })),
@@ -70,7 +74,7 @@ export async function getBoardNearbyPlaces(
       truncatedLat,
       truncatedLon,
       piers,
-      RIVER_RADIUS_METERS
+      walk ? WALK_METERS : RIVER_RADIUS_METERS
     )
 
     const docks = [...cycleNearby.places]
@@ -81,7 +85,9 @@ export async function getBoardNearbyPlaces(
 
     return {
       ok: true,
-      rail: rail ? { id: rail.id, name: rail.name } : undefined,
+      rail: rail
+        ? { id: rail.id, name: rail.name, meters: rail.meters }
+        : undefined,
       bus,
       buses,
       river: riverPlace

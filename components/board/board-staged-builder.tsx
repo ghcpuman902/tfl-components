@@ -14,6 +14,7 @@ import {
   BoardPreviewModePills,
 } from "@/components/board/board-preview-mode"
 import { BoardShareCard } from "@/components/board/board-share-card"
+import { boardShortPath, encodeBoardShortSlug } from "@/lib/tfl/board-short-link"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
 import { EditorSheet, OverviewSheet } from "@/components/board/customise/editor-sheet"
 import type {
@@ -42,6 +43,8 @@ import {
 import {
   draftForStationPick,
   draftWithLayout,
+  layoutForPickedModes,
+  WALK_METERS,
   followStationStatusLines,
   nearbyModesForLayout,
   panelHasTarget,
@@ -133,6 +136,7 @@ import {
   buildBoardHref,
   hashHasBoardConfig,
   parseBoardConfig,
+  dropUnknownStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
@@ -333,7 +337,9 @@ export const BoardStagedBuilder = ({
         : "draft-local"
     const hash = window.location.hash
     const imported =
-      hashHasBoardConfig(hash) ? parseBoardConfig(hash) : null
+      hashHasBoardConfig(hash)
+        ? dropUnknownStations(parseBoardConfig(hash), stationNames)
+        : null
     const importedDraft = imported
       ? draftFromBoardConfig(imported, {
           id: newId,
@@ -363,7 +369,7 @@ export const BoardStagedBuilder = ({
       setReady(true)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [])
+  }, [stationNames])
 
   useEffect(() => {
     if (!ready) return
@@ -459,6 +465,13 @@ export const BoardStagedBuilder = ({
   )
   const href = useMemo(() => buildBoardHref(forUrl), [forUrl])
   const absoluteUrl = origin ? `${origin}${href}` : href
+  const shortSlug = useMemo(
+    () =>
+      encodeBoardShortSlug(forUrl, (id) =>
+        lookupBoardStationName(stationNames, id)
+      ),
+    [forUrl, stationNames]
+  )
   const announce = draft.continueWithoutStop
     ? "Network status"
     : (draft.stopName ?? autoStopName ?? "")
@@ -534,7 +547,8 @@ export const BoardStagedBuilder = ({
         try {
           const result = await getBoardNearbyPlaces(
             position.coords.latitude,
-            position.coords.longitude
+            position.coords.longitude,
+            "walk"
           )
           if (stale()) return
           if (!result.ok) {
@@ -552,38 +566,43 @@ export const BoardStagedBuilder = ({
           const lineIds = (
             lookupBoardStationLines(stationLines, rail.id) ?? []
           ).map((line) => line.lineId)
-          updateDraft((current) =>
-            startIfNeeded({
-              ...current,
+          // The modes come from what is within a short walk, not from the old board.
+          const buses = (result.buses ?? []).map((stop) => stop.id)
+          const inReach = new Set<BoardPanelKind>([
+            ...(rail.meters <= WALK_METERS ? (["rail"] as const) : []),
+            ...(buses.length > 0 || result.bus ? (["bus"] as const) : []),
+            ...(result.river ? (["river"] as const) : []),
+            ...(result.docks.length > 0 ? (["cycle"] as const) : []),
+          ])
+          updateDraft((current) => {
+            const base = draftWithLayout(current, config)
+            return startIfNeeded({
+              ...base,
               locationUsed: true,
               continueWithoutStop: false,
               stopId: rail.id,
+              moreStopIds: [],
               stopName: rail.name,
               lineIds: lineIds.length > 0 ? lineIds : current.lineIds,
               statusLineIds:
                 lineIds.length > 0
                   ? extraStatusLineIdsForServing(lineIds)
                   : current.statusLineIds,
-              busStopId: current.busStopsCustom
-                ? current.busStopId
-                : (serializeBusStopIds(
-                    (result.buses ?? []).map((stop) => stop.id)
-                  ) ??
-                  result.bus?.id ??
-                  null),
+              busStopId:
+                serializeBusStopIds(buses) ?? result.bus?.id ?? null,
+              busStopsCustom: false,
+              busStopRoutes: {},
               riverStopId: result.river?.id ?? null,
-              cycleDockIds: current.cycleDocksCustom
-                ? current.cycleDockIds
-                : result.docks,
-              nearbyModes: [
-                result.bus ? "bus" : null,
-                result.river ? "river" : null,
-                result.docks.length > 0 ? "cycle" : null,
-              ].filter((item): item is "bus" | "river" | "cycle" =>
-                Boolean(item)
+              cycleDockIds: result.docks,
+              cycleDocksCustom: false,
+              nearbyModes: (["bus", "river", "cycle"] as const).filter((mode) =>
+                inReach.has(mode)
               ),
+              layout: base.layout
+                ? layoutForPickedModes(base.layout, inReach)
+                : null,
             })
-          )
+          })
         } catch {
           if (!stale()) failLocate("lookup")
         }
@@ -674,6 +693,19 @@ export const BoardStagedBuilder = ({
     }
   }
 
+  /**
+   * The station the Board shows. With no stop chosen it shows the demo station, so that
+   * station counts as chosen: Customise names it, marks it, and adds to it.
+   */
+  const boardDraft: BoardSetupDraft =
+    draft.stopId || draft.continueWithoutStop
+      ? draft
+      : {
+          ...draft,
+          stopId: EXAMPLE_STOP.id,
+          stopName: draft.stopName ?? EXAMPLE_STOP.name,
+        }
+
   /** Several stations (`a.more`): add or remove one; a first pick or the last removal is a plain pick. */
   const toggleStation = (stop: string) => {
     const linesOf = (id: string) =>
@@ -681,16 +713,25 @@ export const BoardStagedBuilder = ({
     const nameOf = (id: string) =>
       stations.find((station) => station.id === id || station.aliasIds.includes(id))
         ?.name ?? null
-    const next = draftWithStationToggled(draft, stop, linesOf, nameOf)
+    const next = draftWithStationToggled(boardDraft, stop, linesOf, nameOf)
     if (next) updateDraft(() => next)
-    else pickStation(boardStationIds(draft).includes(stop) ? "" : stop, true)
+    else pickStation(boardStationIds(boardDraft).includes(stop) ? "" : stop, true)
   }
 
   const placeStation = (stop: string, index: number) => {
     const nameOf = (id: string) =>
       stations.find((station) => station.id === id || station.aliasIds.includes(id))
         ?.name ?? null
-    updateDraft((current) => draftWithStationPlaced(current, stop, index, nameOf))
+    updateDraft((current) =>
+      draftWithStationPlaced(
+        current.stopId || current.continueWithoutStop
+          ? current
+          : { ...current, stopId: EXAMPLE_STOP.id },
+        stop,
+        index,
+        nameOf
+      )
+    )
   }
 
   const customiseLog = useMemo(
@@ -774,6 +815,7 @@ export const BoardStagedBuilder = ({
   }
   const controller: CustomiseController | null = {
           variant: "r",
+          loaded: ready,
           log: customiseLog,
           href,
           stations,
@@ -783,6 +825,7 @@ export const BoardStagedBuilder = ({
           servingLines,
           lineGroups,
           railLines: draft.lineIds,
+          boardStopId: boardDraft.stopId,
           moreStopIds: draft.moreStopIds,
           toggleStation,
           placeStation,
@@ -1070,7 +1113,7 @@ export const BoardStagedBuilder = ({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-0.5 text-sm text-muted-foreground"
+                    className="relative inline-flex items-center gap-0.5 text-sm text-muted-foreground after:absolute after:-top-1 after:-right-2 after:-bottom-3 after:-left-2"
                     onClick={() => {
                       setEditing(null)
                       setBusAdding(false)
@@ -1136,6 +1179,8 @@ export const BoardStagedBuilder = ({
 
           <div className="[grid-area:share] min-w-0 md:[grid-area:auto]">
             <BoardShareCard
+              shortPath={shortSlug ? boardShortPath(shortSlug) : undefined}
+              shareTitle={`${forUrl.stopName ?? autoStopName ?? "Live board"} · Board`}
               url={absoluteUrl}
               href={href}
               onOpen={() => completeSetup("open")}

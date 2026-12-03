@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import type { ExplorerPointMapLazyProps } from "@/components/explorer/explorer-point-map-lazy"
 import { useEditorMapSlot } from "@/components/board/customise/editor-sheet"
@@ -13,14 +13,14 @@ import {
   lngLatBoundsOfPoints,
   pointsOutsideView,
 } from "@/lib/tfl/customise-editor-map"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { distanceMeters } from "@/lib/tfl/geo"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 
 type Bounds = { west: number; east: number; south: number; north: number }
 
 // One function for every render: a new one would make the map rebuild its pins.
-const tidyPointLabel = (point: ExplorerPoint) => tidyDisplayName(point.name)
+const tidyPointLabel = (point: ExplorerPoint) => shortStationName(point.name)
 
 /** Two stops this close with the same name (the two sides of a road) share one label. */
 const SHARED_LABEL_METRES = 250
@@ -35,7 +35,8 @@ const repeatedLabelIds = (points: readonly ExplorerPoint[]) => {
     const near = labelled.some(
       (other) =>
         other.name === name &&
-        distanceMeters(other.lat, other.lon, point.lat!, point.lon!) < SHARED_LABEL_METRES
+        distanceMeters(other.lat, other.lon, point.lat!, point.lon!) <
+          SHARED_LABEL_METRES
     )
     if (near) repeated.add(point.id)
     else labelled.push({ name, lat: point.lat, lon: point.lon })
@@ -67,6 +68,10 @@ export const PinPreview = ({
     role="group"
     aria-label={name}
     data-pin-preview
+    onPointerDown={(event) => event.stopPropagation()}
+    onPointerUp={(event) => event.stopPropagation()}
+    onTouchEnd={(event) => event.stopPropagation()}
+    onClick={(event) => event.stopPropagation()}
     className="absolute inset-x-3 bottom-10 z-10 max-h-[70%] overflow-y-auto rounded-none border border-border bg-background p-3 shadow-md"
   >
     <div className="flex items-start gap-2">
@@ -93,6 +98,7 @@ export const PinPreview = ({
           if (!chosen) onClose()
         }}
       >
+        {!chosen ? <PlusIcon className="size-4" aria-hidden /> : null}
         {chosen ? "Remove" : "Add"}
       </Button>
     )}
@@ -107,6 +113,7 @@ export const PinPreview = ({
 export const CustomiseEditorMap = ({
   className,
   onViewChange,
+  onSelect,
   preview,
   flyToBounds,
   ...props
@@ -118,8 +125,31 @@ export const CustomiseEditorMap = ({
   const [center, setCenter] = useState<string>()
   const [zoomText, setZoomText] = useState<string>()
   const [view, setView] = useState<Bounds>()
+  // A clicked pin: the camera centres on it, and its card closes and opens again (a new one per pin).
+  const [centre, setCentre] = useState<{ lat: number; lon: number; key: number }>()
+  const [cardKey, setCardKey] = useState("")
+  const mapWrapper = useRef<HTMLDivElement>(null)
+  const fitPadding = useRef(props.fitPadding)
+  useLayoutEffect(() => { fitPadding.current = props.fitPadding })
+  const [paddedCentre, setPaddedCentre] = useState<{ lat: number; lon: number; key: number; padding: { top: number; right: number; bottom: number; left: number } }>()
+  useLayoutEffect(() => {
+    if (!centre) return
+    const wrapper = mapWrapper.current
+    const card = wrapper?.querySelector<HTMLElement>("[data-pin-preview]")
+    const panel = wrapper?.closest("[data-editor-map-slot]")?.querySelector("[data-editor-discovery-panel]")
+    const base = typeof fitPadding.current === "number"
+      ? { top: fitPadding.current, right: fitPadding.current, bottom: fitPadding.current, left: fitPadding.current }
+      : fitPadding.current ?? { top: 0, right: 0, bottom: 0, left: 0 }
+    const bottom = wrapper && card ? Math.max(base.bottom, wrapper.offsetHeight - card.offsetTop + 12) : base.bottom
+    const top = wrapper && panel ? Math.max(base.top, panel.getBoundingClientRect().bottom - wrapper.getBoundingClientRect().top + 12) : base.top
+    setPaddedCentre({ ...centre, padding: { ...base, top, bottom } })
+  }, [centre])
   // "Outside the map" tapped: that box, until the editor asks for another.
-  const [shown, setShown] = useState<{ box: Bounds; key: number; over: string }>()
+  const [shown, setShown] = useState<{
+    box: Bounds
+    key: number
+    over: string
+  }>()
   const asked = boundsKey(flyToBounds)
   const outside =
     props.selectedIds && view
@@ -140,7 +170,7 @@ export const CustomiseEditorMap = ({
     if (!repeatedKey) return tidyPointLabel
     const repeated = new Set(repeatedKey.split(","))
     return (point: ExplorerPoint) =>
-      repeated.has(point.id) ? "" : tidyDisplayName(point.name)
+      repeated.has(point.id) ? "" : shortStationName(point.name)
   }, [repeatedKey])
   const slot = useEditorMapSlot()
   const height = slot
@@ -148,9 +178,19 @@ export const CustomiseEditorMap = ({
     : "h-[40svh] min-h-[40svh] md:h-[min(52dvh,520px)] md:min-h-[min(52dvh,520px)]"
   const map = (
     <div
+      ref={mapWrapper}
       data-customise-editor-map
+      // One finger pans the map; the phone sheet must not take the drag as a swipe to close.
+      data-base-ui-swipe-ignore
       data-map-center={center}
       data-map-zoom={zoomText}
+      data-map-bounds={
+        view
+          ? [view.west, view.south, view.east, view.north]
+              .map((n) => n.toFixed(5))
+              .join(",")
+          : undefined
+      }
       className={cn(
         slot
           ? "h-full [&_[data-pin-preview]]:max-h-[34%]"
@@ -167,10 +207,23 @@ export const CustomiseEditorMap = ({
         pointLabel={pointLabel}
         className={cn(height, "w-full rounded-none", className)}
         onViewChange={(next) => {
-          setCenter(`${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`)
+          setCenter(
+            `${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`
+          )
           setZoomText(next.zoom.toFixed(3))
           setView(next.bounds)
           onViewChange?.(next)
+        }}
+        centerOn={paddedCentre}
+        onSelect={(point) => {
+          onSelect(point)
+          setCardKey(point.id)
+          if (point.lat != null && point.lon != null)
+            setCentre((last) => ({
+              lat: point.lat!,
+              lon: point.lon!,
+              key: (last?.key ?? 0) + 1,
+            }))
         }}
         flyToBounds={shown && shown.over === asked ? shown.box : flyToBounds}
         flyToKey={shown?.key ?? 0}
@@ -189,7 +242,17 @@ export const CustomiseEditorMap = ({
           {outside.length} more selected outside the map
         </Button>
       ) : null}
-      {preview ? <div className="contents">{preview}</div> : null}
+      {preview ? (
+        // Keyed by the pin: the last card is gone at once and the next one fades in as the map centres.
+        <div
+          key={cardKey}
+          data-pin-card-swap
+          className="pointer-events-none absolute inset-0 z-10 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 *:pointer-events-auto motion-reduce:animate-none"
+          style={{ animationDelay: "140ms", animationFillMode: "both" }}
+        >
+          {preview}
+        </div>
+      ) : null}
     </div>
   )
   if (slot) return createPortal(map, slot)

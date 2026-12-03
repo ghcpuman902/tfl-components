@@ -155,7 +155,7 @@ export const DisplayRows = ({ api }: { api: CustomiseController }) => {
             onClick={() => setOpen(open === row.id ? null : row.id)}
           >
             <span className="text-sm font-medium">{row.label}</span>
-            <span className="truncate text-sm text-muted-foreground">
+            <span className="text-sm text-pretty text-muted-foreground">
               {row.value}
             </span>
           </button>

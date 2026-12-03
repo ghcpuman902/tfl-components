@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, type ReactNode } from "react"
-import { ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
+import { EllipsisIcon, PlusIcon, XIcon } from "lucide-react"
 import {
   DragGrip,
   PRESS_SURFACE,
@@ -13,6 +13,8 @@ import {
   SectionHeading,
   lineName,
 } from "@/components/board/customise/parts"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent } from "@/components/ui/dropdown-menu"
+import { MoveItems } from "@/components/board/customise/move-items"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import { cn } from "@/lib/utils"
 
@@ -32,6 +34,13 @@ const lineItem = (id: string): OrderedItem => ({
   name: lineName(id),
   body: <LineBadge lineId={id} name={lineName(id)} />,
 })
+
+export const MoveButtons = ({ name, ...move }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-48"><MoveItems {...move} /></DropdownMenuContent>
+  </DropdownMenu>
+)
 
 /**
  * Vertical priority list. Drag the row anywhere or its grip (on touch, hold a row then drag),
@@ -127,17 +136,7 @@ export const OrderedLineList = ({
               >
                 {body}
               </span>
-              {onTop ? (
-                <button
-                  type="button"
-                  aria-label={`Move ${name} to top`}
-                  disabled={index === 0}
-                  className={ICON_BUTTON}
-                  onClick={() => onTop(id)}
-                >
-                  <ArrowUpToLineIcon className="size-5" aria-hidden />
-                </button>
-              ) : null}
+              <MoveButtons name={name} index={index} count={ids.length} onPlace={(next) => next === 0 && onTop ? onTop(id) : onPlace(id, next)} />
               {onRemove ? (
                 <button
                   type="button"

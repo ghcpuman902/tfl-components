@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next"
+import { connection } from "next/server"
+import { Suspense } from "react"
 import { BoardDisplay } from "@/components/board/board-display"
 import { getBoardArrivalsStopIdsIndex } from "@/lib/tfl/board-arrivals-stop-ids"
 import { getBoardStationLinesIndex } from "@/lib/tfl/board-station-lines"
@@ -39,15 +41,31 @@ export const generateMetadata = async ({
 
 export const viewport: Viewport = BOARD_VIEW_VIEWPORT
 
+const Connection = async () => {
+  await connection()
+  return null
+}
+
+function DynamicMarker() {
+  return (
+    <Suspense>
+      <Connection />
+    </Suspense>
+  )
+}
+
 export default function BoardViewPage() {
   const stationLines = getBoardStationLinesIndex()
   const stationNames = getBoardStationNamesIndex()
   const arrivalsStopIds = getBoardArrivalsStopIdsIndex()
   return (
-    <BoardDisplay
-      stationLines={stationLines}
-      stationNames={stationNames}
-      arrivalsStopIds={arrivalsStopIds}
-    />
+    <>
+      <BoardDisplay
+        stationLines={stationLines}
+        stationNames={stationNames}
+        arrivalsStopIds={arrivalsStopIds}
+      />
+      <DynamicMarker />
+    </>
   )
 }

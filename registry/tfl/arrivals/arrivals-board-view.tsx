@@ -20,6 +20,7 @@ import {
   resolveArrivalsHold,
   resolveArrivalsLeftoverStatus,
   resolveArrivalsStatusChip,
+  lineLikelyFinishedOvernight,
   resolveHeldBounds,
   resolveLineArrivalsEmptyKind,
   type ArrivalsEmptyKind,
@@ -64,6 +65,8 @@ export {
 } from "@/components/tfl/arrivals/arrivals-bound-group"
 
 export type ArrivalsBoardChromeProps = {
+  /** Roundel in the heading. Defaults to the mode's (rail: Underground). */
+  roundel?: RoundelPreset
   /**
    * Board heading. Omit to use `data[].stationName` from the predictions.
    * Fits via abbr/scale, same policy as destinations.
@@ -219,7 +222,9 @@ export const ArrivalsBoardSkeleton = ({
   error,
   retry,
   shell,
+  roundel,
 }: {
+  roundel?: RoundelPreset
   mode?: ArrivalsBoardMode
   className?: string
   /** Known stop identity — paint immediately; do not wait on predictions. */
@@ -260,7 +265,7 @@ export const ArrivalsBoardSkeleton = ({
         {stopName ? (
           <>
             <TfLRoundel
-              variant={arrivalsRoundelVariant(mode)}
+              variant={roundel ?? arrivalsRoundelVariant(mode)}
               className="size-[var(--arrivals-row)] shrink-0"
               aria-hidden
             />
@@ -323,21 +328,35 @@ export const ArrivalsBoardSkeleton = ({
  */
 const HeldGroupBody = ({
   group,
+  mode,
   hold,
   loaded,
   pageSize,
   classNames,
   retry,
+  heldAt,
 }: {
   group: ArrivalsPreparedGroup
+  mode: ArrivalsBoardMode
   hold: Exclude<ArrivalsHold, null>
+  /** When the board opened: overnight, a rail line most likely loads as ended. */
+  heldAt?: number
   loaded: boolean
   pageSize?: number
   classNames?: ArrivalsBoardClassNames
   /** Shown once, on the board's first bound. */
   retry?: ArrivalsRetry
 }) => {
-  const bounds = resolveHeldBounds(group, { loaded, pageSize })
+  // Overnight, a rail line most likely loads as "Service has ended": hold that shape so nothing jumps.
+  const overnight =
+    heldAt !== undefined &&
+    mode === "rail" &&
+    hold === "loading" &&
+    group.lineIds.length > 0 &&
+    group.lineIds.every((lineId) =>
+      lineLikelyFinishedOvernight(lineId, heldAt)
+    )
+  const bounds = resolveHeldBounds(group, { loaded, pageSize, overnight })
   return (
     <ul
       data-slot="arrivals-subgroups"
@@ -399,6 +418,7 @@ const GroupBody = ({
   nowMs,
   lineStatus,
   stopPointId,
+  heldAt,
 }: {
   group: ArrivalsPreparedGroup
   mode: ArrivalsBoardMode
@@ -414,12 +434,15 @@ const GroupBody = ({
   idleReturnMs?: number
   nowMs?: number
   lineStatus?: readonly ArrivalsStatusSignal[]
+  heldAt?: number
   stopPointId?: string
 }) => {
   if (hold) {
     return (
       <HeldGroupBody
         group={group}
+        mode={mode}
+        heldAt={heldAt}
         hold={hold}
         loaded={loaded}
         pageSize={pageSize}
@@ -592,6 +615,8 @@ export type ArrivalsBoardViewProps = ArrivalsBoardChromeProps & {
    * (or ended / a short “No service.” note).
    */
   now?: number
+  /** When the board opened, so a loading rail line holds the shape it will most likely load as. */
+  heldAt?: number
   /**
    * Optional current line status from the app (Board already fetched it).
    * Classification signal; rail leftover tiles and empty-row chips may show
@@ -628,6 +653,7 @@ export const ArrivalsBoardView = ({
   prepared,
   stopName,
   stopPointId,
+  roundel,
   resolvedStopLetter,
   disruptions = [],
   headingLevel = 1,
@@ -644,6 +670,7 @@ export const ArrivalsBoardView = ({
   startDelayMs,
   idleReturnMs,
   now,
+  heldAt,
   lineStatus,
   onRetry,
   className,
@@ -690,7 +717,7 @@ export const ArrivalsBoardView = ({
           )}
         >
           <TfLRoundel
-            variant={arrivalsRoundelVariant(mode)}
+            variant={roundel ?? arrivalsRoundelVariant(mode)}
             className="size-[var(--arrivals-row)] shrink-0"
             aria-hidden
           />
@@ -832,6 +859,7 @@ export const ArrivalsBoardView = ({
                   dwellMs={dwellMs}
                   startDelayMs={startDelayMs}
                   nowMs={now}
+                  heldAt={heldAt}
                   lineStatus={lineStatus}
                   stopPointId={stopPointId}
                 />

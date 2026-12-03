@@ -14,6 +14,8 @@ export type BusStopInfo = {
   /** "towards …" */
   context?: string
   routes: readonly string[]
+  /** TfL has no such stop (a removed or mistyped id in an old link). */
+  unknown?: boolean
 }
 
 const cache = new Map<string, Promise<BusStopInfo>>()
@@ -41,6 +43,7 @@ const readStop = (id: string): Promise<BusStopInfo> => {
     getBoardBusStopRoutes(id),
   ]).then(([label, routes]) => ({
     id,
+    unknown: !label.ok && label.unknown === true ? true : undefined,
     name: label.ok ? tidyDisplayName(label.place.name) : id,
     letter: label.ok ? label.place.stopLetter : undefined,
     context: label.ok ? label.place.context : undefined,
@@ -79,9 +82,9 @@ export const useBusStops = (ids: readonly string[]) => {
     stops,
     ready: stops.every(Boolean),
     /** Routes at any of the stops, in board order (9 before 18 before 205). */
-    routes: [
-      ...new Set(stops.flatMap((stop) => stop?.routes ?? [])),
-    ].sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+    routes: [...new Set(stops.flatMap((stop) => stop?.routes ?? []))].sort(
+      (a, b) => a.localeCompare(b, "en", { numeric: true })
+    ),
   }
 }
 
@@ -94,7 +97,10 @@ export const stopsByName = (stops: readonly (BusStopInfo | undefined)[]) => {
     if (group) {
       if (stop.letter) group.letters.push(stop.letter)
     } else {
-      groups.push({ name: stop.name, letters: stop.letter ? [stop.letter] : [] })
+      groups.push({
+        name: stop.name,
+        letters: stop.letter ? [stop.letter] : [],
+      })
     }
   }
   return groups

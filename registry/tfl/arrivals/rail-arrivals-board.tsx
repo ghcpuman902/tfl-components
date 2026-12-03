@@ -16,6 +16,7 @@ import {
   type RailArrivalsLineSortBy,
   type RailArrivalsSortBy,
 } from "@/lib/tfl/arrivals-prepare"
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
 import type { DisplayBehaviour } from "@/lib/tfl/unattended-sequence"
 
 export { RAIL_ARRIVALS_DEFAULT_PAGE_SIZE } from "@/lib/tfl/arrivals-defaults"
@@ -49,6 +50,11 @@ export type RailArrivalsBoardProps = ArrivalsBoardChromeProps & {
    * alongside `data` at fetch time. Omit to skip this filter.
    */
   now?: number
+  /**
+   * When the board opened (ms). Before the first fetch, overnight, a line most
+   * likely loads as "Service has ended", so it holds that shape and nothing jumps.
+   */
+  heldAt?: number
   /**
    * Optional current line status from the app. Classification signal; rail
    * leftover tiles and empty-row chips may show the official description when
@@ -148,6 +154,7 @@ export const RailArrivalsBoard = ({
   lines,
   lineGroups,
   now,
+  heldAt,
   lineStatus,
   sortBy = "timeToStation",
   lineSortBy = "canonical",
@@ -170,6 +177,13 @@ export const RailArrivalsBoard = ({
 }: RailArrivalsBoardProps) => {
   const rows = data ?? []
   const heading = resolveArrivalsHeading(chrome.stopName, rows)
+  // Overground, Elizabeth line, DLR and Tram stations wear their own roundel.
+  const roundel =
+    chrome.roundel ??
+    railRoundelPreset([
+      ...(lines ?? []).map((line) => line.modeName),
+      ...rows.map((row) => row.modeName),
+    ])
   // Seeded lines paint their loaded footprint; without them, the shell holds.
   if (
     !lines?.length &&
@@ -179,6 +193,7 @@ export const RailArrivalsBoard = ({
     return (
       <ArrivalsBoardSkeleton
         mode="rail"
+        roundel={roundel}
         className={className}
         stopName={heading}
         error={error}
@@ -213,11 +228,13 @@ export const RailArrivalsBoard = ({
       startDelayMs={startDelayMs}
       idleReturnMs={idleReturnMs}
       now={now}
+      heldAt={heldAt}
       lineStatus={lineStatus}
       onRetry={onRetry}
       className={className}
       classNames={classNames}
       {...chrome}
+      roundel={roundel}
       stopName={heading}
     />
   )

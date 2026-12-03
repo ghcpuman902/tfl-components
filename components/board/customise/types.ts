@@ -16,11 +16,15 @@ export type PanelTarget = "ready" | "loading" | "none"
 /** Everything the Customise editor reads and does; built once by the builder. */
 export type CustomiseController = {
   variant: "r"
+  /** The saved Board (local storage or a link) has been read; until then no "nothing chosen" line. */
+  loaded: boolean
   log: CustomiseEventLogger
   /** Board link and its absolute URL (the share card's href). */
   href: string
   stations: readonly BoardStationSearchItem[]
   stopId: string | null
+  /** The station the Board shows: `stopId`, else the demo station it falls back to; null for network status. */
+  boardStopId: string | null
   stationName: string
   stationContext: string
   servingLines: readonly RailArrivalsLine[]

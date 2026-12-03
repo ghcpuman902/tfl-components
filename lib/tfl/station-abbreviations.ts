@@ -262,6 +262,11 @@ export const stationAbbreviationLadder = (
   maxTier: StationAbbreviationTier = 1
 ): string[] => {
   const ladder: string[] = []
+  const station = STATION_ABBREVIATION_ENTRIES.find((entry) => entry.full === "Station")
+  if (station) {
+    const next = name.replace(entryPattern(station), station.short)
+    if (next !== name) ladder.push(next)
+  }
   for (let tier = 1; tier <= maxTier; tier += 1) {
     const next = applyStationAbbreviations(name, tier as StationAbbreviationTier)
     if (next && next !== name && !ladder.includes(next)) ladder.push(next)

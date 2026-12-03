@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, CopyIcon, ExternalLinkIcon, QrCodeIcon } from "lucide-react"
 import { encode } from "uqr"
+import { BoardQrSvg } from "@/components/board/board-qr-svg"
+import { BoardShareButton } from "@/components/board/board-share-button"
 import { FeedbackTextLink } from "@/components/docs/feedback-text-link"
 import { Button } from "@/components/ui/button"
 import {
@@ -12,44 +14,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { cn } from "@/lib/utils"
 
 const COPIED_MS = 2000
 
-type BoardQrSvgProps = {
-  url: string
-  size: number
-  cells: boolean[][]
-  className?: string
-}
-
-const BoardQrSvg = ({ url, size, cells, className }: BoardQrSvgProps) => (
-  <svg
-    role="img"
-    aria-label={`QR code for ${url}`}
-    viewBox={`0 0 ${size} ${size}`}
-    className={cn("text-black", className)}
-    shapeRendering="crispEdges"
-  >
-    <rect width={size} height={size} fill="white" />
-    {cells.map((row, y) =>
-      row.map((on, x) =>
-        on ? (
-          <rect
-            key={`${x}-${y}`}
-            x={x}
-            y={y}
-            width={1}
-            height={1}
-            fill="currentColor"
-          />
-        ) : null
-      )
-    )}
-  </svg>
-)
-
 type BoardShareCardProps = {
+  /** `/b/<slug>` for this Board; the Share button needs it. */
+  shortPath?: string
+  shareTitle?: string
   url: string
   href: string
   onOpen?: () => void
@@ -58,6 +29,8 @@ type BoardShareCardProps = {
 }
 
 export const BoardShareCard = ({
+  shortPath,
+  shareTitle = "Live board · Board",
   url,
   href,
   onOpen,
@@ -103,19 +76,19 @@ export const BoardShareCard = ({
         <ExternalLinkIcon data-icon="inline-start" />
         Open Board
       </Button>
-      <Input
-        readOnly
-        value={url}
-        aria-label="Board URL"
-        className="w-full font-mono text-base"
-        onFocus={(event) => event.currentTarget.select()}
-      />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex items-center gap-2">
+        <Input
+          readOnly
+          value={url}
+          aria-label="Board URL"
+          className="h-10 flex-1 py-0 font-mono text-base"
+          onFocus={(event) => event.currentTarget.select()}
+        />
         <Button
           type="button"
           variant="outline"
           size="lg"
-          className="h-10 px-3.5"
+          className="h-10 shrink-0 px-3.5"
           onClick={handleCopy}
           disabled={!url}
           aria-live="polite"
@@ -127,6 +100,8 @@ export const BoardShareCard = ({
           )}
           {copied ? "Copied" : "Copy link"}
         </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
         <Button
           type="button"
           variant="outline"
@@ -138,6 +113,14 @@ export const BoardShareCard = ({
           <QrCodeIcon data-icon="inline-start" />
           Show QR code
         </Button>
+        {shortPath ? (
+          <BoardShareButton
+            url={shortPath}
+            title={shareTitle}
+            variant="outline"
+            className="w-full"
+          />
+        ) : null}
       </div>
       <p className="text-xs text-muted-foreground">
         Having trouble?{" "}

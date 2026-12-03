@@ -35,22 +35,39 @@ import {
   lngLatBoundsOfPoints,
   nearMeFitBounds,
   pointsByDistance,
+  pointInBounds,
+  stationToExplorerPoint,
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 import {
   WIDE_FRAME_SPAN,
   withMinimumFrame,
 } from "@/lib/tfl/board-trains-stations"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import {
+  useDocumentDark,
+  useNetworkSegments,
+  useStatusRouteLines,
+} from "@/components/board/customise/use-network-lines"
+import { useSettledUserView } from "@/components/board/customise/use-editor-map-points"
+import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { getLineNameTiers, railLineModeName } from "@/lib/tfl/line-names"
 import { cn } from "@/lib/utils"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+
+const MODE_LABEL: Readonly<Record<string, string>> = {
+  tube: "Tube",
+  "elizabeth-line": "Elizabeth line",
+  dlr: "DLR",
+  overground: "Overground",
+  tram: "Tram",
+}
 
 /** How many nearby stations the list offers under the field. */
 const NEARBY_STATIONS = 8
 
 /** Trains: several stations (one Trains section each), the map, one line list, Height. */
 export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
-  const ids = api.stopId ? [api.stopId, ...api.moreStopIds] : []
+  const ids = api.boardStopId ? [api.boardStopId, ...api.moreStopIds] : []
   // Two-column modal: search and nearby rows float over the map on the right.
   const mapSlot = useEditorMapSlot()
   const discoveryWide = mapSlot != null
@@ -83,11 +100,15 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     api.toggleStation(chosen ?? boardId(point))
   }
 
+  const { view: userView, onViewChange: onUserView } = useSettledUserView()
   const origin = located ??
     api.search.near ?? { lat: 51.5154, lon: -0.1415 }
-  const chosenPoints = ids.flatMap((id) =>
-    trainsMapStations(api.search.stations, id, undefined)
-  )
+  const chosenPoints = ids.flatMap((id) => {
+    const station = api.search.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds?.includes(id)
+    )
+    return station ? [stationToExplorerPoint(station)] : []
+  })
   const nearPoints = trainsMapStations(api.search.stations, null, origin)
   // Stations are static: the map shows every one at once, wherever it is, no search needed.
   const allPoints = trainsMapStations(
@@ -149,9 +170,19 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   if (homeBounds == null && chosenPoints.length + nearPoints.length > 0) {
     setHomeBounds(lngLatBoundsOfPoints([...chosenPoints, ...nearPoints]))
   }
-  const nearbyStations = pointsByDistance(nearPoints, origin).slice(
+  // Once the user pans, the list follows what the map shows (the stations nearest its centre).
+  const nearbyCandidates = (
+    userView
+      ? pointsByDistance(allPoints.filter((point) => point.lat != null && point.lon != null && pointInBounds({ lat: point.lat, lon: point.lon }, userView.bounds)), userView.center)
+      : pointsByDistance(nearPoints, origin)
+  ).slice(
     0,
     NEARBY_STATIONS
+  )
+  const nearbyStations = [...chosenPoints, ...nearbyCandidates].filter(
+    (point, index, list) => list.findIndex((other) =>
+      [point.id, ...(point.aliasIds ?? [])].some((id) => id === other.id || other.aliasIds?.includes(id))
+    ) === index
   )
   const preview = points.find((point) => point.id === previewId)
 
@@ -163,7 +194,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
     )
     return tidyDisplayName(
-      (id === api.stopId ? api.stationName : undefined) ??
+      (id === api.boardStopId ? api.stationName : undefined) ??
         station?.name ??
         point?.name ??
         id
@@ -183,7 +214,35 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   ]
   const on = api.railLines.length > 0 ? api.railLines : serving
   const hidden = serving.filter((id) => !on.includes(id))
+  // The network under the stations: chosen lines drawn on top.
+  const networkLines = useStatusRouteLines(
+    useNetworkSegments(),
+    on.join(","),
+    null,
+    useDocumentDark()
+  )
 
+  // Two listed stations with one name (the two Bethnal Greens): each row says its mode and lines.
+  const contextOfPoint = (
+    point: ExplorerPoint,
+    among: readonly ExplorerPoint[]
+  ) => {
+    const name = shortStationName(point.name)
+    if (!among.some((other) => other.id !== point.id && shortStationName(other.name) === name))
+      return undefined
+    const chosen = ids.find((id) => point.id === id || (point.aliasIds ?? []).includes(id))
+    const candidates = [chosen, boardId(point), point.id, ...(point.aliasIds ?? [])]
+    const context = candidates.flatMap((id) =>
+      api.stations.filter((station) => station.id === id || (id != null && station.aliasIds.includes(id)))
+    ).find((station) => station.context)?.context
+    if (context) return context
+    const lines = point.lineIds ?? []
+    const modes = lines.map((id) => {
+      const mode = railLineModeName(id)
+      return MODE_LABEL[mode] ?? mode
+    })
+    return [...new Set([...modes, ...lines.slice(0, 3).map((id) => getLineNameTiers(id).middle)])].join(" · ") || undefined
+  }
   const nearbyList =
     nearbyStations.length > 0 ? (
       <section
@@ -203,6 +262,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
             <SearchResultRow
               key={point.id}
               name={tidyDisplayName(point.name)}
+              detail={contextOfPoint(point, nearbyStations)}
               lines={point.lineIds}
               onSelect={() => toggle(point)}
               pressed={isChosen(point)}
@@ -217,14 +277,33 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       </section>
     ) : null
 
-  const stationItem = (id: string) => ({
-    name: nameOf(id),
-    body: (
-      <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
-        {nameOf(id)}
-      </span>
-    ),
-  })
+  // Two chosen stations with one name (the two Bethnal Greens): each row says its mode and lines.
+  const contextOf = (id: string) => {
+    const name = nameOf(id)
+    if (!ids.some((other) => other !== id && nameOf(other) === name)) return undefined
+    return api.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
+    )?.context
+  }
+  const stationItem = (id: string) => {
+    const context = contextOf(id)
+    return {
+      name: context ? `${nameOf(id)}, ${context}` : nameOf(id),
+      body: (
+        <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
+          {nameOf(id)}
+          {context ? (
+            <span
+              data-station-context
+              className="block text-sm text-muted-foreground"
+            >
+              {context}
+            </span>
+          ) : null}
+        </span>
+      ),
+    }
+  }
   const stationList = (
     <OrderedLineList
       label="Stations, in board order"
@@ -235,16 +314,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       onRemove={(id) => api.toggleStation(id)}
     />
   )
-  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
-  const stationSummary = {
-    count: ids.length,
-    noun: ids.length === 1 ? "station" : "stations",
-    items: stationList,
-  }
+
 
   const editorMap = (
     <CustomiseEditorMap
       points={points}
+      routeLines={networkLines}
       selectedIds={chosenIds}
       emphasisIds={resultIds}
       hoveredId={hoveredId}
@@ -262,6 +337,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       flyToView={openingView ?? undefined}
       flyToViewKey={backKey}
       onViewChange={(view) => {
+        onUserView(view)
         // Only the camera's own moves before any search: the settled opening view is the last of them.
         if (!view.byUser && !leftHome) setLatestView(view)
       }}
@@ -280,8 +356,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
             <ul>
               <SearchResultRow
                 name={tidyDisplayName(preview.name)}
+                detail={contextOfPoint(preview, points)}
                 lines={preview.lineIds}
-                onSelect={() => toggle(preview)}
+                onSelect={() => {
+                  toggle(preview)
+                  if (!isChosen(preview)) setPreviewId(null)
+                }}
               />
             </ul>
           </PinPreview>
@@ -310,7 +390,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   return (
     <>
       {discoverySheet ? (
-        <AddStopsSheet label="Add stations" summary={stationSummary}>
+        <AddStopsSheet label="Add stations">
           {field(editorMap)}
           {searching ? null : nearbyList}
         </AddStopsSheet>

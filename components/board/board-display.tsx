@@ -13,11 +13,14 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
+import { busStopDisplayName } from "@/lib/tfl/display-name"
+import { useBusStops } from "@/components/board/customise/use-bus-stops"
+import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
 import { BoardRateLimitScreen } from "@/components/board/board-rate-limit"
 import { BoardGlanceArrivals } from "@/components/board/board-glance-arrivals"
+import { BoardSharedStrip } from "@/components/board/board-shared-strip"
 import { BoardViewFooter } from "@/components/board/board-view-footer"
-import { BoardViewHomeScreenOffer } from "@/components/board/board-view-home-screen-offer"
 import { BoardViewRecovery } from "@/components/board/board-view-recovery"
 import {
   BoardViewDemoNotice,
@@ -88,6 +91,16 @@ import {
   resolveBoardStopNameOverride,
   type BoardStationNamesIndex,
 } from "@/lib/tfl/board-station-names"
+import {
+  boardShortPath,
+  encodeBoardShortSlug,
+} from "@/lib/tfl/board-short-link"
+import {
+  boardTopCardParts,
+  isSharedArrival,
+  readSharedStripDismissed,
+  writeSharedStripDismissed,
+} from "@/lib/tfl/board-shared-arrival"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { useBoardFullscreen } from "@/hooks/use-board-fullscreen"
 import { useBoardHomeScreen } from "@/hooks/use-board-home-screen"
@@ -100,6 +113,7 @@ import { BOARD_SETTINGS } from "@/lib/tfl/board-settings"
 import {
   busArrivalsRequest,
   orderBusPanelRows,
+  splitBusPanelRows,
   parseBusStopIds,
 } from "@/lib/tfl/board-bus-stops"
 import {
@@ -129,6 +143,7 @@ import {
   boardHashFromConfig,
   normalizeBoardHash,
   parseBoardConfig,
+  dropUnknownStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
@@ -290,7 +305,7 @@ const useBoardConfigFromHash = (
   )
 
   const config = useMemo((): BoardConfig => {
-    const parsed = parseBoardConfig(hash)
+    const parsed = dropUnknownStations(parseBoardConfig(hash), stationNames)
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
     return { ...parsed, stopName }
@@ -356,7 +371,7 @@ const applyStopName = (
 ): BoardConfig => {
   const autoName = lookupBoardStationName(stationNames, parsed.stop)
   const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
-  return { ...parsed, stopName }
+  return { ...dropUnknownStations(parsed, stationNames), stopName }
 }
 
 export const BoardDisplay = ({
@@ -387,7 +402,6 @@ export const BoardDisplay = ({
     promptNativeInstall,
   } = useBoardHomeScreen()
   const busLayout = useBusLayout()
-  const [homeScreenOfferOpen, setHomeScreenOfferOpen] = useState(false)
   const boardRootRef = useRef<HTMLDivElement>(null)
 
   const [, rereadInstalled] = useReducer((version: number) => version + 1, 0)
@@ -537,11 +551,28 @@ export const BoardDisplay = ({
     [config.bus.stop]
   )
   const busStopId = busStopIds[0] ?? ""
+  // The stop's own name and routes, for a header and a note when nothing is due.
+  const { stops: busStopInfo } = useBusStops(busStopIds)
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
-  const riverStopIds = useMemo(
+  const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
     [config.river.stop]
   )
+  // The pier catalogue names every pier (even with nothing due) and drops ids it does not know.
+  const { piers: riverCatalogue } = useRiverMapPiers(
+    riverStopIdsAsked.length > 0
+  )
+  const riverStopIds = useMemo(
+    () =>
+      riverCatalogue.length > 0
+        ? riverStopIdsAsked.filter((id) =>
+            riverCatalogue.some((pier) => pier.id === id)
+          )
+        : riverStopIdsAsked,
+    [riverStopIdsAsked, riverCatalogue]
+  )
+  const riverPierName = (id: string) =>
+    riverCatalogue.find((pier) => pier.id === id)?.name
   const riverStopId = riverStopIds[0] ?? ""
   const cycleDockIds = config.cycle.docks ?? []
 
@@ -554,7 +585,9 @@ export const BoardDisplay = ({
     siteScope: "board",
   })
   const riverArrivals = useDualPathArrivals({
-    ...busArrivalsRequest(boardReady && showRiver ? riverStopIds.join(",") : ""),
+    ...busArrivalsRequest(
+      boardReady && showRiver ? riverStopIds.join(",") : ""
+    ),
     appKeyOverride: boardReady ? appKey : null,
     siteScope: "board",
   })
@@ -827,20 +860,15 @@ export const BoardDisplay = ({
       jsFullscreenActive,
     })
 
-  if (
-    !homeScreenOfferOpen &&
+  const [homeScreenTipClosed, setHomeScreenTipClosed] = useState(false)
+  // The footer's Add to Home Screen brings the tip back, even after it was closed.
+  const [homeScreenTipAsked, setHomeScreenTipAsked] = useState(false)
+  const homeScreenTip =
     boardReady &&
     offerInstall &&
     platform === "ios" &&
-    !readHomeScreenOfferDismissed()
-  ) {
-    setHomeScreenOfferOpen(true)
-  }
-
-  const handleDismissHomeScreenOffer = useCallback(() => {
-    writeHomeScreenOfferDismissed()
-    setHomeScreenOfferOpen(false)
-  }, [])
+    (homeScreenTipAsked ||
+      (!homeScreenTipClosed && !readHomeScreenOfferDismissed()))
 
   const [demoNoticeDismissed, setDemoNoticeDismissed] = useState(false)
   const demoNoticeOpen =
@@ -858,6 +886,43 @@ export const BoardDisplay = ({
     ...config,
     key: undefined,
   })}`
+
+  const shortSlug = useMemo(
+    () =>
+      demo
+        ? null
+        : encodeBoardShortSlug(config, (id) =>
+            lookupBoardStationName(stationNames, id)
+          ),
+    [config, demo, stationNames]
+  )
+  const sharePath = shortSlug ? boardShortPath(shortSlug) : null
+  const shareTitle = `${config.stopName ?? lookupBoardStationName(stationNames, config.stop) ?? "Live board"} · Board`
+
+  const [sharedArrival, setSharedArrival] = useState(false)
+  useEffect(() => {
+    if (isPreview) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL once after hydration
+    setSharedArrival(
+      isSharedArrival(window.location.search) && !readSharedStripDismissed()
+    )
+  }, [isPreview])
+  const topCardParts = boardTopCardParts({
+    glance: isGlance,
+    sharedArrival,
+    homeScreenTip,
+  })
+  const handleDismissTopCard = () => {
+    if (topCardParts?.shared) {
+      writeSharedStripDismissed()
+      setSharedArrival(false)
+    }
+    if (topCardParts?.homeScreen) {
+      writeHomeScreenOfferDismissed()
+      setHomeScreenTipClosed(true)
+      setHomeScreenTipAsked(false)
+    }
+  }
 
   const railData = useMemo(() => {
     if (!config.arrivals.lineOrder?.length) return railRows
@@ -925,11 +990,10 @@ export const BoardDisplay = ({
       orderBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
     [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
-  // The header names the first stop in `b.stop` order, not whichever stop's bus is soonest.
-  const busStopName =
-    busArrivals.data.find((row) => row.naptanId === busStopId)?.stationName ??
-    busArrivals.data[0]?.stationName ??
-    "Bus"
+  const busCards = useMemo(
+    () => splitBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
+    [busArrivals.data, busStopIds, config.bus.stopRoutes]
+  )
 
   const statusData = useMemo(() => {
     const lines = config.status.lines
@@ -998,15 +1062,13 @@ export const BoardDisplay = ({
     },
   }
   const holdKeyFor = (kind: BoardPanelKind) =>
-    boardPanelHoldKey(
-      kind,
-      `${panelSource[kind]}|${holdLayout}`,
-      viewportWidth
-    )
+    boardPanelHoldKey(kind, `${panelSource[kind]}|${holdLayout}`, viewportWidth)
   // First fetch only: a refresh with data (or after an empty answer) never waits.
   const panelPending = (kind: BoardPanelKind) => {
     const live = panelLive[kind]
-    return live.loading && live.fetchedAt == null && live.count === 0 && !live.error
+    return (
+      live.loading && live.fetchedAt == null && live.count === 0 && !live.error
+    )
   }
   const holdPlan = new Map(
     planBoardPanelHold(
@@ -1111,33 +1173,58 @@ export const BoardDisplay = ({
     }
     if (kind === "bus") {
       return (
-        <BusArrivalsBoard
-          stopName={busStopName}
-          stopPointId={busStopId || undefined}
-          headingLevel={2}
-          data={busData}
-          now={busArrivals.fetchedAt ?? undefined}
-          groupBy="route"
-          groupSortBy="source"
-          pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
-          behaviour={panelBehaviour}
-          pinFirst={arrivalsProps.pinFirst}
-          startDelayMs={unattended ? 400 : undefined}
-          loading={busArrivals.loading}
-          error={busError}
-          classNames={
-            busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined
-          }
-        />
+        <div className="space-y-4">
+          {busCards.map(({ id, rows }) => {
+            const info = busStopInfo.find((stop) => stop?.id === id)
+            const name = busStopDisplayName((info && !info.unknown ? info.name : undefined) || id)
+            const nightRoutes = info?.routes ?? []
+            const nightOnly = rows.length === 0 && !busArrivals.loading &&
+              nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
+            return (
+              <div key={id} data-bus-stop-card={id}>
+                <BusArrivalsBoard
+                  stopName={name}
+                  stopPointId={id}
+                  stopLetter={info?.letter}
+                  headingLevel={2}
+                  data={rows}
+                  now={busArrivals.fetchedAt ?? undefined}
+                  groupBy="route"
+                  groupSortBy="source"
+                  pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
+                  behaviour={panelBehaviour}
+                  pinFirst={arrivalsProps.pinFirst}
+                  startDelayMs={unattended ? 400 : undefined}
+                  loading={busArrivals.loading}
+                  error={busError}
+                  classNames={busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined}
+                />
+                {busCards.length > 1 && info?.context ? (
+                  <p className="px-1 pt-2 text-sm text-muted-foreground">{info.context}</p>
+                ) : null}
+                {nightOnly ? (
+                  <p data-night-only className="px-1 pt-2 text-sm text-muted-foreground">
+                    Night buses only: {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
+                  </p>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
       )
     }
     if (kind === "river" && riverStopIds.length > 1) {
       return (
-        <div className="flex flex-col gap-6" data-river-piers={riverStopIds.length}>
+        <div
+          className="flex flex-col gap-6"
+          data-river-piers={riverStopIds.length}
+        >
           {arrivalsByPier(riverStopIds, riverArrivals.data).map((pier) => (
             <RiverBusArrivalsBoard
               key={pier.id}
-              stopName={pier.rows[0]?.stationName ?? "River"}
+              stopName={
+                pier.rows[0]?.stationName ?? riverPierName(pier.id) ?? "River"
+              }
               stopPointId={pier.id}
               headingLevel={2}
               data={pier.rows}
@@ -1157,7 +1244,11 @@ export const BoardDisplay = ({
     if (kind === "river") {
       return (
         <RiverBusArrivalsBoard
-          stopName={riverArrivals.data[0]?.stationName ?? "River"}
+          stopName={
+            riverArrivals.data[0]?.stationName ??
+            riverPierName(riverStopId) ??
+            "River"
+          }
           stopPointId={riverStopId || undefined}
           headingLevel={2}
           data={riverArrivals.data}
@@ -1303,9 +1394,7 @@ export const BoardDisplay = ({
                 key={kind}
                 holdKey={holdKeyFor(kind)}
                 minHeight={plan?.minHeight}
-                settled={
-                  !panelLive[kind].loading && panelLive[kind].count > 0
-                }
+                settled={!panelLive[kind].loading && panelLive[kind].count > 0}
                 onSettledHeight={rememberPanelHeight}
               >
                 {renderPanel(kind)}
@@ -1395,6 +1484,13 @@ export const BoardDisplay = ({
   return (
     <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
       {isPreview ? null : <h1 className="sr-only">Live board</h1>}
+      {topCardParts ? (
+        <BoardSharedStrip
+          parts={topCardParts}
+          editHref={editHref}
+          onDismiss={handleDismissTopCard}
+        />
+      ) : null}
       <div
         className={
           isGlance
@@ -1430,6 +1526,10 @@ export const BoardDisplay = ({
           stale={awaitingFresh}
           compact={isGlance}
           editHref={isGlance ? undefined : editHref}
+          sharePath={
+            isGlance || embedded ? undefined : (sharePath ?? undefined)
+          }
+          shareTitle={shareTitle}
           fullscreenLabel={
             !isGlance && fullscreen.available && !fromHomeScreen && !embedded
               ? fullscreen.active
@@ -1445,7 +1545,10 @@ export const BoardDisplay = ({
           fullscreenError={fullscreen.error}
           onAddToHomeScreen={
             !isGlance && offerInstall && platform === "ios"
-              ? () => setHomeScreenOfferOpen(true)
+              ? () => {
+                  setHomeScreenTipAsked(true)
+                  window.scrollTo({ top: 0, behavior: "smooth" })
+                }
               : undefined
           }
           onChromiumInstall={
@@ -1460,12 +1563,6 @@ export const BoardDisplay = ({
           open={demoNoticeOpen}
           setupHref={demoSetupHref}
           onDismiss={handleDismissDemoNotice}
-        />
-      ) : null}
-      {offerInstall && platform === "ios" && !isGlance ? (
-        <BoardViewHomeScreenOffer
-          open={homeScreenOfferOpen}
-          onDismiss={handleDismissHomeScreenOffer}
         />
       ) : null}
     </div>
