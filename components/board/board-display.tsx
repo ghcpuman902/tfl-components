@@ -13,6 +13,7 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
+import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
@@ -112,6 +113,7 @@ import { BOARD_SETTINGS } from "@/lib/tfl/board-settings"
 import {
   busArrivalsRequest,
   orderBusPanelRows,
+  splitBusPanelRows,
   parseBusStopIds,
 } from "@/lib/tfl/board-bus-stops"
 import {
@@ -550,7 +552,7 @@ export const BoardDisplay = ({
   )
   const busStopId = busStopIds[0] ?? ""
   // The stop's own name and routes, for a header and a note when nothing is due.
-  const { stops: busStopInfo } = useBusStops(busStopId ? [busStopId] : [])
+  const { stops: busStopInfo } = useBusStops(busStopIds)
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
   const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
@@ -988,21 +990,10 @@ export const BoardDisplay = ({
       orderBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
     [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
-  // The header names the first stop in `b.stop` order, not whichever stop's bus is soonest.
-  const busStopName =
-    busArrivals.data.find((row) => row.naptanId === busStopId)?.stationName ??
-    (busStopInfo[0] && !busStopInfo[0].unknown
-      ? busStopInfo[0].name
-      : undefined) ??
-    busArrivals.data[0]?.stationName ??
-    "Bus"
-  // Only night routes serve the stop and none is due: say so, instead of a bare empty board.
-  const nightRoutes = busStopInfo[0]?.routes ?? []
-  const nightOnly =
-    busData.length === 0 &&
-    !busArrivals.loading &&
-    nightRoutes.length > 0 &&
-    nightRoutes.every((route) => /^n\d/i.test(route))
+  const busCards = useMemo(
+    () => splitBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
+    [busArrivals.data, busStopIds, config.bus.stopRoutes]
+  )
 
   const statusData = useMemo(() => {
     const lines = config.status.lines
@@ -1182,35 +1173,47 @@ export const BoardDisplay = ({
     }
     if (kind === "bus") {
       return (
-        <>
-          <BusArrivalsBoard
-            stopName={busStopName}
-            stopPointId={busStopId || undefined}
-            headingLevel={2}
-            data={busData}
-            now={busArrivals.fetchedAt ?? undefined}
-            groupBy="route"
-            groupSortBy="source"
-            pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
-            behaviour={panelBehaviour}
-            pinFirst={arrivalsProps.pinFirst}
-            startDelayMs={unattended ? 400 : undefined}
-            loading={busArrivals.loading}
-            error={busError}
-            classNames={
-              busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined
-            }
-          />
-          {nightOnly ? (
-            <p
-              data-night-only
-              className="px-1 pt-2 text-sm text-muted-foreground"
-            >
-              Night buses only:{" "}
-              {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
-            </p>
-          ) : null}
-        </>
+        <div className="space-y-4">
+          {busCards.map(({ id, rows }) => {
+            const info = busStopInfo.find((stop) => stop?.id === id)
+            const name = tidyDisplayName(
+              busArrivals.data.find((row) => row.naptanId === id)?.stationName ||
+              (info && !info.unknown ? info.name : undefined) || id
+            )
+            const nightRoutes = info?.routes ?? []
+            const nightOnly = rows.length === 0 && !busArrivals.loading &&
+              nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
+            return (
+              <div key={id} data-bus-stop-card={id}>
+                <BusArrivalsBoard
+                  stopName={name}
+                  stopPointId={id}
+                  stopLetter={info?.letter}
+                  headingLevel={2}
+                  data={rows}
+                  now={busArrivals.fetchedAt ?? undefined}
+                  groupBy="route"
+                  groupSortBy="source"
+                  pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
+                  behaviour={panelBehaviour}
+                  pinFirst={arrivalsProps.pinFirst}
+                  startDelayMs={unattended ? 400 : undefined}
+                  loading={busArrivals.loading}
+                  error={busError}
+                  classNames={busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined}
+                />
+                {busCards.length > 1 && info?.context ? (
+                  <p className="px-1 pt-2 text-sm text-muted-foreground">{info.context}</p>
+                ) : null}
+                {nightOnly ? (
+                  <p data-night-only className="px-1 pt-2 text-sm text-muted-foreground">
+                    Night buses only: {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
+                  </p>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
       )
     }
     if (kind === "river" && riverStopIds.length > 1) {

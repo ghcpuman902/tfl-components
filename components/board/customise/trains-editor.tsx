@@ -35,6 +35,8 @@ import {
   lngLatBoundsOfPoints,
   nearMeFitBounds,
   pointsByDistance,
+  pointInBounds,
+  stationToExplorerPoint,
   trainsMapStations,
 } from "@/lib/tfl/customise-editor-map"
 import {
@@ -101,9 +103,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const { view: userView, onViewChange: onUserView } = useSettledUserView()
   const origin = located ??
     api.search.near ?? { lat: 51.5154, lon: -0.1415 }
-  const chosenPoints = ids.flatMap((id) =>
-    trainsMapStations(api.search.stations, id, undefined)
-  )
+  const chosenPoints = ids.flatMap((id) => {
+    const station = api.search.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds?.includes(id)
+    )
+    return station ? [stationToExplorerPoint(station)] : []
+  })
   const nearPoints = trainsMapStations(api.search.stations, null, origin)
   // Stations are static: the map shows every one at once, wherever it is, no search needed.
   const allPoints = trainsMapStations(
@@ -166,13 +171,18 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     setHomeBounds(lngLatBoundsOfPoints([...chosenPoints, ...nearPoints]))
   }
   // Once the user pans, the list follows what the map shows (the stations nearest its centre).
-  const nearbyStations = (
+  const nearbyCandidates = (
     userView
-      ? pointsByDistance(allPoints, userView.center)
+      ? pointsByDistance(allPoints.filter((point) => point.lat != null && point.lon != null && pointInBounds({ lat: point.lat, lon: point.lon }, userView.bounds)), userView.center)
       : pointsByDistance(nearPoints, origin)
   ).slice(
     0,
     NEARBY_STATIONS
+  )
+  const nearbyStations = [...chosenPoints, ...nearbyCandidates].filter(
+    (point, index, list) => list.findIndex((other) =>
+      [point.id, ...(point.aliasIds ?? [])].some((id) => id === other.id || other.aliasIds?.includes(id))
+    ) === index
   )
   const preview = points.find((point) => point.id === previewId)
 
@@ -204,7 +214,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   ]
   const on = api.railLines.length > 0 ? api.railLines : serving
   const hidden = serving.filter((id) => !on.includes(id))
-  // The network under the stations: the board's lines in colour, the rest faded.
+  // The network under the stations: chosen lines drawn on top.
   const networkLines = useStatusRouteLines(
     useNetworkSegments(),
     on.join(","),
@@ -304,12 +314,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       onRemove={(id) => api.toggleStation(id)}
     />
   )
-  // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
-  const stationSummary = {
-    count: ids.length,
-    noun: ids.length === 1 ? "station" : "stations",
-    items: stationList,
-  }
+
 
   const editorMap = (
     <CustomiseEditorMap
@@ -385,7 +390,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   return (
     <>
       {discoverySheet ? (
-        <AddStopsSheet label="Add stations" summary={stationSummary}>
+        <AddStopsSheet label="Add stations">
           {field(editorMap)}
           {searching ? null : nearbyList}
         </AddStopsSheet>

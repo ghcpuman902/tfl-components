@@ -144,8 +144,8 @@ const NetworkLineRow = ({
 /**
  * Line status: config on the left (the Board's station, the order, Hidden);
  * discovery on the right is the whole-network map with the station field over
- * it and every line under the field. Lines on the board are in colour, the
- * rest faded; hovering a row or a line lights it on both.
+ * it and every line under the field. All lines stay in colour; hovering a
+ * line draws it on top.
  */
 export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const [all, setAll] = useState(false)
@@ -324,28 +324,11 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       }
     />
   )
-  const statusSummary = {
-    count: on.length,
-    noun: on.length === 1 ? "line" : "lines",
-    items: (
-      <ul className="border-y border-border">
-        {on.map((id) => (
-          <NetworkLineRow
-            key={id}
-            id={id}
-            chosen
-            hovered={hoveredId === id}
-            onToggle={() => toggle(id)}
-            onHoverChange={hoverRow(id)}
-          />
-        ))}
-      </ul>
-    ),
-  }
+
   return (
     <>
       {discoverySheet ? (
-        <AddStopsSheet label="Add lines" summary={statusSummary}>
+        <AddStopsSheet label="Add lines">
           {field(editorMap)}
           {searching ? null : networkList}
         </AddStopsSheet>

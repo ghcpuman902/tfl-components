@@ -103,6 +103,20 @@ const rowStop = (row: BusPanelRow, stopIds: readonly string[]) =>
       ? stopIds[0]
       : undefined
 
+/** Keep a card for every selected stop, including stops with no arrivals. */
+export const splitBusPanelRows = <T extends BusPanelRow>(
+  rows: readonly T[],
+  stopIds: readonly string[],
+  routes: StopRoutes | undefined
+) => stopIds.map((id) => ({
+  id,
+  rows: orderBusPanelRows(
+    rows.filter((row) => rowStop(row, stopIds) === id),
+    [id],
+    routes
+  ),
+}))
+
 /** Rows whose route their own stop shows. */
 export const filterBusStopRoutes = <T extends BusPanelRow>(
   rows: readonly T[],

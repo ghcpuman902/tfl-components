@@ -53,15 +53,15 @@ test.describe("Buses stop names", () => {
       })
     })
     await openBuses(page)
-    const nearby = page.locator("[data-nearby-list] li")
+    await expect.poll(() => stubbed, { timeout: 30_000 }).toBeGreaterThan(0)
+    const nearby = page.locator("[data-nearby-list] li:not(:has([data-chosen-mark]))")
     await expect(nearby.first()).toBeVisible({ timeout: 30_000 })
-    expect(stubbed).toBeGreaterThan(0)
     const names = await nearby.evaluateAll((items) =>
       items.map((item) => (item.querySelector("span.text-lg > span")?.textContent ?? "").trim())
     )
     expect(names.length).toBeGreaterThan(0)
     for (const name of names) {
-      expect(name).toBe("Oxford Circus Station")
+      expect(name).toBe("Oxford Circus")
       expect(name).not.toContain("Titchfiel")
     }
     // The pin card for a listed stop shows the same tidy name.

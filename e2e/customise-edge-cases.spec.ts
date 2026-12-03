@@ -248,6 +248,10 @@ test.describe("Desktop editor keyboard", () => {
       expect(await inDialog()).toBe(true)
     }
     await page.keyboard.press("Escape")
+    // A focused search field consumes the first Escape.
+    if (await page.locator('[data-editor-sheet="modal"]').count()) {
+      await page.keyboard.press("Escape")
+    }
     await expect(page.locator('[data-editor-sheet="modal"]')).toHaveCount(0)
     expect(await page.locator("[inert]").count()).toBe(0)
   })

@@ -136,21 +136,17 @@ export const SheetDone = ({ onClick }: { onClick: () => void }) => (
 /**
  * Phone sheet 3, "Add stops": nested over the mode config, laid out like the
  * landing page's open search (field at the top, then the map, then the list,
- * which is the sheet's one scroller). A compact bar at the foot counts the
- * whole selection and opens it to inspect and deselect. Back and swipe-down
+ * which is the sheet's one scroller). Back and swipe-down
  * close only this sheet and return to the same collection.
  */
 export const AddStopsSheet = ({
   label,
-  summary,
   children,
 }: {
   label: string
-  summary: { count: number; noun: string; items: ReactNode }
   children: ReactNode
 }) => {
   const [open, setOpen] = useState(false)
-  const [inspect, setInspect] = useState(false)
   useBackCloses(open, () => setOpen(false))
   const { setPopup, onOpenChange: closeTop } = useTopSheetClose(() =>
     setOpen(false)
@@ -162,10 +158,7 @@ export const AddStopsSheet = ({
         variant="outline"
         size="lg"
         className="min-h-11 w-full"
-        onClick={() => {
-          setInspect(false)
-          setOpen(true)
-        }}
+        onClick={() => setOpen(true)}
       >
         <SearchIcon className="size-4" aria-hidden />
         {label}
@@ -184,26 +177,7 @@ export const AddStopsSheet = ({
           </SheetHeader>
           {/* The search's own root lays out as a column, so only its list scrolls. */}
           <div className="flex min-h-0 flex-1 flex-col [&>div:first-child]:flex [&>div:first-child]:min-h-0 [&>div:first-child]:flex-col">
-            {inspect ? (
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
-                {summary.items}
-              </div>
-            ) : (
-              children
-            )}
-          </div>
-          <div
-            data-selection-summary
-            className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-2"
-          >
-            <button
-              type="button"
-              aria-expanded={inspect}
-              className="min-h-11 border-0 bg-transparent p-0 text-left text-sm underline underline-offset-4"
-              onClick={() => setInspect((shown) => !shown)}
-            >
-              {summary.count} {summary.noun} chosen
-            </button>
+            {children}
           </div>
         </DrawerContent>
       </Drawer>

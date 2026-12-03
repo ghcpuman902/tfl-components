@@ -296,7 +296,8 @@ export const toBusLive = (
   {
     routes,
     fallbackName,
-  }: { routes: readonly string[]; fallbackName: string }
+    stopLetter,
+  }: { routes: readonly string[]; fallbackName: string; stopLetter?: string }
 ): BoardShareOgBus | null => {
   const wanted = new Set(routes)
   const usable = arrivals
@@ -307,7 +308,7 @@ export const toBusLive = (
     usable.map((a) => usableTflText(a.stationName)).find(Boolean) ??
     fallbackName
   const letter = resolveBusStopLetter(
-    undefined,
+    stopLetter,
     usable.map((a) => ({ platformName: a.platformName }))
   )
   return {

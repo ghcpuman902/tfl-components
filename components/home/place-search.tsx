@@ -1,5 +1,7 @@
 "use client"
 
+import { riverPierDirection } from "@/lib/tfl/river-pier-directions"
+
 import {
   useEffect,
   useId,
@@ -243,7 +245,7 @@ const ListName = ({ name }: { name: string }) => {
     return () => cancelAnimationFrame(frame)
   }, [name, room, ref])
   return (
-    <span ref={ref} className="min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-search-row-name className="min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
         layout="auto"
@@ -257,6 +259,24 @@ const ListName = ({ name }: { name: string }) => {
   )
 }
 
+
+export const SearchRowBody = ({ name, letter, detail, marks }: {
+  name: string
+  letter?: string
+  detail?: string
+  marks?: ReactNode
+}) => (
+  <span className="flex min-w-0 flex-1 flex-col self-center">
+    <span className="flex min-w-0 items-start gap-3" data-search-row-top>
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-snug">
+        <ListName name={name} />
+        {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
+      </span>
+      {marks}
+    </span>
+    {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
+  </span>
+)
 
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
@@ -733,7 +753,7 @@ export const PlaceSearch = ({
     setFrame(provisionalFrame(anchor))
     setZoom(MAP_SELECTED_ZOOM)
     setOpen(true)
-    onOpenChange?.(true)
+    if (!contained) onOpenChange?.(true)
     // An editor opens on the nearest places, before anything is typed.
     if (mode) searchRef.current?.type("")
   }
@@ -904,6 +924,9 @@ export const PlaceSearch = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pointsMode, points, listedKey]
   )
+  useEffect(() => {
+    if (contained) onOpenChange?.(open && typed)
+  }, [contained, open, typed, onOpenChange])
   const shownResults = contained && open && typed ? listedPoints : null
   useEffect(() => {
     resultPointsRef.current?.(shownResults)
@@ -932,7 +955,7 @@ export const PlaceSearch = ({
   }, [open, drawsDots, zoom, index, typed, frame, rows])
 
   const close = () => {
-    onOpenChange?.(false)
+    if (!contained) onOpenChange?.(false)
     setOpen(false)
     setMapStoreArmed(false)
     initialMapViewRef.current = null
@@ -1045,6 +1068,7 @@ export const PlaceSearch = ({
 
   const optionProps = (option: Option, index: number) => ({
     id: optionId(option.id),
+    "data-search-id": option.id,
     role: "option" as const,
     "aria-selected": index === active,
     "aria-label": option.label,
@@ -1078,26 +1102,14 @@ export const PlaceSearch = ({
       )
     return (
       <>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-            <ListName name={tidyDisplayName(row.name)} />
-            {row.kind === "bus" && row.letter ? (
-              <StopLetterBadge letter={row.letter} size="sm" />
-            ) : null}
-          </span>
-          {detail ? (
-            <span className="block text-sm text-balance text-muted-foreground">
-              {detail}
-            </span>
-          ) : null}
-        </span>
-        {row.kind === "station" ? (
-          <span className="max-w-[45%] shrink-0 self-start pt-2">
-            <LineMarks lines={station?.lines ?? row.lines} />
-          </span>
-        ) : (
-          <RouteChips routes={dayRoutes(row.lines)} max={6} />
-        )}
+        <SearchRowBody
+          name={tidyDisplayName(row.name)}
+          letter={row.kind === "bus" ? row.letter : undefined}
+          detail={detail}
+          marks={row.kind === "station" ? (
+            <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={station?.lines ?? row.lines} /></span>
+          ) : <RouteChips routes={dayRoutes(row.lines)} max={6} />}
+        />
         {marked ? <ChosenMark chosen={isChosen} className="self-start" /> : null}
       </>
     )
@@ -1107,30 +1119,14 @@ export const PlaceSearch = ({
   const anyCounts = docks.some(
     (dock) => dock.bikes != null || dock.eBikes != null || dock.spaces != null
   )
-  const dockBody = (dock: ExplorerPoint) => mode === "river" ? (
+  const dockBody = (dock: ExplorerPoint) => (
     <>
-      <span className="min-w-[min(100%,12rem)] flex-1">
-        <span className="flex min-w-0 text-lg leading-snug">
-          <ListName name={tidyDisplayName(dock.name)} />
-        </span>
-      </span>
-      <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} />
+      <SearchRowBody
+        name={tidyDisplayName(dock.name)}
+        detail={mode === "river" ? riverPierDirection(dock.id) : anyCounts ? dockCounts(dock) : undefined}
+        marks={mode === "river" ? <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} /> : <DockMarker dock={dock} />}
+      />
       {marked ? <ChosenMark chosen={chosen.has(dock.id)} className="self-start" /> : null}
-    </>
-  ) : (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 text-lg leading-snug">
-          <ListName name={tidyDisplayName(dock.name)} />
-        </span>
-        {anyCounts ? (
-          <span className="block text-sm text-pretty text-muted-foreground">
-            {dockCounts(dock)}
-          </span>
-        ) : null}
-      </span>
-      <DockMarker dock={dock} />
-      {marked ? <ChosenMark chosen={chosen.has(dock.id)} /> : null}
     </>
   )
   const entryBody = (entry: Entry) =>
@@ -1256,7 +1252,7 @@ export const PlaceSearch = ({
             ) : null}
           </div>
           {contained && between ? <div className="shrink-0">{between}</div> : null}
-          {open ? (
+          {open && (!contained || typed) ? (
             <>
               {contained ? null : (
               <div data-search-map className="relative min-h-0 flex-1">
@@ -1350,7 +1346,6 @@ export const PlaceSearch = ({
                         className={cn(
                           listRow,
                           entry.dock && mode !== "river" && "items-center",
-                          entry.dock && mode === "river" && "flex-wrap gap-y-1",
                           at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
@@ -1437,7 +1432,9 @@ export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
 
 export const SearchResultRow = ({
   name,
+  id,
   detail,
+  letter,
   lines,
   routes,
   onSelect,
@@ -1448,7 +1445,9 @@ export const SearchResultRow = ({
   onHoverChange,
 }: {
   name: string
+  id?: string
   detail?: string
+  letter?: string
   lines?: readonly string[]
   /** River route ids (`rb1`). Drawn with the Board's river chip, not line dashes. */
   routes?: readonly string[]
@@ -1463,6 +1462,7 @@ export const SearchResultRow = ({
   onHoverChange?: (hovered: boolean) => void
 }) => (
   <li
+    data-search-id={id}
     className={hovered ? ROW_HOVER : undefined}
     // A real pointer only: a tap must not leave the row lit (touch has no hover).
     onPointerEnter={
@@ -1480,35 +1480,23 @@ export const SearchResultRow = ({
   >
     <button
       type="button"
-      className={
-        routes && routes.length > 0
-          ? cn("flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 py-2.5 text-left", !bare && "border-b border-border")
-          : cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")
-      }
+      className={cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")}
       aria-pressed={pressed}
+      aria-label={`${name}${letter ? `, stop ${letter}` : ""}`}
       // The second click of a double-click is not a second choice: the list may have moved under it.
       onClick={(event) => {
         if (event.detail > 1) return
         onSelect()
       }}
     >
-      <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
-        <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-          <ListName name={name} />
-        </span>
-        {detail ? (
-          <span className="block text-sm text-balance text-muted-foreground">
-            {detail}
-          </span>
+      <SearchRowBody
+        name={name}
+        letter={letter}
+        detail={detail}
+        marks={routes && routes.length > 0 ? <SearchResultRoutes routes={routes} /> : lines && lines.length > 0 ? (
+          <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={lines} /></span>
         ) : null}
-      </span>
-      {routes && routes.length > 0 ? (
-        <SearchResultRoutes routes={routes} />
-      ) : lines && lines.length > 0 ? (
-        <span className="max-w-[45%] shrink-0 self-start pt-2">
-          <LineMarks lines={lines} />
-        </span>
-      ) : null}
+      />
       {end}
     </button>
   </li>

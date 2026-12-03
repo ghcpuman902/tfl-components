@@ -11,6 +11,7 @@
  * static station card instead of failing the image.
  */
 
+import { getBoardPlaceLabel } from "@/lib/tfl/board-place-search-action"
 import { parseBusStopIds } from "@/lib/tfl/board-bus-stops"
 import type { RealtimePrediction } from "tfl-ts"
 import { getDockCounts } from "@/components/tfl/cycle-hire/cycle-hire-dock-marker"
@@ -160,9 +161,11 @@ const readLive = async (
   if (first === "bus" && busStop && isBoardStopId(busStop)) {
     const state = await getCachedStopArrivalsState(busStop)
     if (state.rateLimited) return null
+    const label = await getBoardPlaceLabel("bus", busStop)
     return toBusLive(state.arrivals, {
+      stopLetter: label.ok ? label.place.stopLetter : undefined,
       routes: config.bus.stopRoutes?.[busStop] ?? [],
-      fallbackName: base.stationName,
+      fallbackName: label.ok ? label.place.name : base.stationName,
     })
   }
   return null

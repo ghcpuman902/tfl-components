@@ -38,7 +38,6 @@ import {
 import { DisplayRows, PanelBody } from "@/components/board/customise/sections"
 import type { CustomiseController } from "@/components/board/customise/types"
 import {
-  stopsByName,
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
@@ -204,23 +203,13 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
   // Keep the name line's height while the stops are read.
   if (!ready) return <span className={SUB}>{" "}</span>
   return (
-    <span className={cn(SUB, "flex-wrap gap-y-0")}>
-      {stopsByName(stops).map((group) => (
-        <span
-          key={group.name}
-          className="inline-flex max-w-full min-w-0 items-start gap-1.5"
-        >
-          <BusesStopName name={group.name} />
-          {group.letters.map((letter) => (
-            <StopLetterBadge
-              key={letter}
-              letter={letter}
-              size="sm"
-              className="shrink-0"
-            />
-          ))}
+    <span className="flex min-w-0 w-full flex-col text-sm text-muted-foreground">
+      {stops.map((stop) => stop ? (
+        <span key={stop.id} className="flex min-w-0 w-full items-center gap-1.5" aria-label={`${stop.name}${stop.letter ? `, stop ${stop.letter}` : ""}`}>
+          <BusesStopName name={stop.name} />
+          {stop.letter ? <StopLetterBadge letter={stop.letter} size="sm" className="shrink-0" /> : null}
         </span>
-      ))}
+      ) : null)}
     </span>
   )
 }
@@ -239,7 +228,7 @@ const BusesChips = ({ api }: { api: CustomiseController }) => {
   if (shown.length === 0) return null
   return (
     <RouteChipColumn
-      routes={shown}
+      routes={shown.length > 6 ? [...shown.slice(0, 6), `+${shown.length - 6}`] : shown}
       className="mt-1 mb-1 w-full justify-start"
     />
   )

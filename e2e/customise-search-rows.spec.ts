@@ -1,0 +1,62 @@
+import { expect, test, type Locator, type Page } from "@playwright/test"
+
+const openEditor = async (page: Page, mode: "Buses" | "River boats", phone: boolean) => {
+  await page.goto("/board")
+  const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${mode}$`) }).first()
+  if (!(await editor.isVisible())) await page.getByRole("button", { name: "Customise", exact: true }).click()
+  await expect(editor).toBeVisible({ timeout: 30_000 })
+  await editor.click()
+  if (phone) await page.getByRole("button", { name: mode === "Buses" ? "Add stops" : "Add piers", exact: true }).click()
+}
+
+const measure = (row: Locator) => row.evaluate((element) => {
+  const name = element.querySelector<HTMLElement>("[data-search-row-name]")!
+  const letter = element.querySelector<HTMLElement>("[data-search-row-letter]")
+  const top = element.querySelector<HTMLElement>("[data-search-row-top]")!
+  const detail = element.querySelector<HTMLElement>("[data-search-row-detail]")
+  const box = element.getBoundingClientRect()
+  const nameBox = name.getBoundingClientRect()
+  return {
+    name: name.innerText.trim(), height: box.height,
+    letterOffset: letter ? letter.getBoundingClientRect().left - nameBox.right : null,
+    nameCenter: (nameBox.top + nameBox.bottom) / 2 - (box.top + box.bottom) / 2,
+    detail: detail?.innerText ?? "",
+    detailWidth: detail?.getBoundingClientRect().width ?? 0,
+    topWidth: top.getBoundingClientRect().width,
+  }
+})
+
+for (const width of [1440, 390]) {
+  for (const mode of ["Buses", "River boats"] as const) {
+    test(`${mode} keeps discovery rows on focus at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await openEditor(page, mode, width === 390)
+      const nearby = page.locator("[data-nearby-list] [data-search-id]")
+      await expect(nearby.first()).toBeVisible({ timeout: 30_000 })
+      const count = mode === "Buses" ? 3 : 1
+      await expect.poll(() => nearby.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(count)
+      const rows = []
+      for (let i = 0; i < count; i++) {
+        const row = nearby.nth(i)
+        rows.push({ id: await row.getAttribute("data-search-id"), before: await measure(row) })
+      }
+      await page.getByRole("combobox").last().focus()
+      for (const { id, before } of rows) {
+        const row = page.locator(`[data-nearby-list] [data-search-id="${id}"]`).filter({ has: page.locator('[data-search-row-name]') })
+        await expect(row).toBeVisible({ timeout: 30_000 })
+        const after = await measure(row)
+        expect(after.name).toBe(before.name)
+        expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(1)
+        if (before.letterOffset !== null && after.letterOffset !== null) {
+          expect(before.letterOffset).toBeLessThanOrEqual(24)
+          expect(Math.abs(after.letterOffset - before.letterOffset)).toBeLessThanOrEqual(2)
+        }
+        for (const value of [before, after]) {
+          if (value.detail) expect(value.detailWidth).toBeGreaterThanOrEqual(value.topWidth - 2)
+          else if (mode === "River boats") expect(Math.abs(value.nameCenter)).toBeLessThanOrEqual(2)
+        }
+        if (mode === "River boats") expect(before.detail).toMatch(/^towards /)
+      }
+    })
+  }
+}
