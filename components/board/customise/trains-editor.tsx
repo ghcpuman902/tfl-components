@@ -236,14 +236,33 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       </section>
     ) : null
 
-  const stationItem = (id: string) => ({
-    name: nameOf(id),
-    body: (
-      <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
-        {nameOf(id)}
-      </span>
-    ),
-  })
+  // Two chosen stations with one name (the two Bethnal Greens): each row says its mode and lines.
+  const contextOf = (id: string) => {
+    const name = nameOf(id)
+    if (!ids.some((other) => other !== id && nameOf(other) === name)) return undefined
+    return api.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
+    )?.context
+  }
+  const stationItem = (id: string) => {
+    const context = contextOf(id)
+    return {
+      name: context ? `${nameOf(id)}, ${context}` : nameOf(id),
+      body: (
+        <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
+          {nameOf(id)}
+          {context ? (
+            <span
+              data-station-context
+              className="block text-sm text-muted-foreground"
+            >
+              {context}
+            </span>
+          ) : null}
+        </span>
+      ),
+    }
+  }
   const stationList = (
     <OrderedLineList
       label="Stations, in board order"

@@ -1329,7 +1329,11 @@ export const PlaceSearch = ({
                     head && "cursor-pointer bg-muted"
                   )}
                   {...(head ? optionProps(head.option, 0) : { role: "presentation" })}
-                  onClick={() => activate(head)}
+                  onClick={(event) => {
+                    // The second click of a double-click is not a second choice: the list moves under it.
+                    if (event.detail > 1) return
+                    activate(head)
+                  }}
                 >
                   {head ? entryBody(head) : null}
                 </div>
@@ -1350,7 +1354,11 @@ export const PlaceSearch = ({
                           at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
-                        onClick={() => activate(entry)}
+                        onClick={(event) => {
+                    // The second click of a double-click is not a second choice: the list moves under it.
+                    if (event.detail > 1) return
+                    activate(entry)
+                  }}
                       >
                         {entryBody(entry)}
                       </li>
@@ -1478,7 +1486,11 @@ export const SearchResultRow = ({
           : cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")
       }
       aria-pressed={pressed}
-      onClick={onSelect}
+      // The second click of a double-click is not a second choice: the list may have moved under it.
+      onClick={(event) => {
+        if (event.detail > 1) return
+        onSelect()
+      }}
     >
       <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
         <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">

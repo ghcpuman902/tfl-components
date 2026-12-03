@@ -363,3 +363,46 @@ test.describe("Old links with unknown or junk ids", () => {
     await expect(sheet(page)).not.toContainText("99999", { timeout: 30_000 })
   })
 })
+
+test.describe("Twin names and double-clicks", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("Trains: two chosen stations called Bethnal Green each say their mode and lines", async ({
+    page,
+  }) => {
+    await openEditor(
+      page,
+      "Trains",
+      "/board#stop=910GBTHNLGR&a.more=940GZZLUBLG"
+    )
+    const rows = page
+      .getByRole("list", { name: "Stations, in board order" })
+      .getByRole("listitem")
+    await expect(rows).toHaveCount(2)
+    const contexts = rows.locator("[data-station-context]")
+    await expect(contexts).toHaveCount(2)
+    const [a, b] = await contexts.allTextContents()
+    expect(a).not.toBe(b)
+  })
+
+  test("Buses: double-clicking a search result adds that stop once, and nothing under the pointer", async ({
+    page,
+  }) => {
+    await openEditor(page, "Buses", "/board#p1=bus&b.stop=490003112J")
+    const removes = page
+      .locator("[data-editor-sheet]")
+      .first()
+      .getByRole("button", { name: /^Remove / })
+    await expect(removes).toHaveCount(1, { timeout: 30_000 })
+    const input = page
+      .locator("[data-editor-sheet] input[role=combobox]")
+      .first()
+    await input.click()
+    await input.pressSequentially("Savoy Street", { delay: 60 })
+    const result = page.getByRole("option", { name: /Savoy Street/ }).first()
+    await expect(result).toBeVisible({ timeout: 30_000 })
+    await result.dblclick()
+    await page.waitForTimeout(1_500)
+    await expect(removes).toHaveCount(2)
+  })
+})

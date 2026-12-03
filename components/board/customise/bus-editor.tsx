@@ -222,7 +222,11 @@ const StopRow = memo(
           {...(onToggle
             ? {
                 type: "button" as const,
-                onClick: onToggle,
+                // The second click of a double-click is not a second choice: the list may have moved under it.
+                onClick: (event: React.MouseEvent) => {
+                  if (event.detail > 1) return
+                  onToggle()
+                },
                 "aria-pressed": chosen,
               }
             : {})}
