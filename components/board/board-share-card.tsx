@@ -65,13 +65,6 @@ export const BoardShareCard = ({
 
   return (
     <section className="space-y-2" aria-label="Share">
-      {shortPath ? (
-        <BoardShareButton
-          url={shortPath}
-          title={shareTitle}
-          className="w-full"
-        />
-      ) : null}
       <Button
         nativeButton={false}
         size="lg"
@@ -83,14 +76,14 @@ export const BoardShareCard = ({
         <ExternalLinkIcon data-icon="inline-start" />
         Open Board
       </Button>
-      <Input
-        readOnly
-        value={url}
-        aria-label="Board URL"
-        className="w-full font-mono text-base"
-        onFocus={(event) => event.currentTarget.select()}
-      />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 items-center gap-2">
+        <Input
+          readOnly
+          value={url}
+          aria-label="Board URL"
+          className="h-10 min-w-0 truncate rounded-lg border-border px-3.5 py-0 font-mono text-base dark:border-input"
+          onFocus={(event) => event.currentTarget.select()}
+        />
         <Button
           type="button"
           variant="outline"
@@ -118,6 +111,14 @@ export const BoardShareCard = ({
           <QrCodeIcon data-icon="inline-start" />
           Show QR code
         </Button>
+        {shortPath ? (
+          <BoardShareButton
+            url={shortPath}
+            title={shareTitle}
+            variant="outline"
+            className="w-full"
+          />
+        ) : null}
       </div>
       <p className="text-xs text-muted-foreground">
         Having trouble?{" "}

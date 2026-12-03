@@ -51,7 +51,7 @@ type BoardShareButtonProps = {
   url: string
   title: string
   className?: string
-  variant?: "pill" | "link"
+  variant?: "pill" | "outline" | "link"
 }
 
 /**
@@ -99,11 +99,15 @@ export const BoardShareButton = ({
 
   return (
     <>
-      {variant === "pill" ? (
+      {variant !== "link" ? (
         <Button
           type="button"
+          variant={variant === "outline" ? "outline" : "default"}
           size="lg"
-          className={cn("h-10 rounded-full px-4", className)}
+          className={cn(
+            variant === "outline" ? "h-10 px-3.5" : "h-10 rounded-full px-4",
+            className
+          )}
           onClick={handleShare}
         >
           <ShareIcon data-icon="inline-start" />
