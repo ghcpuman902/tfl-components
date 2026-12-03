@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
+import { SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
@@ -124,6 +125,14 @@ const useTopSheetClose = (onClose: () => void) => {
 const SHEET_OVERLAY =
   "bg-[oklch(0_0_0/0.06)] supports-backdrop-filter:backdrop-blur-none"
 
+export const SheetHeader = ({ children, className, ...props }: { children: ReactNode; className?: string } & React.ComponentProps<"div">) => (
+  <div className={cn("flex min-h-12 shrink-0 items-center justify-between border-b border-border", className)} {...props}>{children}</div>
+)
+
+export const SheetDone = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className="min-h-11 px-2 text-sm font-medium" onClick={onClick}>Done</button>
+)
+
 /**
  * Phone sheet 3, "Add stops": nested over the mode config, laid out like the
  * landing page's open search (field at the top, then the map, then the list,
@@ -158,6 +167,7 @@ export const AddStopsSheet = ({
           setOpen(true)
         }}
       >
+        <SearchIcon className="size-4" aria-hidden />
         {label}
       </Button>
       <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
@@ -168,6 +178,10 @@ export const AddStopsSheet = ({
           className="[--drawer-height:88svh]"
         >
           <DrawerTitle className="sr-only">{label}</DrawerTitle>
+          <SheetHeader className="px-4" data-add-sheet-header>
+            <h2 className="flex items-center text-base font-medium outline-none">{label}</h2>
+            <SheetDone onClick={() => setOpen(false)} />
+          </SheetHeader>
           {/* The search's own root lays out as a column, so only its list scrolls. */}
           <div className="flex min-h-0 flex-1 flex-col [&>div:first-child]:flex [&>div:first-child]:min-h-0 [&>div:first-child]:flex-col">
             {inspect ? (
@@ -190,14 +204,6 @@ export const AddStopsSheet = ({
             >
               {summary.count} {summary.noun} chosen
             </button>
-            <Button
-              type="button"
-              variant="ghost"
-              className="min-h-11"
-              onClick={() => setOpen(false)}
-            >
-              Done
-            </Button>
           </div>
         </DrawerContent>
       </Drawer>

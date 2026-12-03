@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import type { ExplorerPointMapLazyProps } from "@/components/explorer/explorer-point-map-lazy"
 import { useEditorMapSlot } from "@/components/board/customise/editor-sheet"
@@ -68,6 +68,10 @@ export const PinPreview = ({
     role="group"
     aria-label={name}
     data-pin-preview
+    onPointerDown={(event) => event.stopPropagation()}
+    onPointerUp={(event) => event.stopPropagation()}
+    onTouchEnd={(event) => event.stopPropagation()}
+    onClick={(event) => event.stopPropagation()}
     className="absolute inset-x-3 bottom-10 z-10 max-h-[70%] overflow-y-auto rounded-none border border-border bg-background p-3 shadow-md"
   >
     <div className="flex items-start gap-2">
@@ -94,6 +98,7 @@ export const PinPreview = ({
           if (!chosen) onClose()
         }}
       >
+        {!chosen ? <PlusIcon className="size-4" aria-hidden /> : null}
         {chosen ? "Remove" : "Add"}
       </Button>
     )}
@@ -123,6 +128,22 @@ export const CustomiseEditorMap = ({
   // A clicked pin: the camera centres on it, and its card closes and opens again (a new one per pin).
   const [centre, setCentre] = useState<{ lat: number; lon: number; key: number }>()
   const [cardKey, setCardKey] = useState("")
+  const mapWrapper = useRef<HTMLDivElement>(null)
+  const fitPadding = useRef(props.fitPadding)
+  useLayoutEffect(() => { fitPadding.current = props.fitPadding })
+  const [paddedCentre, setPaddedCentre] = useState<{ lat: number; lon: number; key: number; padding: { top: number; right: number; bottom: number; left: number } }>()
+  useLayoutEffect(() => {
+    if (!centre) return
+    const wrapper = mapWrapper.current
+    const card = wrapper?.querySelector<HTMLElement>("[data-pin-preview]")
+    const panel = wrapper?.closest("[data-editor-map-slot]")?.querySelector("[data-editor-discovery-panel]")
+    const base = typeof fitPadding.current === "number"
+      ? { top: fitPadding.current, right: fitPadding.current, bottom: fitPadding.current, left: fitPadding.current }
+      : fitPadding.current ?? { top: 0, right: 0, bottom: 0, left: 0 }
+    const bottom = wrapper && card ? Math.max(base.bottom, wrapper.offsetHeight - card.offsetTop + 12) : base.bottom
+    const top = wrapper && panel ? Math.max(base.top, panel.getBoundingClientRect().bottom - wrapper.getBoundingClientRect().top + 12) : base.top
+    setPaddedCentre({ ...centre, padding: { ...base, top, bottom } })
+  }, [centre])
   // "Outside the map" tapped: that box, until the editor asks for another.
   const [shown, setShown] = useState<{
     box: Bounds
@@ -157,6 +178,7 @@ export const CustomiseEditorMap = ({
     : "h-[40svh] min-h-[40svh] md:h-[min(52dvh,520px)] md:min-h-[min(52dvh,520px)]"
   const map = (
     <div
+      ref={mapWrapper}
       data-customise-editor-map
       // One finger pans the map; the phone sheet must not take the drag as a swipe to close.
       data-base-ui-swipe-ignore
@@ -192,7 +214,7 @@ export const CustomiseEditorMap = ({
           setView(next.bounds)
           onViewChange?.(next)
         }}
-        centerOn={centre}
+        centerOn={paddedCentre}
         onSelect={(point) => {
           onSelect(point)
           setCardKey(point.id)

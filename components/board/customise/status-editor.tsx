@@ -296,9 +296,10 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
               <SearchResultRow
                 name={tidyDisplayName(stationPreview.name)}
                 lines={stationPreview.lineIds}
-                onSelect={() =>
+                onSelect={() => {
                   pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
-                }
+                  if (!isBoardStation(api, stationPreview)) setStationPreview(null)
+                }}
                 pressed={isBoardStation(api, stationPreview)}
                 // Chosen: the card has no button below, so no hairline either.
                 bare={isBoardStation(api, stationPreview)}

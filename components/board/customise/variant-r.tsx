@@ -10,6 +10,7 @@ import {
   type Ref,
 } from "react"
 import { PencilIcon, PlusIcon } from "lucide-react"
+import { MoveButtons } from "@/components/board/customise/ordered-line-list"
 import { BusEditor } from "@/components/board/customise/bus-editor"
 import {
   DragGrip,
@@ -288,6 +289,7 @@ const PartRow = ({
   grip,
   motion,
   off = false,
+  move,
 }: {
   api: CustomiseController
   kind: BoardPanelKind
@@ -296,6 +298,7 @@ const PartRow = ({
   grip?: ReactNode
   motion?: { className?: string; style?: CSSProperties }
   off?: boolean
+  move?: { index: number; count: number; onPlace: (index: number) => void }
 }) => {
   const label = CUSTOMISE_PANEL_LABEL[kind]
   return (
@@ -329,6 +332,7 @@ const PartRow = ({
                 <RowSummary api={api} kind={kind} off={off} />
               </span>
             </button>
+            {move ? <MoveButtons name={label} {...move} /> : null}
             {off ? (
               <button
                 type="button"
@@ -402,6 +406,7 @@ const BoardParts = ({ api }: { api: CustomiseController }) => {
       }
       motion={rowMotion(kind)}
       off={isOff}
+      move={isOff ? undefined : { index: on.findIndex((panel) => panel.kind === kind), count: on.length, onPlace: (index) => place(kind, index) }}
     />
   )
   return (

@@ -160,7 +160,8 @@ test.describe("Line status at 1440px", () => {
     const station = page.locator(`${SHEET} [data-pin-preview][aria-label*="Cockfosters"]`)
     let found = false
     let hitAt: [number, number] = [0, 0]
-    for (const [dx, dy] of [[0, 0], [0, -8], [0, 8], [-8, 0], [8, 0], [0, -16], [0, 16], [-16, 0], [16, 0], [-8, -8], [8, 8], [-8, 8], [8, -8]]) {
+    const offsets = [[0, 0], [0, -8], [0, 8], [-8, 0], [8, 0], [0, -16], [0, 16], [-16, 0], [16, 0], [-8, -8], [8, 8], [-8, 8], [8, -8]]
+    for (const [dx, dy] of offsets) {
       await page.mouse.click(cx + dx!, cy + dy!)
       await page.waitForTimeout(300)
       if (await station.count()) {
@@ -174,11 +175,30 @@ test.describe("Line status at 1440px", () => {
     // The card offers Add; the Board's station only changes when Add is pressed.
     await expect(station.getByRole("button", { name: "Add", exact: true })).toBeVisible()
     await expect(station.locator("[data-chosen-mark]")).toHaveCount(0)
+    const cardTop = (await station.boundingBox())!.y
     // Add picks it and closes the card.
     await station.getByRole("button", { name: "Add", exact: true }).click()
     await expect(card).toHaveCount(0)
     // It is the only station chosen, so its card shows the chosen state only: a tick, no Add or Remove.
-    await page.mouse.click(cx + hitAt[0], cy + hitAt[1])
+    last = ""
+    await expect
+      .poll(
+        async () => {
+          const now = (await map.getAttribute("data-map-center")) ?? ""
+          const same = now === last
+          last = now
+          return same
+        },
+        { intervals: [800], timeout: 15_000 }
+      )
+      .toBe(true)
+    const centredY = (slot.y + top + cardTop - 12) / 2
+    for (const [dx, dy] of [hitAt, ...offsets]) {
+      await page.mouse.click(cx + dx!, centredY + dy!)
+      await page.waitForTimeout(300)
+      if (await station.locator("[data-chosen-mark]").count()) break
+      if (await card.count()) await card.getByRole("button", { name: "Close preview" }).click()
+    }
     await expect(station).toBeVisible({ timeout: 5_000 })
     await expect(station.locator("[data-chosen-mark]")).toHaveCount(1)
     await expect(station.getByRole("button", { name: "Add", exact: true })).toHaveCount(0)

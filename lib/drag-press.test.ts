@@ -19,6 +19,8 @@ describe("drag press", () => {
     assert.equal(swipe, "released")
     assert.equal(pressHoldsPage(swipe), false)
     assert.equal(pressHoldsPage("pending"), false)
+    assert.equal(run("pending", [move(0, 5), hold]), "armed")
+    assert.equal(run("pending", [move(0, 6), hold]), "released")
   })
 
   it("holds the page only once armed", () => {

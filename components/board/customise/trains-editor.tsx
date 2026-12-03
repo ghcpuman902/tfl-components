@@ -353,7 +353,10 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
                 name={tidyDisplayName(preview.name)}
                 detail={contextOfPoint(preview, points)}
                 lines={preview.lineIds}
-                onSelect={() => toggle(preview)}
+                onSelect={() => {
+                  toggle(preview)
+                  if (!isChosen(preview)) setPreviewId(null)
+                }}
               />
             </ul>
           </PinPreview>

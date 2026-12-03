@@ -174,7 +174,7 @@ type ExplorerPointMapProps = {
   flyToView?: Pick<MapView, "center" | "zoom" | "bearing" | "pitch">
   flyToViewKey?: number
   /** Centre the camera on a point (keeping the zoom), inside `fitPadding`. Moves when `key` changes. */
-  centerOn?: { lat: number; lon: number; key: number }
+  centerOn?: { lat: number; lon: number; key: number; padding?: { top: number; right: number; bottom: number; left: number } }
   /** Bump to fly to the same `flyToBounds` again. */
   flyToKey?: number
   onSelect: (point: ExplorerPoint) => void
@@ -2112,8 +2112,11 @@ export const ExplorerPointMap = ({
     }
     setMapEpoch((epoch) => epoch + 1)
 
+    let pointClickEvent: MouseEvent | null = null
     const handlePointClick = (event: maplibregl.MapMouseEvent) => {
-      selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
+      pointClickEvent = selectPointFromEvent(event, pointsRef.current, onSelectRef.current)
+        ? event.originalEvent
+        : null
     }
 
     const handleEnter = () => {
@@ -2293,6 +2296,7 @@ export const ExplorerPointMap = ({
           if (canHover) routeHoverRef.current?.(null)
         })
         map.on("click", ROUTE_SOLID_LAYER_ID, (event) => {
+          if (event.originalEvent === pointClickEvent) return
           const id = routeIdOf(event)
           if (id) routeSelectRef.current?.(id)
         })
@@ -2791,7 +2795,7 @@ export const ExplorerPointMap = ({
     lastCenterKeyRef.current = centerKey
     skipFollowSelectedRef.current = true
     programmaticMoveRef.current = true
-    const padding = fitPaddingRef.current
+    const padding = target.padding ?? fitPaddingRef.current
     map.easeTo({
       center: [target.lon, target.lat],
       ...(padding

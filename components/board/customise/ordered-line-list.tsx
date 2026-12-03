@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, type ReactNode } from "react"
-import { ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
 import {
   DragGrip,
   PRESS_SURFACE,
@@ -32,6 +32,14 @@ const lineItem = (id: string): OrderedItem => ({
   name: lineName(id),
   body: <LineBadge lineId={id} name={lineName(id)} />,
 })
+
+export const MoveButtons = ({ name, index, count, onPlace }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
+  <>
+    <button type="button" aria-label={`Move ${name} to top`} title="Move to top" disabled={index === 0} className={ICON_BUTTON} onClick={() => onPlace(0)}><ArrowUpToLineIcon className="size-5" aria-hidden /></button>
+    <button type="button" aria-label={`Move ${name} up`} title="Move up" disabled={index === 0} className={ICON_BUTTON} onClick={() => onPlace(index - 1)}><ArrowUpIcon className="size-5" aria-hidden /></button>
+    <button type="button" aria-label={`Move ${name} down`} title="Move down" disabled={index === count - 1} className={ICON_BUTTON} onClick={() => onPlace(index + 1)}><ArrowDownIcon className="size-5" aria-hidden /></button>
+  </>
+)
 
 /**
  * Vertical priority list. Drag the row anywhere or its grip (on touch, hold a row then drag),
@@ -127,17 +135,7 @@ export const OrderedLineList = ({
               >
                 {body}
               </span>
-              {onTop ? (
-                <button
-                  type="button"
-                  aria-label={`Move ${name} to top`}
-                  disabled={index === 0}
-                  className={ICON_BUTTON}
-                  onClick={() => onTop(id)}
-                >
-                  <ArrowUpToLineIcon className="size-5" aria-hidden />
-                </button>
-              ) : null}
+              <MoveButtons name={name} index={index} count={ids.length} onPlace={(next) => next === 0 && onTop ? onTop(id) : onPlace(id, next)} />
               {onRemove ? (
                 <button
                   type="button"
