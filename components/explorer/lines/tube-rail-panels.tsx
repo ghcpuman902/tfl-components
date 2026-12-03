@@ -1,6 +1,8 @@
 "use client"
 
 import { LineInspector } from "@/components/explorer/entity-inspector/line-inspector"
+import { getTubeRailLineDetailsPromise } from "@/components/explorer/tube-rail-detail-cache"
+import { useExplorerChromeState } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticLine } from "@/components/explorer/use-optimistic-selection"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { LineName } from "@/components/tfl/brand/line-name"
@@ -19,17 +21,26 @@ type LinesTubeRailPanelProps = {
 
 /** Cached Tube & rail line directory — no keyed lookup required for the full set. */
 export const LinesTubeRailPanel = ({
-  state,
+  state: pathState,
   lines,
   detailsPromise,
 }: LinesTubeRailPanelProps) => {
-  const {
-    selectedLine,
-    direction,
-    detailsPending,
-    handleSelectLine,
-    handleDirectionChange,
-  } = useOptimisticLine(lines, state)
+  const state = useExplorerChromeState(pathState)
+  const { selectedLine, direction, handleSelectLine, handleDirectionChange } =
+    useOptimisticLine(lines, state)
+
+  const initialId =
+    lines.find((line) => line.id.toLowerCase() === pathState.id?.toLowerCase())
+      ?.id ?? lines[0]?.id
+  const initialPromise =
+    selectedLine?.id === initialId && direction === pathState.dir
+      ? detailsPromise
+      : undefined
+  const currentDetails =
+    initialPromise ??
+    (selectedLine
+      ? getTubeRailLineDetailsPromise(selectedLine.id, direction)
+      : undefined)
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
@@ -67,8 +78,9 @@ export const LinesTubeRailPanel = ({
           line={selectedLine}
           direction={direction}
           domain="tube-rail"
-          detailsPromise={detailsPromise}
-          detailsPending={detailsPending}
+          detailsPromise={currentDetails}
+          detailsPending={false}
+          shallowDirection
           onDirectionChange={handleDirectionChange}
         />
       ) : null}

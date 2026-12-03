@@ -102,6 +102,7 @@ export type TfLPointPickerProps = {
   addedIds?: readonly string[]
   /** Hover shows a plus; added ids show a check. */
   addable?: boolean
+  scrollToSelection?: boolean
   className?: string
 }
 
@@ -246,6 +247,7 @@ export const TfLPointPicker = ({
   addedIds,
   addable = false,
   className,
+  scrollToSelection = true,
 }: TfLPointPickerProps) => {
   const listId = useId()
   const added = useMemo(() => new Set(addedIds ?? []), [addedIds])
@@ -315,7 +317,7 @@ export const TfLPointPicker = ({
   useLayoutEffect(() => {
     const pane = listRef.current
     const item = selectedOptionRef.current
-    if (!pane || !item || !selectedId) return
+    if (!scrollToSelection || !pane || !item || !selectedId) return
 
     scrollSelectedIntoPane(pane, item)
     if (pane.clientHeight > 0) return
@@ -324,7 +326,7 @@ export const TfLPointPicker = ({
       scrollSelectedIntoPane(pane, item)
     })
     return () => cancelAnimationFrame(frame)
-  }, [selectedId])
+  }, [selectedId, scrollToSelection])
 
   const showMap = view === "map" && renderMap
 

@@ -8,6 +8,7 @@ import {
   pushExplorerHref,
   useExplorerChromeState,
 } from "@/components/explorer/use-explorer-chrome"
+import { getTubeRailArrivalsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import { useOptimisticPoint } from "@/components/explorer/use-optimistic-selection"
 import { normaliseRailPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
@@ -36,11 +37,18 @@ export const PointsTubeRailFind = ({
     () => stations.map(normaliseRailPoint),
     [stations]
   )
-  const { selected, detailsPending, handleSelectPoint } = useOptimisticPoint(
+  const { selected, handleSelectPoint } = useOptimisticPoint(
     initialPoints,
     state,
     firstOrMatchingPoint
   )
+
+  const initialId = firstOrMatchingPoint(initialPoints, pathState.id)?.id
+  const initialPromise =
+    selected?.id === initialId ? cachedArrivalsPromise : undefined
+  const arrivalsPromise =
+    initialPromise ??
+    (selected ? getTubeRailArrivalsPromise(selected.id) : undefined)
 
   return (
     <ExplorerSplit
@@ -60,8 +68,8 @@ export const PointsTubeRailFind = ({
         selected ? (
           <PointInspectorDeferred
             point={selected}
-            cachedArrivalsPromise={cachedArrivalsPromise}
-            detailsPending={detailsPending}
+            cachedArrivalsPromise={arrivalsPromise}
+            detailsPending={false}
           />
         ) : null
       }
