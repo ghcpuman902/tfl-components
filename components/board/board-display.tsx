@@ -18,6 +18,7 @@ import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-po
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
 import { BoardRateLimitScreen } from "@/components/board/board-rate-limit"
 import { BoardGlanceArrivals } from "@/components/board/board-glance-arrivals"
+import { BoardSharedStrip } from "@/components/board/board-shared-strip"
 import { BoardViewFooter } from "@/components/board/board-view-footer"
 import { BoardViewHomeScreenOffer } from "@/components/board/board-view-home-screen-offer"
 import { BoardViewRecovery } from "@/components/board/board-view-recovery"
@@ -90,6 +91,16 @@ import {
   resolveBoardStopNameOverride,
   type BoardStationNamesIndex,
 } from "@/lib/tfl/board-station-names"
+import {
+  boardShortPath,
+  encodeBoardShortSlug,
+} from "@/lib/tfl/board-short-link"
+import {
+  boardTopCardParts,
+  isSharedArrival,
+  readSharedStripDismissed,
+  writeSharedStripDismissed,
+} from "@/lib/tfl/board-shared-arrival"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { useBoardFullscreen } from "@/hooks/use-board-fullscreen"
 import { useBoardHomeScreen } from "@/hooks/use-board-home-screen"
@@ -849,15 +860,13 @@ export const BoardDisplay = ({
       jsFullscreenActive,
     })
 
-  if (
-    !homeScreenOfferOpen &&
+  const [homeScreenTipClosed, setHomeScreenTipClosed] = useState(false)
+  const homeScreenTip =
     boardReady &&
     offerInstall &&
     platform === "ios" &&
+    !homeScreenTipClosed &&
     !readHomeScreenOfferDismissed()
-  ) {
-    setHomeScreenOfferOpen(true)
-  }
 
   const handleDismissHomeScreenOffer = useCallback(() => {
     writeHomeScreenOfferDismissed()
@@ -880,6 +889,42 @@ export const BoardDisplay = ({
     ...config,
     key: undefined,
   })}`
+
+  const shortSlug = useMemo(
+    () =>
+      demo
+        ? null
+        : encodeBoardShortSlug(config, (id) =>
+            lookupBoardStationName(stationNames, id)
+          ),
+    [config, demo, stationNames]
+  )
+  const sharePath = shortSlug ? boardShortPath(shortSlug) : null
+  const shareTitle = `${config.stopName ?? lookupBoardStationName(stationNames, config.stop) ?? "Live board"} · Board`
+
+  const [sharedArrival, setSharedArrival] = useState(false)
+  useEffect(() => {
+    if (isPreview) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL once after hydration
+    setSharedArrival(
+      isSharedArrival(window.location.search) && !readSharedStripDismissed()
+    )
+  }, [isPreview])
+  const topCardParts = boardTopCardParts({
+    glance: isGlance,
+    sharedArrival,
+    homeScreenTip,
+  })
+  const handleDismissTopCard = () => {
+    if (topCardParts?.shared) {
+      writeSharedStripDismissed()
+      setSharedArrival(false)
+    }
+    if (topCardParts?.homeScreen) {
+      writeHomeScreenOfferDismissed()
+      setHomeScreenTipClosed(true)
+    }
+  }
 
   const railData = useMemo(() => {
     if (!config.arrivals.lineOrder?.length) return railRows
@@ -1443,6 +1488,13 @@ export const BoardDisplay = ({
   return (
     <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
       {isPreview ? null : <h1 className="sr-only">Live board</h1>}
+      {topCardParts ? (
+        <BoardSharedStrip
+          parts={topCardParts}
+          editHref={editHref}
+          onDismiss={handleDismissTopCard}
+        />
+      ) : null}
       <div
         className={
           isGlance
@@ -1478,6 +1530,10 @@ export const BoardDisplay = ({
           stale={awaitingFresh}
           compact={isGlance}
           editHref={isGlance ? undefined : editHref}
+          sharePath={
+            isGlance || embedded ? undefined : (sharePath ?? undefined)
+          }
+          shareTitle={shareTitle}
           fullscreenLabel={
             !isGlance && fullscreen.available && !fromHomeScreen && !embedded
               ? fullscreen.active

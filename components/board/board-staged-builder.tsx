@@ -14,6 +14,7 @@ import {
   BoardPreviewModePills,
 } from "@/components/board/board-preview-mode"
 import { BoardShareCard } from "@/components/board/board-share-card"
+import { boardShortPath, encodeBoardShortSlug } from "@/lib/tfl/board-short-link"
 import { CustomiseShell } from "@/components/board/customise/customise-shell"
 import { EditorSheet, OverviewSheet } from "@/components/board/customise/editor-sheet"
 import type {
@@ -464,6 +465,13 @@ export const BoardStagedBuilder = ({
   )
   const href = useMemo(() => buildBoardHref(forUrl), [forUrl])
   const absoluteUrl = origin ? `${origin}${href}` : href
+  const shortSlug = useMemo(
+    () =>
+      encodeBoardShortSlug(forUrl, (id) =>
+        lookupBoardStationName(stationNames, id)
+      ),
+    [forUrl, stationNames]
+  )
   const announce = draft.continueWithoutStop
     ? "Network status"
     : (draft.stopName ?? autoStopName ?? "")
@@ -1171,6 +1179,8 @@ export const BoardStagedBuilder = ({
 
           <div className="[grid-area:share] min-w-0 md:[grid-area:auto]">
             <BoardShareCard
+              shortPath={shortSlug ? boardShortPath(shortSlug) : undefined}
+              shareTitle={`${forUrl.stopName ?? autoStopName ?? "Live board"} · Board`}
               url={absoluteUrl}
               href={href}
               onOpen={() => completeSetup("open")}
