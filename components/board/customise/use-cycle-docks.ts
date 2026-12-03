@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { getBoardCycleDocks } from "@/lib/tfl/board-place-search-action"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+import { sharedRead } from "@/lib/tfl/shared-read"
 
 /** Docks known on this page, by id: seeded from what is on screen, then filled from TfL. */
 const known = new Map<string, ExplorerPoint>()
@@ -20,6 +21,16 @@ export const seedCycleDock = (dock: ExplorerPoint) => {
   if (!had || (!hasCounts(had) && hasCounts(dock))) known.set(id, { ...dock, id })
 }
 
+/** One read per set of missing docks, shared by every effect run, filling `known`. */
+const readDocks = (missingKey: string) =>
+  sharedRead(`cycle-docks:${missingKey}`, () => getBoardCycleDocks(missingKey.split(","))).then(
+    (result) => {
+      if (result.ok) for (const dock of result.docks) known.set(dock.id, dock)
+      return result.ok
+    },
+    () => false
+  )
+
 /** Name and counts of each dock on the board; only docks not known yet (or without counts) are read. */
 export const useCycleDocks = (ids: readonly string[]) => {
   const key = ids.map((id) => formatBikePointId(id)).join(",")
@@ -33,14 +44,13 @@ export const useCycleDocks = (ids: readonly string[]) => {
         })
         .join(",")
     : ""
-  const [settledKey, setSettledKey] = useState("")
+  const [settled, setSettled] = useState({ key: "", failed: false })
   useEffect(() => {
     if (!missingKey) return
     let live = true
-    void getBoardCycleDocks(missingKey.split(",")).then((result) => {
-      if (result.ok) for (const dock of result.docks) known.set(dock.id, dock)
+    void readDocks(missingKey).then((ok) => {
       if (!live) return
-      setSettledKey(missingKey)
+      setSettled({ key: missingKey, failed: !ok })
       setVersion((count) => count + 1)
     })
     return () => {
@@ -54,8 +64,11 @@ export const useCycleDocks = (ids: readonly string[]) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key, version]
   )
+  const done = !missingKey || settled.key === missingKey
   return {
     docks,
-    ready: !missingKey || settledKey === missingKey,
+    ready: done,
+    /** TfL could not be reached for these docks, even on a second try. */
+    failed: done && Boolean(missingKey) && settled.failed,
   }
 }

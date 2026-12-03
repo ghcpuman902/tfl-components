@@ -20,6 +20,7 @@ import {
   padView,
 } from "@/lib/tfl/customise-map-viewport"
 import { busStopDots } from "@/lib/tfl/homepage-live/search-frame"
+import { sharedRead } from "@/lib/tfl/shared-read"
 import { loadStopSearch } from "@/lib/tfl/stop-index"
 
 /** Nearby docks around the Board stop, for the Cycle hire map's default view. */
@@ -32,11 +33,17 @@ export const useNearbyCycleMapPoints = (
   const [nearby, setNearby] = useState<ExplorerPoint[] | null>(null)
   useEffect(() => {
     let live = true
-    const origin =
-      lat != null && lon != null ? { lat, lon } : undefined
-    void searchBoardCycleDocks("", origin).then((result) => {
-      if (live) setNearby(result.ok ? result.docks : [])
-    })
+    const origin = lat != null && lon != null ? { lat, lon } : undefined
+    void sharedRead(`nearby-docks:${lat},${lon}`, () =>
+      searchBoardCycleDocks("", origin)
+    ).then(
+      (result) => {
+        if (live) setNearby(result.ok ? result.docks : [])
+      },
+      () => {
+        if (live) setNearby([])
+      }
+    )
     return () => {
       live = false
     }
@@ -58,9 +65,14 @@ export const useRiverMapPiers = () => {
   const [piers, setPiers] = useState<ExplorerPoint[] | null>(null)
   useEffect(() => {
     let live = true
-    void getBoardRiverPiersWithCoords().then((result) => {
-      if (live) setPiers(result.ok ? result.piers : [])
-    })
+    void sharedRead("river-piers", getBoardRiverPiersWithCoords).then(
+      (result) => {
+        if (live) setPiers(result.ok ? result.piers : [])
+      },
+      () => {
+        if (live) setPiers([])
+      }
+    )
     return () => {
       live = false
     }
@@ -79,9 +91,16 @@ export const useBusMapPoints = (ids: readonly string[]) => {
   useEffect(() => {
     if (!key) return
     let live = true
-    void getBoardBusStopsWithCoords(key.split(",")).then((result) => {
-      if (live) setRead({ key, points: result.ok ? result.stops : [] })
-    })
+    void sharedRead(`bus-map:${key}`, () =>
+      getBoardBusStopsWithCoords(key.split(","))
+    ).then(
+      (result) => {
+        if (live) setRead({ key, points: result.ok ? result.stops : [] })
+      },
+      () => {
+        if (live) setRead({ key, points: [] })
+      }
+    )
     return () => {
       live = false
     }
@@ -112,15 +131,23 @@ export const useNearbyBusMapPoints = (
   useEffect(() => {
     if (lat == null || lon == null) return
     let live = true
-    void getNearbyBusStops(lat, lon).then((result) => {
-      if (!live) return
-      const stops = result.ok ? result.stops : []
-      setRead({
-        key: `${lat},${lon}`,
-        points: stops.map(busStopToExplorerPoint),
-        routes: new Map(stops.map((stop) => [stop.id, stop.lines ?? []])),
-      })
-    })
+    void sharedRead(`nearby-bus:${lat},${lon}`, () =>
+      getNearbyBusStops(lat, lon)
+    ).then(
+      (result) => {
+        if (!live) return
+        const stops = result.ok ? result.stops : []
+        setRead({
+          key: `${lat},${lon}`,
+          points: stops.map(busStopToExplorerPoint),
+          routes: new Map(stops.map((stop) => [stop.id, stop.lines ?? []])),
+        })
+      },
+      () => {
+        if (live)
+          setRead({ key: `${lat},${lon}`, points: [], routes: NO_ROUTES })
+      }
+    )
     return () => {
       live = false
     }
@@ -206,13 +233,18 @@ export const useCycleDocksInView = (view: MapView | undefined) => {
       const [key, at] = entry.split("@") as [string, string]
       const [lat, lon] = at.split(",").map(Number) as [number, number]
       dockCellsLoading.add(key)
-      void getCycleDocksAround(lat, lon, CELL_RADIUS_METERS).then((result) => {
-        dockCellsLoading.delete(key)
-        // A failed cell is tried again on the next pan.
-        if (!result.ok) return
-        dockCells.set(key, result.docks)
-        setVersion((count) => count + 1)
-      })
+      void sharedRead(`dock-cell:${key}`, () =>
+        getCycleDocksAround(lat, lon, CELL_RADIUS_METERS)
+      ).then(
+        (result) => {
+          dockCellsLoading.delete(key)
+          // A failed cell is tried again on the next pan.
+          if (!result.ok) return
+          dockCells.set(key, result.docks)
+          setVersion((count) => count + 1)
+        },
+        () => dockCellsLoading.delete(key)
+      )
     }
   }, [missingKey])
   const boxKey = box ? `${box.west},${box.south},${box.east},${box.north}` : ""

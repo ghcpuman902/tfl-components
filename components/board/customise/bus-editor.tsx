@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getBoardBusStopDestinations } from "@/lib/tfl/board-place-search-action"
+import { sharedRead } from "@/lib/tfl/shared-read"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -329,9 +330,14 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
   useEffect(() => {
     if (!idsKey) return
     let live = true
-    void getBoardBusStopDestinations(idsKey.split(",")).then((byStop) => {
-      if (live) setDestinations({ key: idsKey, byStop })
-    })
+    void sharedRead(`bus-destinations:${idsKey}`, () => getBoardBusStopDestinations(idsKey.split(","))).then(
+      (byStop) => {
+        if (live) setDestinations({ key: idsKey, byStop })
+      },
+      () => {
+        if (live) setDestinations({ key: idsKey, byStop: {} })
+      }
+    )
     return () => {
       live = false
     }

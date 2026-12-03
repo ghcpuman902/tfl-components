@@ -774,6 +774,7 @@ export const BoardStagedBuilder = ({
   }
   const controller: CustomiseController | null = {
           variant: "r",
+          loaded: ready,
           log: customiseLog,
           href,
           stations,

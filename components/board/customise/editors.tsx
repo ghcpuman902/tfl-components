@@ -119,6 +119,14 @@ export const EditorSearch = ({
   />
 )
 
+/** The saved Board is still being read: a square placeholder row, never "nothing chosen yet". */
+const SavedBoardLoading = () => (
+  <div aria-hidden data-saved-loading className="flex min-h-14 animate-pulse flex-col justify-center border-y border-border py-2">
+    <span className="block h-6 w-2/3 bg-muted" />
+    <span className="block h-5 w-1/3 bg-muted" />
+  </div>
+)
+
 /** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
@@ -181,30 +189,48 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
       name: dock ? tidyDisplayName(dock.name) : "this dock",
       body: (
         <span className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2">
-          <span className="min-w-0 flex-1">
-            <span className="block text-base text-pretty">
-              {dock ? tidyDisplayName(dock.name) : " "}
+          {dock ? (
+            <span className="min-w-0 flex-1">
+              <span className="block text-base text-pretty">{tidyDisplayName(dock.name)}</span>
+              <span className="block text-sm text-pretty text-muted-foreground">{dockCounts(dock)}</span>
             </span>
-            <span className="block text-sm text-pretty text-muted-foreground">
-              {dock ? dockCounts(dock) : " "}
+          ) : docksReady ? (
+            <span className="min-w-0 flex-1 text-sm text-pretty text-muted-foreground">
+              Could not load this dock.
             </span>
-          </span>
+          ) : (
+            // Square bars of the final row's size until the dock arrives, so nothing jumps.
+            <span aria-hidden data-dock-skeleton className="min-w-0 flex-1 animate-pulse">
+              <span className="block h-6 w-2/3 bg-muted" />
+              <span className="block h-5 w-1/3 bg-muted" />
+            </span>
+          )}
           {dock ? <DockMarker dock={dock} /> : null}
         </span>
       ),
     }
   }
+  const nearbyListClass = discoverySheet
+    ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+    : discoveryWide
+      ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+      : "space-y-1"
   const nearbyDocksList =
-    nearbyDocks.length > 0 ? (
-        <section aria-label="Nearby docks" data-nearby-list
-          className={
-            discoverySheet
-              ? // Takes only the space left under the field and the map, so neither shrinks over it.
-                cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-              : discoveryWide
-                ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-                : "space-y-1"
-          }>
+    nearbyDocks.length === 0 && !ready ? (
+      // Waiting on the server: square placeholder rows of a nearby row's height.
+      <section aria-label="Nearby docks" data-nearby-loading className={nearbyListClass}>
+        <ul aria-hidden>
+          {Array.from({ length: 4 }, (_, at) => (
+            <li key={at} className="flex min-h-14 animate-pulse flex-col py-2.5 border-b border-border">
+              <span className="block h-[1.55rem] w-2/3 bg-muted" />
+              <span className="block h-5 w-1/3 bg-muted" />
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : nearbyDocks.length > 0 ? (
+        // In the phone sheet it takes only the space left under the field and the map.
+        <section aria-label="Nearby docks" data-nearby-list className={nearbyListClass}>
           <ul>
             {nearbyDocks.map((dock) => (
               <SearchResultRow
@@ -341,6 +367,8 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
             onRemove={(id) => api.setCycleDocks(removeLine(ids, id))}
           />
         </section>
+      ) : !api.loaded || api.panelTarget("cycle") === "loading" ? (
+        <SavedBoardLoading />
       ) : ready && points.length === 0 && !api.cycleDocksCustom ? (
         <p role="status" className="text-sm text-muted-foreground">
           {nothingNearLine(api.stationName)}
@@ -567,8 +595,10 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
             onRemove={(id) => api.setRiverStops(removeLine(ids, id))}
           />
         </section>
+      ) : !api.loaded || api.panelTarget("river") === "loading" ? (
+        <SavedBoardLoading />
       ) : (
-        <p className="text-sm text-muted-foreground">No pier yet.</p>
+        <p data-river-empty className="text-sm text-muted-foreground">No pier yet.</p>
       )}
       {panelShown(api.layout, "river") ? (
         <HeightStepper api={api} kind="river" />
