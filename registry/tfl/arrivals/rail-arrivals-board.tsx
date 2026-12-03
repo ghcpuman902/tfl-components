@@ -16,6 +16,7 @@ import {
   type RailArrivalsLineSortBy,
   type RailArrivalsSortBy,
 } from "@/lib/tfl/arrivals-prepare"
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
 import type { DisplayBehaviour } from "@/lib/tfl/unattended-sequence"
 
 export { RAIL_ARRIVALS_DEFAULT_PAGE_SIZE } from "@/lib/tfl/arrivals-defaults"
@@ -170,6 +171,13 @@ export const RailArrivalsBoard = ({
 }: RailArrivalsBoardProps) => {
   const rows = data ?? []
   const heading = resolveArrivalsHeading(chrome.stopName, rows)
+  // Overground, Elizabeth line, DLR and Tram stations wear their own roundel.
+  const roundel =
+    chrome.roundel ??
+    railRoundelPreset([
+      ...(lines ?? []).map((line) => line.modeName),
+      ...rows.map((row) => row.modeName),
+    ])
   // Seeded lines paint their loaded footprint; without them, the shell holds.
   if (
     !lines?.length &&
@@ -179,6 +187,7 @@ export const RailArrivalsBoard = ({
     return (
       <ArrivalsBoardSkeleton
         mode="rail"
+        roundel={roundel}
         className={className}
         stopName={heading}
         error={error}
@@ -218,6 +227,7 @@ export const RailArrivalsBoard = ({
       className={className}
       classNames={classNames}
       {...chrome}
+      roundel={roundel}
       stopName={heading}
     />
   )

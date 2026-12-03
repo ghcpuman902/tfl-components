@@ -189,3 +189,26 @@ export const TFL_BRAND_LINKS = {
     "https://fonts.google.com/specimen/Hammersmith+One?preview.script=Latn",
   p22UndergroundAdobe: "https://fonts.adobe.com/fonts/p22-underground",
 } as const
+
+/**
+ * The roundel for a rail board, from the TfL mode names of what serves the stop
+ * (`tube`, `elizabeth-line`, `overground`, `dlr`, `tram`). Any Underground line
+ * wins (a Tube station keeps the Underground roundel); a station served only by
+ * another TfL rail mode shows that mode's roundel; anything else (National Rail
+ * only, nothing known yet) keeps the Underground default.
+ */
+export const railRoundelPreset = (
+  modes: readonly (string | null | undefined)[]
+): RoundelPreset => {
+  const known = new Set(
+    modes
+      .filter((mode): mode is string => Boolean(mode))
+      .map((mode) => mode.toLowerCase())
+  )
+  if (known.has("tube")) return "underground"
+  if (known.has("elizabeth-line")) return "elizabeth"
+  if (known.has("overground")) return "overground"
+  if (known.has("dlr")) return "dlr"
+  if (known.has("tram")) return "tram"
+  return "underground"
+}

@@ -64,6 +64,8 @@ export {
 } from "@/components/tfl/arrivals/arrivals-bound-group"
 
 export type ArrivalsBoardChromeProps = {
+  /** Roundel in the heading. Defaults to the mode's (rail: Underground). */
+  roundel?: RoundelPreset
   /**
    * Board heading. Omit to use `data[].stationName` from the predictions.
    * Fits via abbr/scale, same policy as destinations.
@@ -219,7 +221,9 @@ export const ArrivalsBoardSkeleton = ({
   error,
   retry,
   shell,
+  roundel,
 }: {
+  roundel?: RoundelPreset
   mode?: ArrivalsBoardMode
   className?: string
   /** Known stop identity — paint immediately; do not wait on predictions. */
@@ -260,7 +264,7 @@ export const ArrivalsBoardSkeleton = ({
         {stopName ? (
           <>
             <TfLRoundel
-              variant={arrivalsRoundelVariant(mode)}
+              variant={roundel ?? arrivalsRoundelVariant(mode)}
               className="size-[var(--arrivals-row)] shrink-0"
               aria-hidden
             />
@@ -628,6 +632,7 @@ export const ArrivalsBoardView = ({
   prepared,
   stopName,
   stopPointId,
+  roundel,
   resolvedStopLetter,
   disruptions = [],
   headingLevel = 1,
@@ -690,7 +695,7 @@ export const ArrivalsBoardView = ({
           )}
         >
           <TfLRoundel
-            variant={arrivalsRoundelVariant(mode)}
+            variant={roundel ?? arrivalsRoundelVariant(mode)}
             className="size-[var(--arrivals-row)] shrink-0"
             aria-hidden
           />

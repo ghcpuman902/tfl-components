@@ -61,9 +61,10 @@ export const useNearbyCycleMapPoints = (
 }
 
 /** Every mapped river pier, for the River boats default view. */
-export const useRiverMapPiers = () => {
+export const useRiverMapPiers = (enabled = true) => {
   const [piers, setPiers] = useState<ExplorerPoint[] | null>(null)
   useEffect(() => {
+    if (!enabled) return
     let live = true
     void sharedRead("river-piers", getBoardRiverPiersWithCoords).then(
       (result) => {
@@ -76,7 +77,7 @@ export const useRiverMapPiers = () => {
     return () => {
       live = false
     }
-  }, [])
+  }, [enabled])
   return { piers: piers ?? [], ready: piers !== null }
 }
 
@@ -205,6 +206,67 @@ export const useAllBusStopDots = () => {
 
 const NO_DOTS: [number, number][] = []
 
+/** From this zoom in, every bus stop in view is a lettered pin you can tap; further out they stay dots. */
+export const BUS_PINS_MIN_ZOOM = 16
+/** A crowded view never draws more pins than this; the nearest the centre win. */
+const BUS_PINS_CAP = 60
+
+/**
+ * The bus stops inside the user's settled view once it is zoomed in past
+ * BUS_PINS_MIN_ZOOM, read from the bundled stop index (no request per pan).
+ */
+export const useBusStopsInView = (view: MapView | undefined) => {
+  const [kit, setKit] = useState<Awaited<ReturnType<typeof loadStopSearch>>>()
+  const zoomedIn = view != null && view.zoom >= BUS_PINS_MIN_ZOOM
+  useEffect(() => {
+    if (!zoomedIn || kit) return
+    let live = true
+    loadStopSearch().then(
+      (loaded) => {
+        if (live) setKit(loaded)
+      },
+      () => undefined
+    )
+    return () => {
+      live = false
+    }
+  }, [zoomedIn, kit])
+  return useMemo(() => {
+    if (!view || !zoomedIn || !kit)
+      return { points: NO_POINTS, routes: NO_ROUTES }
+    const { west, south, east, north } = view.bounds
+    const rows = kit
+      .searchStops(kit.index, "", {
+        near: view.center,
+        kinds: ["bus"],
+        limit: BUS_PINS_CAP * 3,
+      })
+      .filter(
+        (row) =>
+          row.lat != null &&
+          row.lon != null &&
+          row.lat >= south &&
+          row.lat <= north &&
+          row.lon >= west &&
+          row.lon <= east
+      )
+      .slice(0, BUS_PINS_CAP)
+    return {
+      points: rows.map((row) =>
+        busStopToExplorerPoint({
+          id: row.id,
+          name: row.name,
+          lat: row.lat,
+          lon: row.lon,
+          stopLetter: row.letter,
+          towards: row.towards,
+        })
+      ),
+      routes: new Map(rows.map((row) => [row.id, row.lines] as const)),
+    }
+  }, [view, zoomedIn, kit])
+}
+
 /** Docks per cell, each cell read once from TfL and kept for the session. */
 const dockCells = new Map<string, readonly ExplorerPoint[]>()
 const dockCellsLoading = new Set<string>()
@@ -223,7 +285,9 @@ export const useCycleDocksInView = (view: MapView | undefined) => {
     : undefined
   const missingKey = box
     ? cellsInView(box)
-        .filter((cell) => !dockCells.has(cell.key) && !dockCellsLoading.has(cell.key))
+        .filter(
+          (cell) => !dockCells.has(cell.key) && !dockCellsLoading.has(cell.key)
+        )
         .map((cell) => `${cell.key}@${cell.lat},${cell.lon}`)
         .join("|")
     : ""
@@ -250,7 +314,12 @@ export const useCycleDocksInView = (view: MapView | undefined) => {
   const boxKey = box ? `${box.west},${box.south},${box.east},${box.north}` : ""
   const points = useMemo(() => {
     if (!boxKey) return NO_POINTS
-    const [west, south, east, north] = boxKey.split(",").map(Number) as [number, number, number, number]
+    const [west, south, east, north] = boxKey.split(",").map(Number) as [
+      number,
+      number,
+      number,
+      number,
+    ]
     const shown = { west, south, east, north }
     const byId = new Map<string, ExplorerPoint>()
     for (const cell of cellsInView(shown))

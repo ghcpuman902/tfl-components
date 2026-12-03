@@ -13,6 +13,8 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
+import { useBusStops } from "@/components/board/customise/use-bus-stops"
+import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
 import { BoardRateLimitScreen } from "@/components/board/board-rate-limit"
 import { BoardGlanceArrivals } from "@/components/board/board-glance-arrivals"
@@ -537,11 +539,28 @@ export const BoardDisplay = ({
     [config.bus.stop]
   )
   const busStopId = busStopIds[0] ?? ""
+  // The stop's own name and routes, for a header and a note when nothing is due.
+  const { stops: busStopInfo } = useBusStops(busStopId ? [busStopId] : [])
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
-  const riverStopIds = useMemo(
+  const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
     [config.river.stop]
   )
+  // The pier catalogue names every pier (even with nothing due) and drops ids it does not know.
+  const { piers: riverCatalogue } = useRiverMapPiers(
+    riverStopIdsAsked.length > 0
+  )
+  const riverStopIds = useMemo(
+    () =>
+      riverCatalogue.length > 0
+        ? riverStopIdsAsked.filter((id) =>
+            riverCatalogue.some((pier) => pier.id === id)
+          )
+        : riverStopIdsAsked,
+    [riverStopIdsAsked, riverCatalogue]
+  )
+  const riverPierName = (id: string) =>
+    riverCatalogue.find((pier) => pier.id === id)?.name
   const riverStopId = riverStopIds[0] ?? ""
   const cycleDockIds = config.cycle.docks ?? []
 
@@ -554,7 +573,9 @@ export const BoardDisplay = ({
     siteScope: "board",
   })
   const riverArrivals = useDualPathArrivals({
-    ...busArrivalsRequest(boardReady && showRiver ? riverStopIds.join(",") : ""),
+    ...busArrivalsRequest(
+      boardReady && showRiver ? riverStopIds.join(",") : ""
+    ),
     appKeyOverride: boardReady ? appKey : null,
     siteScope: "board",
   })
@@ -928,8 +949,18 @@ export const BoardDisplay = ({
   // The header names the first stop in `b.stop` order, not whichever stop's bus is soonest.
   const busStopName =
     busArrivals.data.find((row) => row.naptanId === busStopId)?.stationName ??
+    (busStopInfo[0] && !busStopInfo[0].unknown
+      ? busStopInfo[0].name
+      : undefined) ??
     busArrivals.data[0]?.stationName ??
     "Bus"
+  // Only night routes serve the stop and none is due: say so, instead of a bare empty board.
+  const nightRoutes = busStopInfo[0]?.routes ?? []
+  const nightOnly =
+    busData.length === 0 &&
+    !busArrivals.loading &&
+    nightRoutes.length > 0 &&
+    nightRoutes.every((route) => /^n\d/i.test(route))
 
   const statusData = useMemo(() => {
     const lines = config.status.lines
@@ -998,15 +1029,13 @@ export const BoardDisplay = ({
     },
   }
   const holdKeyFor = (kind: BoardPanelKind) =>
-    boardPanelHoldKey(
-      kind,
-      `${panelSource[kind]}|${holdLayout}`,
-      viewportWidth
-    )
+    boardPanelHoldKey(kind, `${panelSource[kind]}|${holdLayout}`, viewportWidth)
   // First fetch only: a refresh with data (or after an empty answer) never waits.
   const panelPending = (kind: BoardPanelKind) => {
     const live = panelLive[kind]
-    return live.loading && live.fetchedAt == null && live.count === 0 && !live.error
+    return (
+      live.loading && live.fetchedAt == null && live.count === 0 && !live.error
+    )
   }
   const holdPlan = new Map(
     planBoardPanelHold(
@@ -1111,33 +1140,49 @@ export const BoardDisplay = ({
     }
     if (kind === "bus") {
       return (
-        <BusArrivalsBoard
-          stopName={busStopName}
-          stopPointId={busStopId || undefined}
-          headingLevel={2}
-          data={busData}
-          now={busArrivals.fetchedAt ?? undefined}
-          groupBy="route"
-          groupSortBy="source"
-          pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
-          behaviour={panelBehaviour}
-          pinFirst={arrivalsProps.pinFirst}
-          startDelayMs={unattended ? 400 : undefined}
-          loading={busArrivals.loading}
-          error={busError}
-          classNames={
-            busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined
-          }
-        />
+        <>
+          <BusArrivalsBoard
+            stopName={busStopName}
+            stopPointId={busStopId || undefined}
+            headingLevel={2}
+            data={busData}
+            now={busArrivals.fetchedAt ?? undefined}
+            groupBy="route"
+            groupSortBy="source"
+            pageSize={config.bus.rows ?? (isGlance ? 3 : undefined)}
+            behaviour={panelBehaviour}
+            pinFirst={arrivalsProps.pinFirst}
+            startDelayMs={unattended ? 400 : undefined}
+            loading={busArrivals.loading}
+            error={busError}
+            classNames={
+              busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined
+            }
+          />
+          {nightOnly ? (
+            <p
+              data-night-only
+              className="px-1 pt-2 text-sm text-muted-foreground"
+            >
+              Night buses only:{" "}
+              {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
+            </p>
+          ) : null}
+        </>
       )
     }
     if (kind === "river" && riverStopIds.length > 1) {
       return (
-        <div className="flex flex-col gap-6" data-river-piers={riverStopIds.length}>
+        <div
+          className="flex flex-col gap-6"
+          data-river-piers={riverStopIds.length}
+        >
           {arrivalsByPier(riverStopIds, riverArrivals.data).map((pier) => (
             <RiverBusArrivalsBoard
               key={pier.id}
-              stopName={pier.rows[0]?.stationName ?? "River"}
+              stopName={
+                pier.rows[0]?.stationName ?? riverPierName(pier.id) ?? "River"
+              }
               stopPointId={pier.id}
               headingLevel={2}
               data={pier.rows}
@@ -1157,7 +1202,11 @@ export const BoardDisplay = ({
     if (kind === "river") {
       return (
         <RiverBusArrivalsBoard
-          stopName={riverArrivals.data[0]?.stationName ?? "River"}
+          stopName={
+            riverArrivals.data[0]?.stationName ??
+            riverPierName(riverStopId) ??
+            "River"
+          }
           stopPointId={riverStopId || undefined}
           headingLevel={2}
           data={riverArrivals.data}
@@ -1303,9 +1352,7 @@ export const BoardDisplay = ({
                 key={kind}
                 holdKey={holdKeyFor(kind)}
                 minHeight={plan?.minHeight}
-                settled={
-                  !panelLive[kind].loading && panelLive[kind].count > 0
-                }
+                settled={!panelLive[kind].loading && panelLive[kind].count > 0}
                 onSettledHeight={rememberPanelHeight}
               >
                 {renderPanel(kind)}
