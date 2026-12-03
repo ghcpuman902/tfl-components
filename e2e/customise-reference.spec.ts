@@ -92,17 +92,23 @@ test.describe("Customise reference at 1440px", () => {
     const slot = (await page.locator("[data-editor-map-slot]").boundingBox())!
     const panel = (await page.locator("[data-editor-discovery-panel]").boundingBox())!
     expect(panel.height).toBeLessThanOrEqual(slot.height * 0.5 + 1)
-    // At least one result pin is in the open part of the map, under the panel.
-    const below = await page.locator(PINS).evaluateAll(
-      (pins, [bottom, end]) =>
-        pins.filter((pin) => {
-          const box = pin.getBoundingClientRect()
-          const y = box.y + box.height / 2
-          return y > bottom && y < end
-        }).length,
-      [panel.y + panel.height, slot.y + slot.height] as const
-    )
-    expect(below).toBeGreaterThan(0)
+    // At least one result pin is in the open part of the map, under the panel. The pins
+    // land a moment after the map settles, so poll rather than count once.
+    await expect
+      .poll(
+        () =>
+          page.locator(PINS).evaluateAll(
+            (pins, [bottom, end]) =>
+              pins.filter((pin) => {
+                const box = pin.getBoundingClientRect()
+                const y = box.y + box.height / 2
+                return y > bottom && y < end
+              }).length,
+            [panel.y + panel.height, slot.y + slot.height] as const
+          ),
+        { timeout: 15_000 }
+      )
+      .toBeGreaterThan(0)
   })
 
   test("panning shows more docks with no search", async ({ page }) => {

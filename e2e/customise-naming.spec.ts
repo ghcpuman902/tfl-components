@@ -54,6 +54,22 @@ for (const width of [390, 1440]) {
     checkNames(results)
     expectConsistentOxfordNames(results)
     expect(results).toEqual(nearby)
+    for (const [index, { id }] of stops.entries()) {
+      const row = page.locator(`[data-search-results=contained] [data-search-id="${id}"] [data-search-row-name]`).first()
+      const label = page.locator(`[data-customise-editor-map] [data-map-label-id="${id}"]`).first()
+      await expect(label).toHaveCount(1, { timeout: 30_000 })
+      await expect.poll(async () => {
+        const rowText = await row.innerText()
+        let mapText = await label.getAttribute("data-map-label-text")
+        if (!mapText && index > 0) {
+          const other = stops[index === 1 ? 2 : 1]
+          mapText = await page.locator(`[data-customise-editor-map] [data-map-label-id="${other.id}"]`).first().getAttribute("data-map-label-text")
+        }
+        if (!mapText || !/\b(?:Stn|Station)\b/.test(mapText)) return false
+        return /\bStn\b/.test(rowText) === /\bStn\b/.test(mapText)
+          && /\bStation\b/.test(rowText) === /\bStation\b/.test(mapText)
+      }, { timeout: 30_000 }).toBe(true)
+    }
 
     await page.goto(`/board/view${hash}`)
     const cards = await Promise.all(stops.map(({ id }) =>

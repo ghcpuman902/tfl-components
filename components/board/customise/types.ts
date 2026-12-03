@@ -31,6 +31,7 @@ export type CustomiseController = {
   lineGroups: readonly BoardStationLineGroup[] | undefined
   railLines: readonly string[]
   pickStation: (stopId: string) => void
+  pickStations: (stopIds: readonly string[]) => void
   /** Stations after the first (`a.more`), in board order. */
   moreStopIds: readonly string[]
   /** Several stations: add one, or remove one (the next becomes first). */

@@ -828,6 +828,27 @@ export const BoardStagedBuilder = ({
           boardStopId: boardDraft.stopId,
           moreStopIds: draft.moreStopIds,
           toggleStation,
+          pickStations: (stops) => {
+            const linesOf = (id: string) =>
+              (lookupBoardStationLines(stationLines, id) ?? []).map((line) => line.lineId)
+            const nameOf = (id: string) =>
+              stations.find((station) => station.id === id || station.aliasIds.includes(id))?.name ?? null
+            updateDraft((current) => {
+              let next = current.stopId || current.continueWithoutStop
+                ? current
+                : { ...current, stopId: EXAMPLE_STOP.id, stopName: current.stopName ?? EXAMPLE_STOP.name }
+              for (const stop of stops) {
+                if (boardStationIds(next).includes(stop)) continue
+                next = draftWithStationToggled(next, stop, linesOf, nameOf) ?? startIfNeeded(
+                  draftForStationPick(next, {
+                    stopId: stop, stopName: nameOf(stop), lineIds: linesOf(stop),
+                    extraStatusLineIds: extraStatusLineIdsForServing(linesOf(stop)), keepStatusOrder: true,
+                  })
+                )
+              }
+              return next
+            })
+          },
           placeStation,
           pickStation: (stop) => {
             setStatusUndo(null)

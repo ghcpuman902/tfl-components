@@ -86,10 +86,12 @@ const sameRoute = (
 const StopBody = ({
   stop,
   allRoutes,
+  searchId,
 }: {
   stop: BusStopInfo | undefined
   /** The preview shows every route; a row fits what it can. */
   allRoutes?: boolean
+  searchId?: string
 }) => {
   const routes = dayRoutes(stop?.routes ?? [])
   // Nothing known yet: square bars of the final row's size, so Height and the lists never jump.
@@ -106,6 +108,7 @@ const StopBody = ({
   return (
     <SearchRowBody
       name={busStopDisplayName(stop.name)}
+      searchId={searchId}
       letter={stop.letter}
       nameFirst={!allRoutes}
       detail={stop.context}
@@ -198,7 +201,7 @@ const StopRow = memo(
             onToggle && "cursor-pointer"
           )}
         >
-          <StopBody stop={stop} />
+          <StopBody stop={stop} searchId={action === "toggle" ? id : undefined} />
           {onToggle ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen} /></span> : null}
         </Body>
         {onRemove ? (
@@ -618,6 +621,18 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           routes: hit.routes,
         })
         api.setBusStops([...ids, hit.id])
+      }}
+      onSelectRange={(hits) => {
+        const added = new Set(ids)
+        for (const hit of hits) {
+          if (hit.kind !== "bus" || added.has(hit.id)) continue
+          seedBusStop({
+            id: hit.id, name: hit.name, letter: hit.stopLetter,
+            context: hit.towards ? `towards ${hit.towards}` : undefined, routes: hit.routes,
+          })
+          added.add(hit.id)
+        }
+        if (added.size > ids.length) api.setBusStops([...added])
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

@@ -1,6 +1,6 @@
 "use client"
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { PlusIcon, XIcon } from "lucide-react"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
@@ -16,6 +16,8 @@ import {
 import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { distanceMeters } from "@/lib/tfl/geo"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+import { applyStationAbbreviations } from "@/lib/tfl/station-abbreviations"
+import { getSearchNames, getServerSearchNames, subscribeSearchNames } from "@/components/board/customise/search-name-store"
 
 type Bounds = { west: number; east: number; south: number; north: number }
 
@@ -165,13 +167,18 @@ export const CustomiseEditorMap = ({
   // In the two-column modal the map fills the right half at full height,
   // under the search panel; the pin card stays below that panel.
   const repeatedKey = [...repeatedLabelIds(props.points)].join(",")
+  const searchNames = useSyncExternalStore(subscribeSearchNames, getSearchNames, getServerSearchNames)
   // Stable while the repeats are the same, so the map does not rebuild its pins.
   const pointLabel = useMemo(() => {
-    if (!repeatedKey) return tidyPointLabel
+    if (!repeatedKey && searchNames.size === 0) return tidyPointLabel
     const repeated = new Set(repeatedKey.split(","))
-    return (point: ExplorerPoint) =>
-      repeated.has(point.id) ? "" : shortStationName(point.name)
-  }, [repeatedKey])
+    return (point: ExplorerPoint) => {
+      if (repeated.has(point.id)) return ""
+      const name = shortStationName(point.name)
+      const tier = searchNames.get(point.id)
+      return tier ? applyStationAbbreviations(name, tier) : name
+    }
+  }, [repeatedKey, searchNames])
   const slot = useEditorMapSlot()
   const height = slot
     ? "h-full min-h-0"
@@ -198,6 +205,9 @@ export const CustomiseEditorMap = ({
         "relative w-full overflow-hidden rounded-none [&>div]:rounded-none"
       )}
     >
+      {props.points.map((point) => (
+        <span key={point.id} hidden data-map-label-id={point.id} data-map-label-text={pointLabel(point)} />
+      ))}
       <ExplorerPointMapLazy
         cooperativeGestures={false}
         followSelected={false}

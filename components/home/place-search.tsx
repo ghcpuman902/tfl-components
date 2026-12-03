@@ -4,6 +4,7 @@ import { riverPierDirection } from "@/lib/tfl/river-pier-directions"
 
 import {
   useEffect,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -94,6 +95,9 @@ import {
 } from "@/lib/tfl/stop-index"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
+import { setSearchName } from "@/components/board/customise/search-name-store"
+import { applyStationAbbreviations } from "@/lib/tfl/station-abbreviations"
+import type { StationLabelFormatResult } from "@/lib/tfl/station-typography"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
@@ -225,8 +229,21 @@ const widestLine = (el: HTMLElement) => {
  * letter follows the name even when it wraps. Visual only; the option's
  * aria-label has the full name.
  */
-const ListName = ({ name, nameFirst }: { name: string; nameFirst: boolean }) => {
+const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: boolean; searchId?: string }) => {
   const { ref, room } = useNameRoom(nameFirst)
+  const owner = useRef(Symbol())
+  const onFormat = useCallback((result: StationLabelFormatResult) => {
+    if (!searchId || !result.abbreviated) {
+      setSearchName(owner.current)
+      return
+    }
+    const tier = result.displayName === applyStationAbbreviations(name, 1) ? 1 : 2
+    setSearchName(owner.current, { id: searchId, tier })
+  }, [name, searchId])
+  useEffect(() => {
+    const key = owner.current
+    return () => setSearchName(key)
+  }, [searchId])
   // Width set on the DOM node, not in state: cleared, then the painted lines measured.
   useLayoutEffect(() => {
     const slot = ref.current
@@ -249,23 +266,25 @@ const ListName = ({ name, nameFirst }: { name: string; nameFirst: boolean }) => 
         allowAbbreviation
         allowScaleDown={false}
         nowrap={false}
+        onFormat={onFormat}
       />
     </span>
   )
 }
 
 
-export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false }: {
+export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false, searchId }: {
   name: string
   letter?: string
   detail?: string
   marks?: ReactNode
   nameFirst?: boolean
+  searchId?: string
 }) => (
   <span className="flex min-w-0 flex-1 flex-col self-center">
     <span className="flex min-w-0 items-start gap-3" data-search-row-top>
       <span className={cn("flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug", nameFirst && "max-w-[calc(100%-4.5rem-0.75rem)]")}>
-        <ListName name={name} nameFirst={nameFirst} />
+        <ListName name={name} nameFirst={nameFirst} searchId={searchId} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
       {marks ? <span className={cn("flex min-w-8 flex-1 justify-end [&>span]:max-w-full", nameFirst && "min-w-[4.5rem]")}>{marks}</span> : null}
@@ -477,6 +496,7 @@ export type PlaceSearchProps = {
   /** Replay only: holds TfL's answer back so the index rows can be seen before the merge. */
   searchDelayMs?: number
   onSelect: (hit: PlaceHit) => void
+  onSelectRange?: (hits: PlaceHit[]) => void
   /**
    * A Board editor's search: one kind of place, and with an empty field the
    * nearest ones to `anchor`. Left out, the search is the homepage's.
@@ -529,6 +549,7 @@ export const PlaceSearch = ({
   replay,
   searchDelayMs,
   onSelect,
+  onSelectRange,
   mode,
   placeholder = "Station, stop or postcode",
   chosenIds,
@@ -549,6 +570,7 @@ export const PlaceSearch = ({
   const fieldRef = useRef<HTMLDivElement>(null)
   const [keyboardPx, setKeyboardPx] = useState(0)
   const resultsRef = useRef<HTMLDivElement>(null)
+  const rangeAnchor = useRef<{ id: string; results: string } | null>(null)
   const resizeRef = useRef<{ startY: number; startHeight: number; max: number } | null>(null)
   const [resultsHeight, setResultsHeight] = useState<number | null>(null)
   const [resultsMax, setResultsMax] = useState(84)
@@ -992,7 +1014,10 @@ export const PlaceSearch = ({
 
   const choose = (row: StopRow) => {
     const hit = placeHitOfRow(row, stations, hubStationIds)
-    close()
+    // Desktop keeps the results after a pick so a Shift-click can add the range from it;
+    // a phone closes the search as before.
+    const keepOpen = contained && onSelectRange && window.matchMedia("(min-width: 640px) and (hover: hover)").matches
+    if (!keepOpen) close()
     onSelect(hit)
   }
 
@@ -1007,13 +1032,28 @@ export const PlaceSearch = ({
       dock,
     })
   for (const item of items) pushRow(item.row)
+  const rangeResults = JSON.stringify([state.query, entries.map((entry) => entry.option.id)])
+  useEffect(() => { rangeAnchor.current = null }, [rangeResults])
   const options = entries.map((entry) => entry.option)
   const active = activeId ? options.findIndex((option) => option.id === activeId) : -1
   const chooseDock = (dock: ExplorerPoint) => {
     close()
     onSelectDock?.(dock)
   }
-  const activate = (entry: Entry | undefined) => {
+  const activate = (entry: Entry | undefined, shift = false) => {
+    if (entry?.row && onSelectRange) {
+      const results = rangeResults
+      const anchor = rangeAnchor.current?.results === results ? rangeAnchor.current.id : null
+      const start = entries.findIndex((item) => item.option.id === anchor)
+      const end = entries.indexOf(entry)
+      if (shift && start >= 0 && end >= 0) {
+        const hits = entries.slice(Math.min(start, end), Math.max(start, end) + 1)
+          .flatMap((item) => item.row ? [placeHitOfRow(item.row, stations, hubStationIds)] : [])
+        onSelectRange(hits)
+        return
+      }
+      rangeAnchor.current = { id: entry.option.id, results }
+    }
     if (entry?.row) choose(entry.row)
     else if (entry?.dock) chooseDock(entry.dock)
   }
@@ -1125,6 +1165,7 @@ export const PlaceSearch = ({
       <>
         <SearchRowBody
           name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
+          searchId={contained && marked ? row.id : undefined}
           letter={row.kind === "bus" ? row.letter : undefined}
           nameFirst={row.kind === "bus"}
           detail={detail}
@@ -1220,6 +1261,7 @@ export const PlaceSearch = ({
                 }}
                 onChange={(event) => {
                   setActiveId(null)
+                  rangeAnchor.current = null
                   searchRef.current?.type(event.target.value)
                 }}
                 onKeyDown={(event) => {
@@ -1386,7 +1428,7 @@ export const PlaceSearch = ({
                   onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(head)
+                    activate(head, event.shiftKey)
                   }}
                 >
                   {head ? entryBody(head) : null}
@@ -1411,7 +1453,7 @@ export const PlaceSearch = ({
                         onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(entry)
+                    activate(entry, event.shiftKey)
                   }}
                       >
                         {entryBody(entry)}

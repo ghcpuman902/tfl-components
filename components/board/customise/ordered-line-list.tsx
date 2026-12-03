@@ -99,6 +99,7 @@ export const OrderedLineList = ({
           return (
             <li
               key={id}
+              data-search-id={id}
               ref={row(id)}
               {...press(id)}
               className={cn(

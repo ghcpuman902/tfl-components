@@ -22,19 +22,43 @@ const search = async (page: Page, query: string) => {
 test.describe("Customise desktop behaviours", () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
-  // Not built: nothing in the app handles Shift-click on a result (rg shiftKey finds no handler).
-  test.fixme("Shift-click selects every station in the result range", async ({ page }) => {
+  test("Shift-click selects every station in the result range", async ({ page }) => {
     await openPart(page, /^(Edit )?Trains$/)
+    const configured = page.locator(`${sheet} section[aria-labelledby="customise-rail-stations"] li[data-search-id]`)
+    const before = await configured.evaluateAll((items) => items.map((item) => item.getAttribute("data-search-id")))
     const rows = await search(page, "Street")
     await expect(rows.nth(3)).toBeVisible({ timeout: 30_000 })
     const ids = await rows.evaluateAll((elements) => elements.slice(0, 4).map((row) => row.getAttribute("data-search-id")))
     expect(ids.every(Boolean)).toBe(true)
-    for (let index = 0; index < 4; index++) await expect(rows.nth(index).locator("[data-add-mark]")).toBeVisible()
+    await expect(rows.nth(0).locator("[data-add-mark]")).toBeVisible()
+    const historyBefore = await page.evaluate(() => history.length)
+    await rows.nth(0).click()
+    const historyAfterPlain = await page.evaluate(() => history.length)
+    await rows.nth(3).click({ modifiers: ["Shift"] })
+    for (const id of ids) {
+      await expect(page.locator(`${sheet} [data-search-results=contained] [role=option][data-search-id="${id}"] [data-chosen-mark]`)).toBeVisible()
+    }
+    await expect.poll(() => configured.evaluateAll((items) => items.map((item) => item.getAttribute("data-search-id")))).toEqual([...new Set([...before, ...ids])])
+    // Editor changes replace the current history state; opening the editor is the Back step.
+    expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(historyBefore + (historyAfterPlain - historyBefore) + 1)
+  })
+
+  test("Shift-click keeps an already chosen bus stop in the range", async ({ page }) => {
+    await openPart(page, /^(Edit )?Buses$/)
+    const configured = page.locator(`${sheet} section[aria-labelledby="customise-bus-stops"] li[data-search-id]`)
+    const rows = await search(page, "Street")
+    await expect(rows.nth(3)).toBeVisible({ timeout: 30_000 })
+    const ids = await rows.evaluateAll((elements) => elements.slice(0, 4).map((row) => row.getAttribute("data-search-id")))
+    expect(ids.every(Boolean)).toBe(true)
+    if (await rows.nth(1).locator("[data-add-mark]").count()) await rows.nth(1).click()
+    await expect(rows.nth(0).locator("[data-add-mark]")).toBeVisible()
+    const before = await configured.evaluateAll((items) => items.map((item) => item.getAttribute("data-search-id")))
     await rows.nth(0).click()
     await rows.nth(3).click({ modifiers: ["Shift"] })
     for (const id of ids) {
-      await expect(page.locator(`${sheet} [data-search-results=contained] [data-search-id="${id}"] [data-chosen-mark]`)).toBeVisible()
+      await expect(page.locator(`${sheet} [data-search-results=contained] [role=option][data-search-id="${id}"] [data-chosen-mark]`)).toBeVisible()
     }
+    await expect.poll(() => configured.evaluateAll((items) => items.map((item) => item.getAttribute("data-search-id")))).toEqual([...new Set([...before, ...ids])])
   })
 
   test("Reset to nearest restores the original bus stops", async ({ page }) => {
@@ -93,6 +117,8 @@ test.describe("Customise desktop behaviours", () => {
   })
 
   test("panning docks loads a bounded number of actions and caches the return", async ({ page }, testInfo) => {
+    // Three pans each wait for the network to settle, and a loaded run needs the time.
+    test.setTimeout(90_000)
     await openPart(page, /^(Edit )?Cycle hire$/)
     const editorMap = page.locator(map)
     await expect(editorMap).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })

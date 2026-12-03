@@ -78,6 +78,7 @@ export const EditorSearch = ({
   placeholder,
   chosenIds,
   onSelect = () => undefined,
+  onSelectRange,
   onSelectDock,
   restingValue,
   onLocate,
@@ -91,6 +92,7 @@ export const EditorSearch = ({
   placeholder: string
   chosenIds?: readonly string[]
   onSelect?: (hit: PlaceHit) => void
+  onSelectRange?: (hits: PlaceHit[]) => void
   onSelectDock?: (dock: ExplorerPoint) => void
   restingValue?: string
   onLocate?: (at: { lat: number; lon: number }) => void
@@ -115,6 +117,7 @@ export const EditorSearch = ({
     placeholder={placeholder}
     chosenIds={chosenIds}
     onSelect={onSelect}
+    onSelectRange={onSelectRange}
     onSelectDock={onSelectDock}
     restingValue={restingValue}
     onLocate={onLocate}
