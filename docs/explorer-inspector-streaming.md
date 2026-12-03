@@ -2,7 +2,7 @@
 
 Selection in `/docs/explorer` must **paint identity immediately** from data already on the client (cached directory, search hit, featured seed). Route sequences, arrivals, status, and occupancy that need a server round-trip **stream in** behind a close `<Suspense>` via `use(promise)`.
 
-Hierarchy is the path (`/docs/explorer/lines/tube-rail/victoria/outbound`). `view` and `q` stay as query chrome (`history.pushState`, no RSC). Kind / domain / id / dir use `router.push` so `"use cache"` details can fill on demand.
+Hierarchy is the path (`/docs/explorer/lines/tube-rail/victoria/outbound`). `view` and `q` stay as query chrome (`history.pushState`, no RSC). Kind and domain tabs use `router.push`. Tube & rail selection and direction use shallow `pushState` and load details through validated server actions; other domains retain their existing navigation.
 
 This is a Cache Components pattern: the list + Identity are the static/cached shell; Preview / Relationships / Normalised that depend on `id` (and `dir`) are dynamic slots.
 
@@ -15,7 +15,7 @@ This is a Cache Components pattern: the list + Identity are the static/cached sh
 | Inspector **Preview / Relationships** that need TfL | `"use cache"` helper, passed as a **Promise** | After `use()` resolves |
 | Live refresh | Visitor key, browser → TfL | After identity, never blocks it |
 
-`router.push` updates the shareable URL **after** local selection. Do not `await` per-entity fetches in the page before returning the panel.
+Navigation updates the shareable URL **after** local selection. Do not `await` per-entity fetches in the page before returning the panel.
 
 ## Server page
 
@@ -42,7 +42,7 @@ The helper that produces the promise is `"use cache"` (see `getExplorerLineDetai
 
 ## Client inspector
 
-1. Optimistic selection (`useOptimisticLine` / `useOptimisticPoint`) sets the selected entity **before** `router.push`.
+1. Optimistic selection (`useOptimisticLine` / `useOptimisticPoint`) sets the selected entity **before** navigation.
 2. Identity always reads that local selection.
 3. If `detailsPending` (local id/dir ≠ URL) **or** the promise is for a different entity, show the details skeleton / identity-only inspector — do not `use()` a stale promise (that would suspend the new identity on the previous fetch).
 4. Otherwise `<Suspense fallback={skeleton}>` + `use(detailsPromise)`. Ignore payloads whose `lineId` / `stopPointId` does not match the current entity.
@@ -75,7 +75,7 @@ const selected = firstOrMatching(lines, state.id);
 ```tsx
 // ✅ Local selection first; stream details; skip stale promises
 setOptimisticId(lineId);
-router.push(href);
+pushExplorerHref(href); // Tube & rail
 // detailsPending → skeleton; when URL matches, use(detailsPromise)
 ```
 
@@ -88,5 +88,5 @@ router.push(href);
 | Seed arrivals promise | `getExplorerCachedArrivals` |
 | Line inspector | `components/explorer/entity-inspector/line-inspector.tsx` |
 | Point inspector | `PointInspectorDeferred` in `point-inspector.tsx` |
-| Page wiring | `app/docs/explorer/[[...segments]]/page.tsx` |
+| Page wiring | `app/docs/explorer/[[...segments]]/page.tsx`; Tube & rail panels use server-action promises for shallow selections |
 | Explorer chrome | `app/docs/explorer/layout.tsx` |

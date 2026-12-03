@@ -11,6 +11,7 @@ import {
   InspectorSection,
 } from "@/components/explorer/entity-inspector/entity-inspector"
 import { KeyPrompt } from "@/components/explorer/entity-inspector/point-inspector"
+import { pushExplorerHref } from "@/components/explorer/use-explorer-chrome"
 import { OverflowRevealText } from "@/components/explorer/overflow-reveal-text"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { TubeStatusBoard } from "@/components/tfl/status/tube-status-board"
@@ -40,6 +41,7 @@ type LineInspectorProps = {
   detailsPromise?: Promise<ExplorerLineDetailsPayload> | null
   detailsPending?: boolean
   onDirectionChange?: (direction: ExplorerDirection) => void
+  shallowDirection?: boolean
 }
 
 const LineDirectionToggle = ({
@@ -47,11 +49,13 @@ const LineDirectionToggle = ({
   direction,
   domain,
   onDirectionChange,
+  shallowDirection,
 }: {
   lineId: string
   direction: ExplorerDirection
   domain: LineInspectorDomain
   onDirectionChange?: (direction: ExplorerDirection) => void
+  shallowDirection?: boolean
 }) => {
   const inboundHref = buildExplorerHref({
     kind: "lines",
@@ -73,7 +77,20 @@ const LineDirectionToggle = ({
         <Link
           href={inboundHref}
           scroll={false}
-          onClick={() => onDirectionChange?.("inbound")}
+          onClick={(event) => {
+            if (
+              shallowDirection &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey &&
+              event.button === 0
+            ) {
+              event.preventDefault()
+              pushExplorerHref(inboundHref + window.location.search)
+            }
+            onDirectionChange?.("inbound")
+          }}
           className={cn(
             "underline-offset-4 hover:underline",
             direction === "inbound" && "font-semibold"
@@ -85,7 +102,20 @@ const LineDirectionToggle = ({
         <Link
           href={outboundHref}
           scroll={false}
-          onClick={() => onDirectionChange?.("outbound")}
+          onClick={(event) => {
+            if (
+              shallowDirection &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey &&
+              event.button === 0
+            ) {
+              event.preventDefault()
+              pushExplorerHref(outboundHref + window.location.search)
+            }
+            onDirectionChange?.("outbound")
+          }}
           className={cn(
             "underline-offset-4 hover:underline",
             direction === "outbound" && "font-semibold"
@@ -470,6 +500,7 @@ export const LineInspector = ({
   detailsPromise,
   detailsPending = false,
   onDirectionChange,
+  shallowDirection,
 }: LineInspectorProps) => {
   const directionToggle = (
     <LineDirectionToggle
@@ -477,6 +508,7 @@ export const LineInspector = ({
       direction={direction}
       domain={domain}
       onDirectionChange={onDirectionChange}
+      shallowDirection={shallowDirection}
     />
   )
 

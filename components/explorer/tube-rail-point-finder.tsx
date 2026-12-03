@@ -74,6 +74,7 @@ export const TubeRailPointFinder = ({
 
   return (
     <TfLPointPicker
+      scrollToSelection={false}
       points={points}
       selectedId={selectedId}
       onSelect={onSelect}

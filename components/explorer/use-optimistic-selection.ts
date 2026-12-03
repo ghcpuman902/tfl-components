@@ -53,10 +53,12 @@ export const useOptimisticLine = (
 
   const handleSelectLine = (lineId: string) => {
     setOptimisticId(lineId)
-    router.push(
-      buildExplorerHref({ id: lineId, dir: direction, q: undefined }, state),
-      { scroll: false }
+    const href = buildExplorerHref(
+      { id: lineId, dir: direction, q: undefined },
+      state
     )
+    if (state.domain === "tube-rail") pushExplorerHref(href)
+    else router.push(href, { scroll: false })
   }
 
   const handleDirectionChange = (nextDir: ExplorerDirection) => {
@@ -94,7 +96,9 @@ export const useOptimisticPoint = (
 
   if (state.id !== seenUrlId) {
     setSeenUrlId(state.id)
-    const match = findPointById(points, state.id)
+    const match = state.id
+      ? findPointById(points, state.id)
+      : resolveFromList(points)
     if (match && selected?.id !== match.id) {
       setSelected(match)
     }
@@ -112,7 +116,7 @@ export const useOptimisticPoint = (
       state
     )
     const inSeed = points.some((item) => pointMatchesId(item, point.id))
-    if (inSeed) {
+    if (inSeed && state.domain !== "tube-rail") {
       router.push(href, { scroll: false })
       return
     }
