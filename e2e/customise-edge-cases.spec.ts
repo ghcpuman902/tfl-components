@@ -406,3 +406,70 @@ test.describe("Twin names and double-clicks", () => {
     await expect(removes).toHaveCount(2)
   })
 })
+
+test.describe("Phone: the Add stops map pans with one finger", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test("a one-finger drag moves the map, with no two-finger hint", async ({
+    page,
+  }) => {
+    await page.goto("/board")
+    const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
+    await expect(async () => {
+      if (!(await editor.isVisible())) {
+        await page
+          .getByRole("button", { name: "Customise", exact: true })
+          .click()
+      }
+      await expect(editor).toBeVisible({ timeout: 3_000 })
+    }).toPass({ timeout: 30_000 })
+    await editor.click()
+    await page.getByRole("button", { name: "Add stops", exact: true }).click()
+    const map = page.locator(
+      '[data-editor-sheet="add"] [data-customise-editor-map]'
+    )
+    await expect(map).toHaveAttribute("data-map-center", /\d/, {
+      timeout: 60_000,
+    })
+    // Let the opening fit settle before the drag.
+    let settled = ""
+    await expect(async () => {
+      const now = (await map.getAttribute("data-map-center")) ?? ""
+      const same = now === settled
+      settled = now
+      expect(same).toBe(true)
+    }).toPass({ timeout: 20_000, intervals: [700] })
+    const box = await map.boundingBox()
+    if (!box) throw new Error("no map box")
+    const cdp = await page.context().newCDPSession(page)
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const touch = (
+      type: "touchStart" | "touchMove" | "touchEnd",
+      dx: number,
+      dy: number
+    ) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints:
+          type === "touchEnd" ? [] : [{ x: x + dx, y: y + dy, id: 1 }],
+      })
+    // Under a loaded machine a fast drag can land before the map listens: drag again until it moves.
+    await expect(async () => {
+      await touch("touchStart", 0, 0)
+      for (let step = 1; step <= 12; step++) {
+        await touch("touchMove", -step * 8, step * 4)
+        await page.waitForTimeout(16)
+      }
+      await touch("touchEnd", 0, 0)
+      await expect(map).not.toHaveAttribute("data-map-center", settled, {
+        timeout: 2_000,
+      })
+    }).toPass({ timeout: 20_000 })
+    await expect(page.getByText(/two fingers/i)).toHaveCount(0)
+  })
+})

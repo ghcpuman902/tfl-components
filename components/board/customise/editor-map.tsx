@@ -158,6 +158,8 @@ export const CustomiseEditorMap = ({
   const map = (
     <div
       data-customise-editor-map
+      // One finger pans the map; the phone sheet must not take the drag as a swipe to close.
+      data-base-ui-swipe-ignore
       data-map-center={center}
       data-map-zoom={zoomText}
       data-map-bounds={
