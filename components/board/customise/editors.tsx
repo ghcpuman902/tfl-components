@@ -382,7 +382,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
         </p>
       ) : (
         <p data-cycle-empty className="text-sm text-pretty text-muted-foreground">
-          No dock yet. Search above, or use the + beside a dock, to add one.
+          No docks yet. Search, or tap a dock on the map to add it.
         </p>
       )}
       {panelShown(api.layout, "cycle") ? (

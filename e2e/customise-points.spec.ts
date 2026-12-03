@@ -66,13 +66,13 @@ test.describe("Customise desktop points", () => {
     expect(style.gutter).toContain("stable")
     await results.evaluate((element) => { element.scrollTop = element.scrollHeight / 2 })
     const clipping = await results.evaluate((scroller) => {
-      const searchArea = scroller.previousElementSibling
+      const searchArea = scroller.previousElementSibling?.previousElementSibling
       if (!searchArea) return null
       const border = searchArea.getBoundingClientRect()
       const list = scroller.getBoundingClientRect()
       const x = list.left + list.width / 2
       const above = document.elementFromPoint(x, border.bottom - 1)
-      const below = document.elementFromPoint(x, border.bottom + 1)
+      const below = document.elementFromPoint(x, list.top + 1)
       const firstVisible = [...scroller.querySelectorAll('[role="option"]')]
         .map((row) => row.getBoundingClientRect())
         .find((box) => box.bottom > list.top && box.top < list.bottom)
@@ -92,6 +92,41 @@ test.describe("Customise desktop points", () => {
     expect(clipping.paintedTop).not.toBeNull()
     if (clipping.paintedTop === null) return
     expect(clipping.paintedTop).toBeGreaterThanOrEqual(clipping.borderBottom - 1)
+  })
+
+  test("Cycle search rows have matching minimum heights", async ({ page }) => {
+    await openPart(page, /^(Edit )?Cycle hire$/)
+    const results = await search(page, "Street")
+    const rows = results.locator('[role="option"]')
+    await expect(rows.nth(1)).toBeVisible({ timeout: 30_000 })
+    const heights = await rows.evaluateAll((elements) => elements.slice(0, 2).map((element) => parseFloat(getComputedStyle(element).minHeight)))
+    expect(Math.abs(heights[0]! - heights[1]!)).toBeLessThanOrEqual(1)
+  })
+
+  test("results height handle", async ({ page }) => {
+    await openPart(page, /^(Edit )?Buses$/)
+    const results = await search(page, "Street")
+    const handle = page.getByRole("separator", { name: "Resize results" })
+    await expect(handle).toBeVisible()
+    const initial = (await results.boundingBox())!.height
+    const grip = (await handle.boundingBox())!
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + grip.width / 2, grip.y - 1000)
+    await page.mouse.up()
+    const smaller = (await results.boundingBox())!.height
+    expect(smaller).toBeLessThan(initial)
+    expect(smaller).toBeGreaterThanOrEqual(84)
+    const moved = (await handle.boundingBox())!
+    await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(moved.x + moved.width / 2, moved.y + 1000)
+    await page.mouse.up()
+    expect((await results.boundingBox())!.height).toBeLessThanOrEqual(initial + 1)
+    await handle.focus()
+    const before = (await results.boundingBox())!.height
+    await page.keyboard.press("ArrowUp")
+    expect((await results.boundingBox())!.height).toBeLessThan(before)
   })
 
   test("route names align across single and double digit numbers", async ({ page }) => {

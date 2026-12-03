@@ -124,16 +124,16 @@ test.describe("Customise on a cold first load", () => {
     await expect(config.locator("[data-dock-skeleton]")).toHaveCount(0)
   })
 
-  test("Cycle hire: a delayed nearby fill shows a placeholder, not 'No dock yet'", async ({ page }) => {
+  test("Cycle hire: a delayed nearby fill shows a placeholder, not 'No docks yet'", async ({ page }) => {
     const hold = await holdBoardActions(page)
     await coldOpen(page, "Cycle hire", DRAFT_NEARBY)
     const config = page.locator(CONFIG)
     await expect(config.locator("[data-saved-loading]")).toBeVisible({ timeout: 8_000 })
-    await expect(config).not.toContainText("No dock yet")
+    await expect(config).not.toContainText("No docks yet")
     expect(await page.evaluate(() => sessionStorage.getItem("sawEmpty"))).toBeNull()
     hold.release()
     await expect(config.locator("[data-saved-loading]")).toHaveCount(0, { timeout: 20_000 })
-    await expect(config).not.toContainText("No dock yet")
+    await expect(config).not.toContainText("No docks yet")
   })
 
   test("River boats: a delayed nearby fill shows a placeholder, not 'No pier yet'", async ({ page }) => {

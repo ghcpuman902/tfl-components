@@ -548,6 +548,10 @@ export const PlaceSearch = ({
   const [openTop, setOpenTop] = useState(0)
   const fieldRef = useRef<HTMLDivElement>(null)
   const [keyboardPx, setKeyboardPx] = useState(0)
+  const resultsRef = useRef<HTMLDivElement>(null)
+  const resizeRef = useRef<{ startY: number; startHeight: number; max: number } | null>(null)
+  const [resultsHeight, setResultsHeight] = useState<number | null>(null)
+  const [resultsMax, setResultsMax] = useState(84)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<{ query: string; all: boolean }>({
     query: "",
@@ -578,6 +582,14 @@ export const PlaceSearch = ({
   const [storedMapPoints, setStoredMapPoints] = useState<ExplorerPoint[]>([])
   const searchRef = useRef<LiveSearch | null>(null)
   const typed = state.query.trim() !== ""
+  useLayoutEffect(() => {
+    if (!contained || !typed || !resultsRef.current) return
+    const height = resultsRef.current.getBoundingClientRect().height
+    setResultsMax(Math.max(84, height))
+  }, [contained, typed])
+  const resizeResults = (height: number, max: number) => {
+    setResultsHeight(Math.min(max, Math.max(84, height)))
+  }
   const range = typed ? (pinnedRange ?? frame) : frame
   const latest = useRef({ range, anchor, replay, searchDelayMs, mode, stations })
   useEffect(() => {
@@ -1321,16 +1333,52 @@ export const PlaceSearch = ({
                 />
               </div>
               )}
+              {contained ? (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize results"
+                  aria-valuemin={84}
+                  aria-valuemax={Math.round(resultsMax)}
+                  aria-valuenow={Math.round(resultsHeight ?? resultsMax)}
+                  tabIndex={0}
+                  className="group hidden h-3 shrink-0 cursor-row-resize touch-none items-center justify-center sm:flex"
+                  onPointerDown={(event) => {
+                    const height = resultsRef.current?.getBoundingClientRect().height ?? resultsMax
+                    const max = resultsHeight === null ? Math.max(84, height) : resultsMax
+                    setResultsMax(max)
+                    resizeRef.current = { startY: event.clientY, startHeight: height, max }
+                    event.currentTarget.setPointerCapture(event.pointerId)
+                  }}
+                  onPointerMove={(event) => {
+                    const drag = resizeRef.current
+                    if (drag) resizeResults(drag.startHeight + event.clientY - drag.startY, drag.max)
+                  }}
+                  onPointerUp={() => { resizeRef.current = null }}
+                  onPointerCancel={() => { resizeRef.current = null }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+                    event.preventDefault()
+                    const height = resultsHeight ?? resultsRef.current?.getBoundingClientRect().height ?? resultsMax
+                    resizeResults(height + (event.key === "ArrowUp" ? -24 : 24), resultsMax)
+                  }}
+                >
+                  <span className="h-1 w-8 rounded-full bg-border group-hover:bg-muted-foreground" />
+                </div>
+              ) : null}
               <div
+                ref={resultsRef}
                 id={listId}
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
                 data-search-results={contained ? "contained" : undefined}
-                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain", SCROLL_GUTTER) : "shrink-0"}
+                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain sm:max-h-(--results-height)", SCROLL_GUTTER) : "shrink-0"}
+                style={contained && resultsHeight !== null ? { "--results-height": `${resultsHeight}px` } as CSSProperties : undefined}
               >
                 <div
                   className={cn(
-                    "flex min-h-16 items-center gap-3 px-4 py-2",
+                    "flex items-center gap-3 px-4 py-2",
+                    mode === "cycle" ? "min-h-14" : "min-h-16",
                     !contained && "sm:px-8",
                     head && "cursor-pointer bg-muted"
                   )}
