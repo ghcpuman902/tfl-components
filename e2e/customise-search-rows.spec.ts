@@ -69,7 +69,26 @@ test("bus route chips leave room for the stop name", async ({ page }) => {
   for (const row of await rows.all()) {
     const top = row.locator("[data-search-row-top]")
     const chips = top.locator(":scope > span:last-child")
-    const widths = await Promise.all([top.boundingBox(), chips.boundingBox()])
-    if (widths[0] && widths[1]) expect(widths[1].width).toBeLessThanOrEqual(widths[0].width * 0.41)
+    const name = top.locator("[data-search-row-name]")
+    const letter = top.locator("[data-search-row-letter]")
+    const [topBox, chipsBox, nameBox, letterBox] = await Promise.all([
+      top.boundingBox(), chips.boundingBox(), name.boundingBox(), letter.boundingBox(),
+    ])
+    expect(topBox).not.toBeNull()
+    expect(chipsBox).not.toBeNull()
+    expect(nameBox).not.toBeNull()
+    if (!topBox || !chipsBox || !nameBox) continue
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(chipsBox.x + 1)
+    if (letterBox) expect(letterBox.x + letterBox.width).toBeLessThanOrEqual(chipsBox.x + 1)
+    const naturalWidth = await name.evaluate((element) => {
+      const clone = element.cloneNode(true) as HTMLElement
+      clone.style.cssText = "position:fixed;width:max-content;max-width:none;visibility:hidden"
+      element.parentElement!.appendChild(clone)
+      const width = clone.getBoundingClientRect().width
+      clone.remove()
+      return width
+    })
+    const available = topBox.width - (letterBox?.width ?? 0) - 44
+    expect(nameBox.width + 2).toBeGreaterThanOrEqual(Math.min(naturalWidth / 2, available))
   }
 })

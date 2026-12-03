@@ -73,7 +73,7 @@ export const RouteChipColumn = ({
         if (!measures) return
         const chips = [...measures.children]
         const gap = parseFloat(getComputedStyle(column).columnGap) || 0
-        const available = row.clientWidth
+        const available = column.clientWidth
         let count = Math.min(routes.length, 6)
         while (count > 0) {
           const widths = chips.slice(0, count).reduce((sum, chip) => sum + chip.getBoundingClientRect().width, 0)
@@ -106,6 +106,7 @@ export const RouteChipColumn = ({
     balance()
     const observer = new ResizeObserver(balance)
     observer.observe(row)
+    if (collapse) observer.observe(column)
     return () => observer.disconnect()
   }, [list, widen, collapse, routes.length])
   return (

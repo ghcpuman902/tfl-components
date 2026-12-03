@@ -26,6 +26,18 @@ const openEditor = async (page: Page, part: string) => {
   ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
 }
 
+/**
+ * The nearby list may abbreviate a dock name ("Little Argyll St, West End") where the
+ * configured list, with more room, shows it whole ("Little Argyll Street, West End").
+ */
+const sameDock = (name: string) =>
+  new RegExp(
+    name
+      .split(/\bSt\b/)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("(?:St|Street)")
+  )
+
 /** Adds the first unchosen dock in the nearby list and returns its name. */
 const addNearestDock = async (page: Page) => {
   const unchosen = page
@@ -43,7 +55,7 @@ const addNearestDock = async (page: Page) => {
   await row.locator("button").first().click()
   await expect(
     page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"]`)
-  ).toContainText(name)
+  ).toContainText(sameDock(name))
   return name
 }
 
@@ -52,7 +64,7 @@ const expectKept = async (page: Page, name: string) => {
   await openEditor(page, "Cycle hire")
   await expect(
     page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"]`)
-  ).toContainText(name)
+  ).toContainText(sameDock(name))
 }
 
 test.describe("editor modal at 1440px", () => {

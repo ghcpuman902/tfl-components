@@ -22,6 +22,8 @@ const checkRow = async (row: Locator) => {
       }),
       rowLeft: rowBox.left,
       rowRight: rowBox.right,
+      areaLeft: areaBox.left,
+      areaRight: areaBox.right,
       action: { left: actionBox.left, right: actionBox.right, top: actionBox.top, bottom: actionBox.bottom },
     }
   })
@@ -30,6 +32,8 @@ const checkRow = async (row: Locator) => {
   for (const chip of geometry.chips) {
     expect(chip.left).toBeGreaterThanOrEqual(geometry.rowLeft - 1)
     expect(chip.right).toBeLessThanOrEqual(geometry.rowRight + 1)
+    expect(chip.left).toBeGreaterThanOrEqual(geometry.areaLeft - 1)
+    expect(chip.right).toBeLessThanOrEqual(geometry.areaRight + 1)
     expect(chip.right <= geometry.action.left || chip.left >= geometry.action.right || chip.bottom <= geometry.action.top || chip.top >= geometry.action.bottom).toBe(true)
   }
   const more = geometry.chips.find((chip) => /^\+\d+$/.test(chip.text.trim()))

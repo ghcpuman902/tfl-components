@@ -99,6 +99,7 @@ import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { ChosenMark } from "@/components/board/customise/chosen-mark"
+import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { cn } from "@/lib/utils"
 import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
@@ -219,8 +220,8 @@ const widestLine = (el: HTMLElement) => {
 
 /**
  * A stop or station name that is never clipped, fitted the way the Board's
- * stop title is (StationNameTitle): abbreviate first on one line, and only when
- * no abbreviation fits let it wrap (`nowrap={false}`). No scale-down, so every
+ * stop title is (StationNameTitle): try the full name on two lines before
+ * abbreviating. No scale-down, so every
  * row keeps one text size. It fits against the room beside the stop letter
  * (useNameRoom), and its slot is only as wide as the name's widest line, so the
  * letter follows the name even when it wraps. Visual only; the option's
@@ -241,12 +242,12 @@ const ListName = ({ name }: { name: string }) => {
     return () => cancelAnimationFrame(frame)
   }, [name, room, ref])
   return (
-    <span ref={ref} data-search-row-name className="min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-search-row-name className="w-max max-w-full min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
         layout="auto"
         maxWidth={room}
-        maxLines={1}
+        maxLines={2}
         allowAbbreviation
         allowScaleDown={false}
         nowrap={false}
@@ -264,11 +265,11 @@ export const SearchRowBody = ({ name, letter, detail, marks }: {
 }) => (
   <span className="flex min-w-0 flex-1 flex-col self-center">
     <span className="flex min-w-0 items-start gap-3" data-search-row-top>
-      <span className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-snug">
+      <span className="flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug">
         <ListName name={name} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
-      {marks ? <span className="flex w-[40%] min-w-0 shrink-0 justify-end [&>span]:max-w-full">{marks}</span> : null}
+      {marks ? <span className="flex min-w-8 flex-1 justify-end [&>span]:max-w-full">{marks}</span> : null}
     </span>
     {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
   </span>
@@ -850,7 +851,20 @@ export const PlaceSearch = ({
         ? inViewMatches
         : state.rows
   // Bus stops no route serves have no arrivals: neither a pin nor a row.
-  const rows = useMemo(() => servedRows(listed), [listed])
+  const served = useMemo(() => servedRows(listed), [listed])
+  const busIds = contained && mode === "bus" && typed
+    ? served.filter((row) => row.kind === "bus").map((row) => row.id)
+    : []
+  const { stops: resolvedBusStops } = useBusStops(busIds)
+  const rows = useMemo(() => {
+    const busNames = new Map(resolvedBusStops.flatMap((stop) =>
+      stop && !stop.unknown && stop.name !== stop.id ? [[stop.id, stop.name] as const] : []
+    ))
+    return served.map((row) => {
+      const name = busNames.get(row.id)
+      return row.kind === "bus" && name ? { ...row, name } : row
+    })
+  }, [served, resolvedBusStops])
   const wideFit =
     open &&
     !mode &&

@@ -120,7 +120,7 @@ const RiverSummary = ({ api }: { api: CustomiseController }) => {
 }
 
 /**
- * Room beside the stop-letter badges, so the name can abbreviate then wrap
+ * Room beside the stop-letter badges, so the name can wrap before abbreviating
  * at full size, the same way search result names do.
  */
 const useNameRoom = () => {
@@ -167,7 +167,7 @@ const BusesStopName = ({ name }: { name: string }) => {
         name={name.replace(/\s+/g, " ")}
         layout="auto"
         maxWidth={room}
-        maxLines={1}
+        maxLines={2}
         allowAbbreviation
         allowScaleDown={false}
         nowrap={false}
@@ -317,7 +317,6 @@ const PartRow = ({
                   {label}
                   {api.layout.solo === kind ? " · only this" : ""}
                 </span>
-                <RowSummary api={api} kind={kind} off={off} />
               </span>
             </button>
             {off ? (
@@ -342,6 +341,9 @@ const PartRow = ({
                 <PanelMenu api={api} kind={kind} takeOff move={move} />
               </>
             )}
+          </div>
+          <div className="ml-6 min-w-0">
+            <RowSummary api={api} kind={kind} off={off} />
           </div>
           {!off && kind === "bus" && api.busStops.length > 0 ? (
             <div className="flex min-w-0">

@@ -1223,7 +1223,7 @@ export const BoardDisplay = ({
             <RiverBusArrivalsBoard
               key={pier.id}
               stopName={
-                pier.rows[0]?.stationName ?? riverPierName(pier.id) ?? "River"
+                riverPierName(pier.id) ?? pier.rows[0]?.stationName ?? "River"
               }
               stopPointId={pier.id}
               headingLevel={2}
@@ -1245,8 +1245,8 @@ export const BoardDisplay = ({
       return (
         <RiverBusArrivalsBoard
           stopName={
-            riverArrivals.data[0]?.stationName ??
             riverPierName(riverStopId) ??
+            riverArrivals.data[0]?.stationName ??
             "River"
           }
           stopPointId={riverStopId || undefined}

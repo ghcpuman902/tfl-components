@@ -178,5 +178,7 @@ for (const width of [1440, 390]) {
     const row = page.getByRole("list", { name: "Piers, in board order" }).locator("li").first()
     await expect(row).toContainText("Tower Pier", { timeout: 30_000 })
     await expect(row).toContainText(/towards /i)
+    await page.goto("/board/view#p1=river&r.stop=930GTMP")
+    await expect(page.getByRole("heading", { name: /Tower Pier/i }).first()).toBeVisible({ timeout: 30_000 })
   })
 }
