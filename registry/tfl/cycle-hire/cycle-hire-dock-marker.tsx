@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { Bike } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
@@ -46,11 +47,7 @@ type MarkerProps = {
   size?: number
 }
 
-/**
- * Map-style dock marker — ring gauge for bike / e-bike / space, Lucide bike in the centre.
- * Broken docks are omitted (map glance info only).
- */
-export const CycleHireDockMarker = ({
+const CycleHireDockMarkerPaint = ({
   dock,
   className,
   size = 56,
@@ -150,3 +147,22 @@ export const CycleHireDockMarker = ({
     </div>
   )
 }
+
+/** Same counts, same ring: a new dock object from the same data does not repaint it. */
+const sameDockPaint = (a: MarkerProps, b: MarkerProps) => {
+  if (a.className !== b.className || a.size !== b.size) return false
+  if (a.dock === b.dock) return true
+  const x = getDockCounts(a.dock)
+  const y = getDockCounts(b.dock)
+  return (
+    x.standardBikes === y.standardBikes &&
+    x.eBikes === y.eBikes &&
+    x.emptyDocks === y.emptyDocks
+  )
+}
+
+/**
+ * Map-style dock marker — ring gauge for bike / e-bike / space, Lucide bike in the centre.
+ * Broken docks are omitted (map glance info only).
+ */
+export const CycleHireDockMarker = memo(CycleHireDockMarkerPaint, sameDockPaint)

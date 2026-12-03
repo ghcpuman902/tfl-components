@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
@@ -1555,13 +1555,9 @@ const toCycleDock = (point: ExplorerPoint): CycleHireDock => {
   }
 }
 
-const ExplorerCyclePin = ({
-  point,
-  marks,
-}: {
-  point: ExplorerPoint
-  marks: PinMarks
-}) => {
+type ExplorerCyclePinProps = { point: ExplorerPoint; marks: PinMarks }
+
+const ExplorerCyclePinPaint = ({ point, marks }: ExplorerCyclePinProps) => {
   const selected = marks.selected.has(point.id)
   const size = selected ? CYCLE_SELECTED_SIZE : CYCLE_MARKER_SIZE
   const hit = Math.max(size, MIN_TAP_TARGET_PX)
@@ -1592,6 +1588,18 @@ const ExplorerCyclePin = ({
     </button>
   )
 }
+
+/** A pin repaints only when its own dock or its own mark changes, not when another pin's does. */
+const ExplorerCyclePin = memo(
+  ExplorerCyclePinPaint,
+  (prev: ExplorerCyclePinProps, next: ExplorerCyclePinProps) =>
+    prev.point === next.point &&
+    prev.marks.multi === next.marks.multi &&
+    prev.marks.selected.has(prev.point.id) ===
+      next.marks.selected.has(next.point.id) &&
+    pinMarkClass(prev.point.id, prev.marks) ===
+      pinMarkClass(next.point.id, next.marks)
+)
 
 type CycleMarkerEntry = {
   marker: maplibregl.Marker
