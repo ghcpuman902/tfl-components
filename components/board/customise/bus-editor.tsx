@@ -37,7 +37,9 @@ import {
 import {
   useAllBusStopDots,
   useBusMapPoints,
+  useBusStopsInView,
   useNearbyBusMapPoints,
+  useSettledUserView,
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
@@ -69,13 +71,18 @@ import { cn } from "@/lib/utils"
 const pointsWithHover = (event: { pointerType: string }) =>
   event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
 
-
 /** Above the map's top zoom, so the dots never give way to pins for stops that are not listed. */
 const DOTS_AT_EVERY_ZOOM = 24
 
-const sameRoute = (row: { lineId?: string; lineName?: string }, route: string) =>
+const sameRoute = (
+  row: { lineId?: string; lineName?: string },
+  route: string
+) =>
   (row.lineId ?? "").toLowerCase() === route.toLowerCase() ||
   (row.lineName ?? "").toLowerCase() === route.toLowerCase()
+
+/** Route chips a stop's row shows; the rest are counted ("+15"). */
+const ROW_ROUTES = 6
 
 /** A stop's name, letter, direction and routes, in a row and in the map's preview. */
 const StopBody = ({
@@ -92,7 +99,11 @@ const StopBody = ({
   // Nothing known yet: square bars of the final row's size, so Height and the lists never jump.
   if (!stop)
     return (
-      <span aria-hidden data-stop-skeleton className="min-w-0 flex-1 animate-pulse">
+      <span
+        aria-hidden
+        data-stop-skeleton
+        className="min-w-0 flex-1 animate-pulse"
+      >
         <span className="block h-[1.55rem] w-2/3 bg-muted" />
         <span className="mt-0.5 block h-5 w-1/3 bg-muted" />
       </span>
@@ -101,7 +112,9 @@ const StopBody = ({
     <>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-start text-lg leading-snug">
-          <span className="min-w-0 flex-1 text-pretty">{stop?.name ?? " "}</span>
+          <span className="min-w-0 flex-1 text-pretty">
+            {stop?.name ?? " "}
+          </span>
           {stop?.letter ? (
             <StopLetterBadge
               letter={stop.letter}
@@ -122,9 +135,19 @@ const StopBody = ({
         ) : null}
       </span>
       <RouteChipColumn
-        routes={allRoutes ? routes : routes.slice(0, 6)}
+        routes={allRoutes ? routes : routes.slice(0, ROW_ROUTES)}
         className="max-w-[45%] pt-0.5"
       />
+      {!allRoutes && routes.length > ROW_ROUTES ? (
+        // The row shows the first six: say how many more the stop serves.
+        <span
+          data-more-routes
+          className="shrink-0 pt-1 text-sm leading-5 text-muted-foreground tabular-nums"
+        >
+          +{routes.length - ROW_ROUTES}
+          <span className="sr-only"> more routes</span>
+        </span>
+      ) : null}
     </>
   )
 }
@@ -153,46 +176,46 @@ const StopRow = ({
 }) => {
   const Body = onToggle ? "button" : "span"
   return (
-  <li
-    className={cn(
-      "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
-      hovered && ROW_HOVER
-    )}
-    // A real pointer only: a tap must not leave the row lit (touch has no hover).
-    onPointerEnter={(event) => {
-      if (pointsWithHover(event)) onHoverChange(true)
-    }}
-    onPointerLeave={(event) => {
-      if (pointsWithHover(event)) onHoverChange(false)
-    }}
-  >
-    <Body
-      {...(onToggle
-        ? {
-            type: "button" as const,
-            onClick: onToggle,
-            "aria-pressed": chosen,
-          }
-        : {})}
+    <li
       className={cn(
-        "flex min-w-0 flex-1 items-start gap-2 text-left",
-        onToggle && "cursor-pointer"
+        "flex min-h-14 items-start gap-1 border-b border-border py-2.5 last:border-b-0",
+        hovered && ROW_HOVER
       )}
+      // A real pointer only: a tap must not leave the row lit (touch has no hover).
+      onPointerEnter={(event) => {
+        if (pointsWithHover(event)) onHoverChange(true)
+      }}
+      onPointerLeave={(event) => {
+        if (pointsWithHover(event)) onHoverChange(false)
+      }}
     >
-      <StopBody stop={stop} noLiveTimes={noLiveTimes} />
-      {onToggle ? <ChosenMark chosen={chosen} /> : null}
-    </Body>
-    {onRemove ? (
-      <button
-        type="button"
-        aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
-        className={`${ICON_BUTTON} -my-1.5 -mr-2.5`}
-        onClick={onRemove}
+      <Body
+        {...(onToggle
+          ? {
+              type: "button" as const,
+              onClick: onToggle,
+              "aria-pressed": chosen,
+            }
+          : {})}
+        className={cn(
+          "flex min-w-0 flex-1 items-start gap-2 text-left",
+          onToggle && "cursor-pointer"
+        )}
       >
-        <XIcon className="size-5" aria-hidden />
-      </button>
-    ) : null}
-  </li>
+        <StopBody stop={stop} noLiveTimes={noLiveTimes} />
+        {onToggle ? <ChosenMark chosen={chosen} /> : null}
+      </Body>
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
+          className={`${ICON_BUTTON} -my-1.5 -mr-2.5`}
+          onClick={onRemove}
+        >
+          <XIcon className="size-5" aria-hidden />
+        </button>
+      ) : null}
+    </li>
   )
 }
 
@@ -283,20 +306,30 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     nearby.filter((point) => (nearbyRoutes.get(point.id)?.length ?? 0) > 0),
     located ?? api.search.near ?? { lat: 51.5074, lon: -0.1278 }
   ).slice(0, 8)
+  // Zoomed in past a threshold, every stop in view is a lettered pin (zoomed out they stay dots).
+  const { view: userView, onViewChange: onUserView } = useSettledUserView()
+  const { points: inView, routes: inViewRoutes } = useBusStopsInView(userView)
   // While typing: the search's results, pinned on this map and framed once per result set.
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
   // Every stop is drawn at once as a dot (the cached stop index), like stations and piers.
   const allDots = useAllBusStopDots()
   const points = useMemo(() => {
     const seen = new Set(boardPoints.map((point) => point.id))
-    const all = [...boardPoints, ...nearby.filter((point) => !seen.has(point.id))]
+    const all = [
+      ...boardPoints,
+      ...[...nearby, ...inView].filter((point) => {
+        if (seen.has(point.id)) return false
+        seen.add(point.id)
+        return true
+      }),
+    ]
     for (const point of all) seen.add(point.id)
     const found = results ? results.filter((point) => !seen.has(point.id)) : []
     for (const point of found) seen.add(point.id)
     return [...all, ...found]
-  }, [boardPoints, nearby, results])
+  }, [boardPoints, nearby, inView, results])
   // The listed stops stay pins at every zoom; every other stop is a dot.
-  const pinnedKey = [...boardPoints, ...nearby, ...(results ?? [])]
+  const pinnedKey = [...boardPoints, ...nearby, ...inView, ...(results ?? [])]
     .map((point) => point.id)
     .join(",")
   const pinnedIds = useMemo(
@@ -304,11 +337,14 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     [pinnedKey]
   )
   const resultsPadding = useDiscoveryFitPadding(Boolean(results?.length))
-  const resultBounds = results?.length ? lngLatBoundsOfPoints(results) : undefined
+  const resultBounds = results?.length
+    ? lngLatBoundsOfPoints(results)
+    : undefined
   // After a search, the camera comes back to the stops it framed before.
   const [searched, setSearched] = useState(false)
   const homeBounds = useMemo(
-    () => (searched ? lngLatBoundsOfPoints([...boardPoints, ...nearby]) : undefined),
+    () =>
+      searched ? lngLatBoundsOfPoints([...boardPoints, ...nearby]) : undefined,
     [searched, boardPoints, nearby]
   )
   // Only for each route's destination.
@@ -350,7 +386,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     name: tidyDisplayName(point.name),
     letter: point.stopLetter,
     context: point.towards ? `towards ${point.towards}` : undefined,
-    routes: nearbyRoutes.get(point.id) ?? [],
+    routes: nearbyRoutes.get(point.id) ?? inViewRoutes.get(point.id) ?? [],
   })
   // A chosen stop the server has not answered for yet shows what the map and the nearby list know.
   const pointOf = new Map(
@@ -373,9 +409,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
         <BusNumberChip label={route} />
         {/* Wraps under itself, so the chip and the first line stay at the row's top. */}
         <span className="min-w-0 flex-1 text-sm leading-5 text-pretty text-muted-foreground">
-          {arrivals.data.find((row) => sameRoute(row, route))?.destinationName ??
+          {arrivals.data.find((row) => sameRoute(row, route))
+            ?.destinationName ??
             (destinations.byStop[stopId]?.[route.toLowerCase()]
-              ? tidyDisplayName(destinations.byStop[stopId][route.toLowerCase()])
+              ? tidyDisplayName(
+                  destinations.byStop[stopId][route.toLowerCase()]
+                )
               : undefined)}
         </span>
       </>
@@ -404,43 +443,58 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
         data-nearby-loading
         className={
           discoverySheet
-            ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            ? cn(
+                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4",
+                SCROLL_GUTTER
+              )
             : discoveryWide
-              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              ? cn(
+                  "min-h-0 overflow-y-auto overscroll-contain px-4",
+                  SCROLL_GUTTER
+                )
               : "space-y-1"
         }
       >
         {skeletonRows(4)}
       </section>
     ) : nearbyStops.length > 0 ? (
-        <section aria-label="Nearby stops" data-nearby-list
-          className={
-            discoverySheet
-              ? // Takes only the space left under the field and the map, so neither shrinks over it.
-                cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-              : discoveryWide
-                ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
-                : "space-y-1"
-          }>
-          <ul className="border-y border-border">
-            {nearbyStops.map((point) => (
-              <StopRow
-                key={point.id}
-                id={point.id}
-                stop={stopOfPoint(point)}
-                noLiveTimes={noLiveTimes.has(point.id)}
-                chosen={chosenIds.has(point.id)}
-                onToggle={() => {
-                  if (!chosenIds.has(point.id)) seedBusStop(stopOfPoint(point))
-                  api.toggleBusStop(point.id)
-                }}
-                hovered={hoveredId === point.id}
-                onHoverChange={hoverRow(point.id)}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null
+      <section
+        aria-label="Nearby stops"
+        data-nearby-list
+        className={
+          discoverySheet
+            ? // Takes only the space left under the field and the map, so neither shrinks over it.
+              cn(
+                "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4",
+                SCROLL_GUTTER
+              )
+            : discoveryWide
+              ? cn(
+                  "min-h-0 overflow-y-auto overscroll-contain px-4",
+                  SCROLL_GUTTER
+                )
+              : "space-y-1"
+        }
+      >
+        <ul className="border-y border-border">
+          {nearbyStops.map((point) => (
+            <StopRow
+              key={point.id}
+              id={point.id}
+              stop={stopOfPoint(point)}
+              noLiveTimes={noLiveTimes.has(point.id)}
+              chosen={chosenIds.has(point.id)}
+              onToggle={() => {
+                if (!chosenIds.has(point.id)) seedBusStop(stopOfPoint(point))
+                api.toggleBusStop(point.id)
+              }}
+              hovered={hoveredId === point.id}
+              onHoverChange={hoverRow(point.id)}
+            />
+          ))}
+        </ul>
+      </section>
+    ) : null
   // Phone sheet 3: the compact selection summary (count, then inspect and deselect).
   const busSummary = {
     count: ids.length,
@@ -483,6 +537,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       // Once, with the chosen stops and the nearby ones both in.
       fitToPoints={!located && boardReady && nearbyReady}
       fitOnce
+      onViewChange={onUserView}
       onSelect={(point) => setPreviewId(point.id)}
       preview={
         preview ? (
@@ -594,7 +649,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
       </section>
       {shown.map((stop) =>
         stop && stop.routes.length > 0 ? (
-          <StopRoutesSection key={stop.id} api={api} stop={stop} item={itemAt(stop.id)} />
+          <StopRoutesSection
+            key={stop.id}
+            api={api}
+            stop={stop}
+            item={itemAt(stop.id)}
+          />
         ) : null
       )}
       {panelShown(api.layout, "bus") ? (
