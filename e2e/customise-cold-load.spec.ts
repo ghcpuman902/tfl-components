@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 // A Board with three chosen docks, as a returning user has it in local storage.
 const DRAFT_CHOSEN =
@@ -38,12 +39,7 @@ const coldOpen = async (page: Page, mode: string, draft = DRAFT_CHOSEN) => {
   await seedBoard(page, draft)
   await page.goto("/board")
   const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${mode}$`) }).first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 60_000 })
+  await revealEditor(page, editor)
   const add = page.getByRole("button", { name: new RegExp(`(Add|Show) ${mode}`, "i") }).first()
   if (await add.isVisible()) await add.click()
   await editor.click()

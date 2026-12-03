@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 /**
  * Edge cases found by trying to break Customise and the Board with old links,
@@ -11,12 +12,7 @@ const openEditor = async (page: Page, name: string, url: string) => {
   const editor = page
     .getByRole("button", { name: new RegExp(`^(Edit )?${name}$`) })
     .first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
   await page.locator("[data-editor-sheet]").first().waitFor({ timeout: 30_000 })
 }
@@ -139,12 +135,7 @@ test.describe("Customise rows never cut text with an ellipsis", () => {
     await page.goto(
       "/board#stop=HUBKGX&a.more=910GBTHNLGR,940GZZLUBLG,910GRDNGSTN,HUBBAN,940GZZLUMMT,910GCLDNNRB"
     )
-    await expect(async () => {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-      await expect(page.getByText("On the board").first()).toBeVisible({
-        timeout: 3_000,
-      })
-    }).toPass({ timeout: 30_000 })
+    await revealEditor(page, page.getByText("On the board").first())
     await page.waitForTimeout(2_500)
     expect(await ellipsised(page)).toEqual([])
   })
@@ -430,14 +421,7 @@ test.describe("Phone: the Add stops map pans with one finger", () => {
   }) => {
     await page.goto("/board")
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
-    await expect(async () => {
-      if (!(await editor.isVisible())) {
-        await page
-          .getByRole("button", { name: "Customise", exact: true })
-          .click()
-      }
-      await expect(editor).toBeVisible({ timeout: 3_000 })
-    }).toPass({ timeout: 30_000 })
+    await revealEditor(page, editor)
     await editor.click()
     await page.getByRole("button", { name: "Add stops", exact: true }).click()
     const map = page.locator(

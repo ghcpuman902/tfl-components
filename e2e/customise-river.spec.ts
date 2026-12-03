@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const SHEET = "[data-editor-sheet]"
 const RIVER = /^(Edit )?River boats$/
@@ -8,16 +9,7 @@ const openRiver = async (page: Page, hash = "") => {
   await page.goto(`/board${hash}`)
   // River boats is listed whether or not it is on the board yet.
   const buses = page.getByRole("button", { name: /River boats/i }).first()
-  await expect(async () => {
-    // The phone opens Customise on its own a moment after load: give it that moment first.
-    await buses.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {})
-    if (!(await buses.isVisible())) {
-      // The phone opens Customise by itself; clicking it again would close it.
-      const customise = page.getByRole("button", { name: "Customise", exact: true })
-      if ((await customise.getAttribute("aria-expanded")) !== "true") await customise.click()
-    }
-    await expect(buses).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, buses)
   const editor = page.getByRole("button", { name: RIVER }).first()
   const add = page.getByRole("button", { name: /(Add|Show) River boats/i }).first()
   await expect(editor.or(add).first()).toBeVisible({ timeout: 15_000 })

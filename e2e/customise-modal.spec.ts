@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 // By the Tower of London: well away from the Board's default stop (Oxford Circus).
 const USER = { latitude: 51.5081, longitude: -0.0759 }
@@ -8,12 +9,7 @@ const SHEET = "[data-editor-sheet]"
 const openCustomise = async (page: Page, part: string) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: part, exact: true })
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
 }
 
 const openEditor = async (page: Page, part: string) => {

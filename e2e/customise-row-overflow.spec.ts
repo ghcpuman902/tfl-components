@@ -1,10 +1,10 @@
 import { expect, test, type Locator } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const stopId = "490003112J"
 
 const checkRow = async (row: Locator) => {
   const area = row.locator("[data-route-chip-area]")
-  const action = row.locator("[data-row-action]")
   await expect(area.locator("[data-more-routes]")).toBeVisible({ timeout: 30_000 })
   const geometry = await row.evaluate((element) => {
     const area = element.querySelector<HTMLElement>("[data-route-chip-area]")!
@@ -42,12 +42,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`/board#p1=bus&b.stop=${stopId}`)
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
-    try {
-      await expect(editor).toBeVisible({ timeout: 8_000 })
-    } catch {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-      await expect(editor).toBeVisible({ timeout: 20_000 })
-    }
+    await revealEditor(page, editor)
     await editor.click()
     const configured = page.locator(`[data-editor-sheet] [data-search-id="${stopId}"]`).first()
     const total = await checkRow(configured)

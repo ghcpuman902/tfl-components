@@ -1,15 +1,11 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 // A click on Customise before hydration does nothing, so retry until the editor list shows.
 const openEditor = async (page: Page, part: string) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: part, exact: true })
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
 }
 

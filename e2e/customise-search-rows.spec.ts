@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const openEditor = async (page: Page, mode: "Buses" | "River boats", phone: boolean) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${mode}$`) }).first()
-  if (!(await editor.isVisible())) await page.getByRole("button", { name: "Customise", exact: true }).click()
-  await expect(editor).toBeVisible({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
   if (phone) await page.getByRole("button", { name: mode === "Buses" ? "Add stops" : "Add piers", exact: true }).click()
 }
