@@ -166,7 +166,7 @@ const CollapsedDisruptionRow = ({
           trailing={
             <>
               {severity ? (
-                <span className="max-w-[40%] truncate text-base text-muted-foreground">
+                <span className="max-w-[40%] text-right text-base text-pretty text-muted-foreground">
                   {severity}
                 </span>
               ) : null}
@@ -466,7 +466,7 @@ export const TubeStatusBoard = ({
                   name={line.name ?? line.id ?? "Line"}
                   trailing={
                     infoLabel ? (
-                      <span className="max-w-[40%] truncate text-base text-muted-foreground">
+                      <span className="max-w-[40%] text-right text-base text-pretty text-muted-foreground">
                         {infoLabel}
                       </span>
                     ) : null
