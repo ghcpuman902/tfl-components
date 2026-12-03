@@ -47,9 +47,18 @@ import {
   useStatusRouteLines,
 } from "@/components/board/customise/use-network-lines"
 import { useSettledUserView } from "@/components/board/customise/use-editor-map-points"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { getLineNameTiers, railLineModeName } from "@/lib/tfl/line-names"
 import { cn } from "@/lib/utils"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
+
+const MODE_LABEL: Readonly<Record<string, string>> = {
+  tube: "Tube",
+  "elizabeth-line": "Elizabeth line",
+  dlr: "DLR",
+  overground: "Overground",
+  tram: "Tram",
+}
 
 /** How many nearby stations the list offers under the field. */
 const NEARBY_STATIONS = 8
@@ -203,6 +212,27 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     useDocumentDark()
   )
 
+  // Two listed stations with one name (the two Bethnal Greens): each row says its mode and lines.
+  const contextOfPoint = (
+    point: ExplorerPoint,
+    among: readonly ExplorerPoint[]
+  ) => {
+    const name = shortStationName(point.name)
+    if (!among.some((other) => other.id !== point.id && shortStationName(other.name) === name))
+      return undefined
+    const chosen = ids.find((id) => point.id === id || (point.aliasIds ?? []).includes(id))
+    const candidates = [chosen, boardId(point), point.id, ...(point.aliasIds ?? [])]
+    const context = candidates.flatMap((id) =>
+      api.stations.filter((station) => station.id === id || (id != null && station.aliasIds.includes(id)))
+    ).find((station) => station.context)?.context
+    if (context) return context
+    const lines = point.lineIds ?? []
+    const modes = lines.map((id) => {
+      const mode = railLineModeName(id)
+      return MODE_LABEL[mode] ?? mode
+    })
+    return [...new Set([...modes, ...lines.slice(0, 3).map((id) => getLineNameTiers(id).middle)])].join(" · ") || undefined
+  }
   const nearbyList =
     nearbyStations.length > 0 ? (
       <section
@@ -222,6 +252,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
             <SearchResultRow
               key={point.id}
               name={tidyDisplayName(point.name)}
+              detail={contextOfPoint(point, nearbyStations)}
               lines={point.lineIds}
               onSelect={() => toggle(point)}
               pressed={isChosen(point)}
@@ -320,6 +351,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
             <ul>
               <SearchResultRow
                 name={tidyDisplayName(preview.name)}
+                detail={contextOfPoint(preview, points)}
                 lines={preview.lineIds}
                 onSelect={() => toggle(preview)}
               />

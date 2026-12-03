@@ -383,6 +383,13 @@ test.describe("Twin names and double-clicks", () => {
     await expect(contexts).toHaveCount(2)
     const [a, b] = await contexts.allTextContents()
     expect(a).not.toBe(b)
+    // The nearby list under the field tells its two Bethnal Greens apart too.
+    const nearby = page
+      .locator("[data-nearby-list] li")
+      .filter({ hasText: "Bethnal Green" })
+    await expect(nearby).toHaveCount(2, { timeout: 30_000 })
+    const [x, y] = await nearby.allTextContents()
+    expect(x).not.toBe(y)
   })
 
   test("Buses: double-clicking a search result adds that stop once, and nothing under the pointer", async ({
