@@ -37,9 +37,8 @@ for (const width of [390, 1440]) {
       expect(left.x + left.width).toBeLessThanOrEqual(right.x)
     }
     for (const box of [copyBox, qrBox, shareBox]) close(urlBox.height, box.height)
-    close(urlBox.x, qrBox.x)
-    close(urlBox.x + urlBox.width, qrBox.x + qrBox.width)
-    close(copyBox.x, shareBox.x)
-    close(copyBox.x + copyBox.width, shareBox.x + shareBox.width)
+    // The link keeps its wide field; Copy link is only as wide as its label.
+    expect(urlBox.width).toBeGreaterThan(copyBox.width * 1.5)
+    close(qrBox.width, shareBox.width)
   })
 }

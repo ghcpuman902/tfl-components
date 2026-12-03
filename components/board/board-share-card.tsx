@@ -76,19 +76,19 @@ export const BoardShareCard = ({
         <ExternalLinkIcon data-icon="inline-start" />
         Open Board
       </Button>
-      <div className="grid grid-cols-2 items-center gap-2">
+      <div className="flex items-center gap-2">
         <Input
           readOnly
           value={url}
           aria-label="Board URL"
-          className="h-10 min-w-0 truncate rounded-lg border-border px-3.5 py-0 font-mono text-base dark:border-input"
+          className="h-10 flex-1 py-0 font-mono text-base"
           onFocus={(event) => event.currentTarget.select()}
         />
         <Button
           type="button"
           variant="outline"
           size="lg"
-          className="h-10 px-3.5"
+          className="h-10 shrink-0 px-3.5"
           onClick={handleCopy}
           disabled={!url}
           aria-live="polite"
@@ -100,6 +100,8 @@ export const BoardShareCard = ({
           )}
           {copied ? "Copied" : "Copy link"}
         </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
         <Button
           type="button"
           variant="outline"
