@@ -153,8 +153,11 @@ test.describe("Customise reference at 1440px", () => {
     expect(await add.evaluate(corners)).toBe("0px")
     await add.click()
     await expect(card).toHaveCount(0)
-    // The camera stayed put, so the same spot is the same pin, now chosen: Remove.
-    await page.mouse.click(picked!.x, picked!.y)
+    // Tapping a pin centres the map on it: tap the same pin where it now sits, and it shows Remove.
+    await settledCentre(page)
+    const again = (await uncoveredPins(page)).find((pin) => pin.id === picked!.id)
+    expect(again).toBeDefined()
+    await page.mouse.click(again!.x, again!.y)
     const remove = card.getByRole("button", { name: "Remove", exact: true })
     await expect(remove).toBeVisible()
     expect(await remove.evaluate(corners)).toBe("0px")

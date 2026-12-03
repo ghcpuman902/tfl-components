@@ -269,10 +269,35 @@ test.describe("Trains: the list follows the map", () => {
     const box = (await map.boundingBox())!
     const x = box.x + box.width / 2
     const y = box.y + box.height * 0.75
+    // MapLibre pans on a held button that then moves in steps (kept inside the map); the list follows once the move ends.
+    await expect(map).toHaveAttribute("data-map-center", /\d/, {
+      timeout: 15_000,
+    })
+    // The opening fit has settled: the centre holds still.
+    let last: string | null = null
+    await expect
+      .poll(
+        async () => {
+          const now = await map.getAttribute("data-map-center")
+          const still = now === last
+          last = now
+          return still
+        },
+        { intervals: [700], timeout: 15_000 }
+      )
+      .toBe(true)
+    const centre = await map.getAttribute("data-map-center")
     await page.mouse.move(x, y)
     await page.mouse.down()
-    await page.mouse.move(x - 350, y - 250, { steps: 12 })
+    await page.waitForTimeout(100)
+    for (let i = 1; i <= 20; i += 1) {
+      await page.mouse.move(x - 10 * i, y - 8 * i)
+      await page.waitForTimeout(20)
+    }
     await page.mouse.up()
+    await expect(map).not.toHaveAttribute("data-map-center", centre!, {
+      timeout: 10_000,
+    })
     await expect
       .poll(async () => (await rows.allInnerTexts()).join("|"), {
         timeout: 15_000,
