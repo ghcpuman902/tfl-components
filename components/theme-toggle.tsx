@@ -32,7 +32,7 @@ export const ThemeToggle = ({ className }: { className?: string }) => {
       type="button"
       variant="ghost"
       size="icon-sm"
-      className={cn("touch-manipulation", className)}
+      className={cn("relative touch-manipulation after:absolute after:-inset-2", className)}
       onClick={handleClick}
       aria-label={mounted ? label : "Toggle theme"}
       aria-pressed={mounted ? isDark : undefined}

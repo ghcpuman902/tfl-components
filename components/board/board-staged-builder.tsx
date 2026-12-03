@@ -1094,7 +1094,7 @@ export const BoardStagedBuilder = ({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-0.5 text-sm text-muted-foreground"
+                    className="relative inline-flex items-center gap-0.5 text-sm text-muted-foreground after:absolute after:-top-1 after:-right-2 after:-bottom-3 after:-left-2"
                     onClick={() => {
                       setEditing(null)
                       setBusAdding(false)
