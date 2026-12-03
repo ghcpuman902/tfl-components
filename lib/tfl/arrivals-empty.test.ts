@@ -1407,6 +1407,18 @@ describe("held rail board", () => {
     )
   })
 
+  it("holds the ended shape while loading overnight, so nothing jumps when it lands", () => {
+    const emptyLine = { hasInformation: false, bounds: [] }
+    assert.deepEqual(
+      resolveHeldBounds(emptyLine, {
+        loaded: false,
+        pageSize: 3,
+        overnight: true,
+      }),
+      resolveHeldBounds(emptyLine, { loaded: true, pageSize: 3 })
+    )
+  })
+
   it("fills the same number of row tiles loading and failed", () => {
     assert.deepEqual(arrivalsHeldTiles("loading", 3), [
       "skeleton",

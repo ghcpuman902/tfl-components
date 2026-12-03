@@ -51,6 +51,11 @@ export type RailArrivalsBoardProps = ArrivalsBoardChromeProps & {
    */
   now?: number
   /**
+   * When the board opened (ms). Before the first fetch, overnight, a line most
+   * likely loads as "Service has ended", so it holds that shape and nothing jumps.
+   */
+  heldAt?: number
+  /**
    * Optional current line status from the app. Classification signal; rail
    * leftover tiles and empty-row chips may show the official description when
    * that status affects this stop. Pass `stopPointId` and fetch
@@ -149,6 +154,7 @@ export const RailArrivalsBoard = ({
   lines,
   lineGroups,
   now,
+  heldAt,
   lineStatus,
   sortBy = "timeToStation",
   lineSortBy = "canonical",
@@ -222,6 +228,7 @@ export const RailArrivalsBoard = ({
       startDelayMs={startDelayMs}
       idleReturnMs={idleReturnMs}
       now={now}
+      heldAt={heldAt}
       lineStatus={lineStatus}
       onRetry={onRetry}
       className={className}

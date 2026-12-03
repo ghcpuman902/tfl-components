@@ -285,6 +285,8 @@ export const HomeProduct = ({
     [stationId]
   )
   const railNow = frame ? frame.receivedAt + ageSec * 1000 : undefined
+  // When the page opened: overnight, the loading board holds the ended shape it will load as.
+  const [openedAt] = useState(() => Date.now())
   // Smoothed per train: projected from TfL's own timestamp, early, and never ticking up.
   const railData = useMemo(() => {
     if (!frame || !station || railNow === undefined) return []
@@ -366,6 +368,7 @@ export const HomeProduct = ({
           headingLevel={2}
           data={railData}
           now={railNow}
+          heldAt={openedAt}
           lines={servingLines}
           lineGroups={lineGroups}
           pageSizeByLine={pageSizeByLine}
