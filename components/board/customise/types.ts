@@ -23,6 +23,8 @@ export type CustomiseController = {
   href: string
   stations: readonly BoardStationSearchItem[]
   stopId: string | null
+  /** The station the Board shows: `stopId`, else the demo station it falls back to; null for network status. */
+  boardStopId: string | null
   stationName: string
   stationContext: string
   servingLines: readonly RailArrivalsLine[]

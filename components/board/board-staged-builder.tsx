@@ -674,6 +674,19 @@ export const BoardStagedBuilder = ({
     }
   }
 
+  /**
+   * The station the Board shows. With no stop chosen it shows the demo station, so that
+   * station counts as chosen: Customise names it, marks it, and adds to it.
+   */
+  const boardDraft: BoardSetupDraft =
+    draft.stopId || draft.continueWithoutStop
+      ? draft
+      : {
+          ...draft,
+          stopId: EXAMPLE_STOP.id,
+          stopName: draft.stopName ?? EXAMPLE_STOP.name,
+        }
+
   /** Several stations (`a.more`): add or remove one; a first pick or the last removal is a plain pick. */
   const toggleStation = (stop: string) => {
     const linesOf = (id: string) =>
@@ -681,16 +694,25 @@ export const BoardStagedBuilder = ({
     const nameOf = (id: string) =>
       stations.find((station) => station.id === id || station.aliasIds.includes(id))
         ?.name ?? null
-    const next = draftWithStationToggled(draft, stop, linesOf, nameOf)
+    const next = draftWithStationToggled(boardDraft, stop, linesOf, nameOf)
     if (next) updateDraft(() => next)
-    else pickStation(boardStationIds(draft).includes(stop) ? "" : stop, true)
+    else pickStation(boardStationIds(boardDraft).includes(stop) ? "" : stop, true)
   }
 
   const placeStation = (stop: string, index: number) => {
     const nameOf = (id: string) =>
       stations.find((station) => station.id === id || station.aliasIds.includes(id))
         ?.name ?? null
-    updateDraft((current) => draftWithStationPlaced(current, stop, index, nameOf))
+    updateDraft((current) =>
+      draftWithStationPlaced(
+        current.stopId || current.continueWithoutStop
+          ? current
+          : { ...current, stopId: EXAMPLE_STOP.id },
+        stop,
+        index,
+        nameOf
+      )
+    )
   }
 
   const customiseLog = useMemo(
@@ -784,6 +806,7 @@ export const BoardStagedBuilder = ({
           servingLines,
           lineGroups,
           railLines: draft.lineIds,
+          boardStopId: boardDraft.stopId,
           moreStopIds: draft.moreStopIds,
           toggleStation,
           placeStation,

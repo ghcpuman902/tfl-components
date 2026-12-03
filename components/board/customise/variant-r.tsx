@@ -65,10 +65,20 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
     api.railLines.length > 0
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
+  // Every chosen station, in board order (the first, then the rest).
+  const names = [
+    tidyDisplayName(api.stationName),
+    ...api.moreStopIds.flatMap((id) => {
+      const station = api.stations.find(
+        (item) => item.id === id || item.aliasIds.includes(id)
+      )
+      return station ? [tidyDisplayName(station.name)] : []
+    }),
+  ]
   return (
     <>
       <span className={SUB}>
-        <span className="truncate">{api.stationName}</span>
+        <span className="text-pretty">{names.join(", ")}</span>
       </span>
       {ids.length > 0 ? (
         <span className="mb-1 flex flex-wrap gap-1">
@@ -87,7 +97,7 @@ const CycleSummary = ({ api }: { api: CustomiseController }) => {
   const names = docks.flatMap((dock) => (dock ? [tidyDisplayName(dock.name)] : []))
   return (
     <span className={SUB}>
-      <span className="truncate">
+      <span className="min-w-0 text-pretty">
         {ready && names.length > 0 ? names.join(", ") : " "}
       </span>
     </span>
@@ -103,7 +113,7 @@ const RiverSummary = ({ api }: { api: CustomiseController }) => {
   })
   return (
     <span className={SUB}>
-      <span className="truncate">
+      <span className="min-w-0 text-pretty">
         {ready && names.length > 0 ? names.join(", ") : " "}
       </span>
     </span>
@@ -260,7 +270,7 @@ const RowSummary = ({
   const summary = panelSummary(api, kind, { hiddenRow: off })
   return summary ? (
     <span className={SUB}>
-      <span className="truncate">{summary}</span>
+      <span className="min-w-0 text-pretty">{summary}</span>
     </span>
   ) : null
 }

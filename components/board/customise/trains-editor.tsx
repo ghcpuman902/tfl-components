@@ -50,7 +50,7 @@ const NEARBY_STATIONS = 8
 
 /** Trains: several stations (one Trains section each), the map, one line list, Height. */
 export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
-  const ids = api.stopId ? [api.stopId, ...api.moreStopIds] : []
+  const ids = api.boardStopId ? [api.boardStopId, ...api.moreStopIds] : []
   // Two-column modal: search and nearby rows float over the map on the right.
   const mapSlot = useEditorMapSlot()
   const discoveryWide = mapSlot != null
@@ -163,7 +163,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
     )
     return tidyDisplayName(
-      (id === api.stopId ? api.stationName : undefined) ??
+      (id === api.boardStopId ? api.stationName : undefined) ??
         station?.name ??
         point?.name ??
         id
