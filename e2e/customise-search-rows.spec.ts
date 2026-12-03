@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { revealEditor } from "./support/customise"
+import { expectConsistentOxfordNames, fixtureOxfordNames, oxfordHash, oxfordNames } from "./support/oxford-circus"
 
 const openEditor = async (page: Page, mode: "Buses" | "River boats", phone: boolean) => {
   await page.goto("/board")
@@ -92,3 +93,24 @@ test("bus route chips leave room for the stop name", async ({ page }) => {
     expect(nameBox.width + 2).toBeGreaterThanOrEqual(Math.min(naturalWidth / 2, available))
   }
 })
+
+for (const width of [390, 1440]) {
+  test(`Oxford Circus names stay the same in nearby and search lists at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await fixtureOxfordNames(page)
+    await page.goto(`/board${oxfordHash}`)
+    const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
+    await revealEditor(page, editor)
+    await editor.click()
+    if (width === 390) await page.getByRole("button", { name: "Add stops", exact: true }).click()
+    const nearby = await oxfordNames(page.locator("[data-nearby-list]"))
+    expectConsistentOxfordNames(nearby)
+    const field = page.getByRole("combobox").last()
+    await field.fill("Oxford Circus")
+    const results = await oxfordNames(page.locator("[data-search-results=contained]"))
+    expectConsistentOxfordNames(results)
+    expect(results).toEqual(nearby)
+    await field.fill("")
+    expect(await oxfordNames(page.locator("[data-nearby-list]"))).toEqual(nearby)
+  })
+}

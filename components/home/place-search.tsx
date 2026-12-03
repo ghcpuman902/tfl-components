@@ -156,14 +156,8 @@ const LineMarks = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boolean }) => marked ? (
+const RouteChips = ({ routes }: { routes: readonly string[] }) => (
   <RouteChipColumn routes={routes} collapse />
-) : (
-  <RouteChipColumn
-    routes={routes.slice(0, 6)}
-    className="max-w-[45%] sm:max-w-60"
-    widen
-  />
 )
 
 /**
@@ -171,12 +165,13 @@ const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boo
  * letter) and the gaps. The name fits against this, not its own box, so its slot
  * can be as wide as the name and the letter sits right after it (A5).
  */
-const useNameRoom = () => {
+const useNameRoom = (nameFirst: boolean) => {
   const ref = useRef<HTMLSpanElement>(null)
   const [room, setRoom] = useState<number>()
   useLayoutEffect(() => {
     const row = ref.current?.parentElement
     if (!row) return
+    const top = row.parentElement
     const measure = () => {
       const gap = parseFloat(getComputedStyle(row).columnGap) || 0
       const siblings = [...row.children].filter((child) => child !== ref.current)
@@ -184,13 +179,16 @@ const useNameRoom = () => {
         (sum, child) => sum + child.getBoundingClientRect().width + gap,
         0
       )
-      setRoom(Math.max(0, Math.floor(row.clientWidth - taken)))
+      const width = nameFirst && top
+        ? top.clientWidth - (parseFloat(getComputedStyle(top).columnGap) || 0) - 4.5 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        : row.clientWidth
+      setRoom(Math.max(0, Math.floor(width - taken)))
     }
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(row)
+    observer.observe(nameFirst && top ? top : row)
     return () => observer.disconnect()
-  }, [])
+  }, [nameFirst])
   return { ref, room }
 }
 
@@ -227,8 +225,8 @@ const widestLine = (el: HTMLElement) => {
  * letter follows the name even when it wraps. Visual only; the option's
  * aria-label has the full name.
  */
-const ListName = ({ name }: { name: string }) => {
-  const { ref, room } = useNameRoom()
+const ListName = ({ name, nameFirst }: { name: string; nameFirst: boolean }) => {
+  const { ref, room } = useNameRoom(nameFirst)
   // Width set on the DOM node, not in state: cleared, then the painted lines measured.
   useLayoutEffect(() => {
     const slot = ref.current
@@ -257,19 +255,20 @@ const ListName = ({ name }: { name: string }) => {
 }
 
 
-export const SearchRowBody = ({ name, letter, detail, marks }: {
+export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false }: {
   name: string
   letter?: string
   detail?: string
   marks?: ReactNode
+  nameFirst?: boolean
 }) => (
   <span className="flex min-w-0 flex-1 flex-col self-center">
     <span className="flex min-w-0 items-start gap-3" data-search-row-top>
-      <span className="flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug">
-        <ListName name={name} />
+      <span className={cn("flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug", nameFirst && "max-w-[calc(100%-4.5rem-0.75rem)]")}>
+        <ListName name={name} nameFirst={nameFirst} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
-      {marks ? <span className="flex min-w-8 flex-1 justify-end [&>span]:max-w-full">{marks}</span> : null}
+      {marks ? <span className={cn("flex min-w-8 flex-1 justify-end [&>span]:max-w-full", nameFirst && "min-w-[4.5rem]")}>{marks}</span> : null}
     </span>
     {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
   </span>
@@ -1115,10 +1114,11 @@ export const PlaceSearch = ({
         <SearchRowBody
           name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
           letter={row.kind === "bus" ? row.letter : undefined}
+          nameFirst={row.kind === "bus"}
           detail={detail}
           marks={row.kind === "station" ? (
             <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={station?.lines ?? row.lines} /></span>
-          ) : <RouteChips routes={dayRoutes(row.lines)} marked={marked} />}
+          ) : <RouteChips routes={dayRoutes(row.lines)} />}
         />
         {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={isChosen} className="self-start" /></span> : null}
       </>

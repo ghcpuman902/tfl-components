@@ -107,6 +107,7 @@ const StopBody = ({
     <SearchRowBody
       name={busStopDisplayName(stop.name)}
       letter={stop.letter}
+      nameFirst={!allRoutes}
       detail={stop.context}
       marks={<RouteChipColumn routes={routes} collapse={!allRoutes} widen={allRoutes} />}
     />

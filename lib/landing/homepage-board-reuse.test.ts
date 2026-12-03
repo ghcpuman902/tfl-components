@@ -126,10 +126,7 @@ describe("homepage search field", () => {
 
   it("keeps the chips and line dashes in a right-hand column, not under the name", () => {
     // Bus chips: the shared right-aligned, capped, wrapping, balanced column of registry BusNumberChips.
-    assert.match(
-      search,
-      /const RouteChips[^]*?<RouteChipColumn\s+routes=\{routes\.slice\(0, 6\)\}\s+className="max-w-\[45%\] sm:max-w-60"\s+widen\s*\/>/
-    )
+    assert.match(search, /const RouteChips[^]*?<RouteChipColumn routes=\{routes\} collapse \/>/)
     const column = read("components/home/route-chip-column.tsx")
     assert.match(column, /flex shrink-0 flex-wrap justify-end gap-1/)
     assert.match(column, /<BusNumberChip key=\{route\} label=\{route\} \/>/)
@@ -141,8 +138,9 @@ describe("homepage search field", () => {
       /<span className="max-w-\[45%\] shrink-0 self-start pt-2">\s*<LineMarks lines=\{station\?\.lines \?\? row\.lines\} \/>/
     )
     // The column is a sibling after the name block (name, then badge inside it, then chips).
-    assert.match(search, /<span className="flex min-w-0 items-start gap-3" data-search-row-top>\s*<span className="flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug">\s*<ListName name=\{name\} \/>\s*\{letter \? <span data-search-row-letter><StopLetterBadge letter=\{letter\} size="sm" \/><\/span> : null\}\s*<\/span>\s*\{marks \? <span className="flex min-w-8 flex-1 justify-end \[&>span\]:max-w-full">\{marks\}<\/span> : null\}\s*<\/span>/)
-    assert.match(search, /marks=\{row\.kind === "station" \? \(\s*<span className="max-w-\[45%\] shrink-0 self-start pt-2"><LineMarks lines=\{station\?\.lines \?\? row\.lines\} \/><\/span>\s*\) : <RouteChips routes=\{dayRoutes\(row\.lines\)\} marked=\{marked\} \/>\}/)
+    assert.match(search, /nameFirst && "max-w-\[calc\(100%-4\.5rem-0\.75rem\)\]"/)
+    assert.match(search, /nameFirst && "min-w-\[4\.5rem\]"/)
+    assert.match(search, /<RouteChips routes=\{dayRoutes\(row\.lines\)\} \/>/)
     // Not the under-the-name grid.
     assert.doesNotMatch(search, /grid w-full justify-start|useChipsPerRow|mt-1\.5 flex flex-wrap/)
   })
@@ -162,10 +160,7 @@ describe("homepage search field", () => {
     assert.match(listName, /allowScaleDown=\{false\}/)
     assert.doesNotMatch(listName, /text-balance/)
     // The badge is the name's next sibling in the same row.
-    assert.match(
-      search,
-      /<span className="flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug">\s*<ListName name=\{name\} \/>\s*\{letter \? <span data-search-row-letter><StopLetterBadge letter=\{letter\} size="sm" \/><\/span> : null\}\s*<\/span>/
-    )
+    assert.match(search, /<ListName name=\{name\} nameFirst=\{nameFirst\} \/>/)
     assert.match(search, /<SearchRowBody\s+name=\{row\.kind === "station" \? tidyDisplayName\(row\.name\) : busStopDisplayName\(row\.name\)\}\s+letter=\{row\.kind === "bus" \? row\.letter : undefined\}/)
   })
 

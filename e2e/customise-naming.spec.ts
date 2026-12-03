@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test"
 import { revealEditor } from "./support/customise"
+import { expectConsistentOxfordNames, fixtureOxfordNames, oxfordNames } from "./support/oxford-circus"
 
 const stops = [
   { id: "490000173RF", letter: "RF" },
@@ -25,6 +26,7 @@ const checkNames = (names: string[]) => {
 for (const width of [390, 1440]) {
   test(`Oxford Circus names agree across Customise and board at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
+    await fixtureOxfordNames(page)
     await page.goto(`/board${hash}`)
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
     await revealEditor(page, editor)
@@ -41,6 +43,8 @@ for (const width of [390, 1440]) {
     checkNames(configured)
 
     if (width === 390) await page.getByRole("button", { name: "Add stops", exact: true }).click()
+    const nearby = await oxfordNames(page.locator("[data-nearby-list]"))
+    expectConsistentOxfordNames(nearby)
     await page.getByRole("combobox").last().fill("Oxford Circus")
     const results = await Promise.all(stops.map(async ({ id }) => {
       const name = page.locator(`[data-search-results=contained] [data-search-id="${id}"] [data-search-row-name]`).first()
@@ -48,6 +52,8 @@ for (const width of [390, 1440]) {
       return paintedName(name)
     }))
     checkNames(results)
+    expectConsistentOxfordNames(results)
+    expect(results).toEqual(nearby)
 
     await page.goto(`/board/view${hash}`)
     const cards = await Promise.all(stops.map(({ id }) =>
