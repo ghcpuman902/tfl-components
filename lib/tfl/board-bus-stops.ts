@@ -5,6 +5,8 @@
  */
 
 import { compareBusRouteNames } from "@/lib/tfl/arrivals-route-sort"
+import { parseRouteIdList } from "@/lib/tfl/board-panels"
+import { routesOf, type StopRoutes } from "@/lib/tfl/customise-selection"
 
 /** How many of the nearest stops a new board shows. */
 export const NEAREST_BUS_STOPS = 2
@@ -37,70 +39,132 @@ export const busArrivalsRequest = (
   return { stopPointId: ids[0], stopPointIds: ids, siteEachStop: true }
 }
 
-/** `b.routes`: only these routes; none set shows every route. */
-export const filterBusRoutes = <
-  T extends { lineId?: string; lineName?: string },
->(
-  rows: readonly T[],
-  routes: readonly string[] | undefined
-): readonly T[] => {
-  if (!routes?.length) return rows
-  const keep = new Set(routes.map((id) => id.toLowerCase()))
-  return rows.filter(
-    (row) =>
-      keep.has((row.lineId ?? "").toLowerCase()) ||
-      keep.has((row.lineName ?? "").toLowerCase())
-  )
+/**
+ * `b.sr`: the routes shown at each stop, `stopId:route.route`, stops separated
+ * by commas. A stop with no `:` list shows every route.
+ */
+export const parseBusStopRoutes = (
+  raw: string | null
+): { stopIds: string[]; routes: StopRoutes } => {
+  const entries = (raw ?? "").split(",").flatMap((part) => {
+    const [id = "", list] = part.split(":")
+    if (!id.trim()) return []
+    const routes = parseRouteIdList(list?.replaceAll(".", ",") ?? null)
+    return [{ id: id.trim(), routes }]
+  })
+  return {
+    stopIds: parseBusStopIds(entries.map((entry) => entry.id)),
+    routes: Object.fromEntries(
+      entries.flatMap(({ id, routes }) => (routes ? [[id, routes]] : []))
+    ),
+  }
 }
+
+/** `undefined` when every stop shows every route, so the param is left out. */
+export const serializeBusStopRoutes = (
+  stopIds: readonly string[],
+  routes: StopRoutes | undefined
+): string | undefined => {
+  if (!stopIds.some((id) => routesOf(routes, id))) return undefined
+  return stopIds
+    .map((id) => {
+      const list = parseRouteIdList(routesOf(routes, id)?.join(",") ?? null)
+      return list ? `${id}:${list.join(".")}` : id
+    })
+    .join(",")
+}
+
+/** An older link's board-wide `b.routes`, as each stop's own list. */
+export const busStopRoutesFromBoardWide = (
+  stopIds: readonly string[],
+  routes: readonly string[] | undefined
+): StopRoutes =>
+  routes?.length
+    ? Object.fromEntries(stopIds.map((id) => [id, [...routes]]))
+    : {}
 
 type BusPanelRow = { lineId?: string; lineName?: string; naptanId?: string }
 
 const routeKey = (row: BusPanelRow) =>
   (row.lineId || row.lineName || "").toLowerCase()
 
+/** The chosen stop a row belongs to; a lone stop owns every row read for it. */
+const rowStop = (row: BusPanelRow, stopIds: readonly string[]) =>
+  row.naptanId && stopIds.includes(row.naptanId)
+    ? row.naptanId
+    : stopIds.length === 1
+      ? stopIds[0]
+      : undefined
+
+/** Rows whose route their own stop shows. */
+export const filterBusStopRoutes = <T extends BusPanelRow>(
+  rows: readonly T[],
+  stopIds: readonly string[],
+  routes: StopRoutes | undefined
+): readonly T[] =>
+  rows.filter((row) => {
+    const stop = rowStop(row, stopIds)
+    // A row of no known stop stays if any chosen stop would show its route.
+    const lists = (stop ? [stop] : stopIds).map((id) => routesOf(routes, id))
+    return (
+      lists.length === 0 ||
+      lists.some(
+        (list) =>
+          !list ||
+          list.some((item) => {
+            const route = item.toLowerCase()
+            return (
+              route === (row.lineId ?? "").toLowerCase() ||
+              route === (row.lineName ?? "").toLowerCase()
+            )
+          })
+      )
+    )
+  })
+
 /**
  * The route order the Board's bus panel shows, as the customise editor lists
- * it: `b.routes` in its dragged order when set; otherwise the routes of the
- * first stop in `b.stop` order, then the next stop's, each stop's routes in
- * number order. Routes `b.routes` leaves out are dropped.
+ * it: the first stop in `b.stop` order, then the next. A stop's routes are in
+ * its own list's dragged order, or in number order when it shows them all.
  */
 export const busPanelRouteOrder = (
   rows: readonly BusPanelRow[],
   stopIds: readonly string[],
-  routes: readonly string[] | undefined
+  routes: StopRoutes | undefined
 ): string[] => {
-  if (routes?.length) return routes.map((route) => route.toLowerCase())
-  const stopRank = (row: BusPanelRow) => {
-    const at = row.naptanId ? stopIds.indexOf(row.naptanId) : -1
-    return at < 0 ? stopIds.length : at
-  }
-  const first = new Map<string, { stop: number; name: string }>()
-  for (const row of rows) {
-    const key = routeKey(row)
-    if (!key) continue
-    const stop = stopRank(row)
-    const held = first.get(key)
-    if (!held || stop < held.stop)
-      first.set(key, { stop, name: row.lineName || row.lineId || "" })
-  }
-  return [...first.entries()]
-    .sort(
-      ([, a], [, b]) => a.stop - b.stop || compareBusRouteNames(a.name, b.name)
-    )
-    .map(([key]) => key)
+  const names = (stop: string | undefined) =>
+    rows
+      .filter((row) => rowStop(row, stopIds) === stop && routeKey(row))
+      .sort((a, b) =>
+        compareBusRouteNames(
+          a.lineName || a.lineId || "",
+          b.lineName || b.lineId || ""
+        )
+      )
+      .map(routeKey)
+  return [
+    ...new Set([
+      ...stopIds.flatMap(
+        (id) =>
+          routesOf(routes, id)?.map((route) => route.toLowerCase()) ?? names(id)
+      ),
+      ...names(undefined),
+    ]),
+  ]
 }
 
 /**
- * The Board's bus rows in panel order: filtered to `b.routes`, then grouped by
- * route in `busPanelRouteOrder`, each route's own rows keeping their order.
- * Pair with `groupBy="route"` and `groupSortBy="source"` on BusArrivalsBoard.
+ * The Board's bus rows in panel order: filtered to each stop's routes, then
+ * grouped by route in `busPanelRouteOrder`, each route's own rows keeping
+ * their order. Pair with `groupBy="route"` and `groupSortBy="source"` on
+ * BusArrivalsBoard.
  */
 export const orderBusPanelRows = <T extends BusPanelRow>(
   rows: readonly T[],
   stopIds: readonly string[],
-  routes: readonly string[] | undefined
+  routes: StopRoutes | undefined
 ): T[] => {
-  const kept = filterBusRoutes(rows, routes)
+  const kept = filterBusStopRoutes(rows, stopIds, routes)
   const order = busPanelRouteOrder(kept, stopIds, routes)
   const rank = (row: T) => {
     const byId = order.indexOf((row.lineId ?? "").toLowerCase())

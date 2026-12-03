@@ -50,7 +50,7 @@ export type BoardPlaceLabelResult =
 const MAX_CYCLE_DOCK_LABELS = 16
 
 /**
- * Routes that serve a boarding-point bus stop. Used to prefill `b.routes`.
+ * Routes that serve a boarding-point bus stop. Used to prefill `b.sr`.
  */
 export async function getBoardBusStopRoutes(
   stopId: string
@@ -71,6 +71,40 @@ export async function getBoardBusStopRoutes(
       err instanceof Error ? err.message : "Could not load routes."
     return { ok: false, error: message }
   }
+}
+
+/**
+ * Where each route at a stop is heading, from TfL's timetable (not live
+ * arrivals), so a route with no bus due (a night route by day) still names
+ * its destination. Keyed by stop, then by lower-case route id.
+ */
+export async function getBoardBusStopDestinations(
+  stopIds: readonly string[]
+): Promise<Record<string, Record<string, string>>> {
+  const ids = [
+    ...new Set(stopIds.map((id) => id.trim()).filter(isBoardableBusStopId)),
+  ].slice(0, MAX_CYCLE_DOCK_LABELS)
+  const client = getTflClient()
+  const entries = await Promise.all(
+    ids.map(async (id) => {
+      const byRoute: Record<string, string> = {}
+      try {
+        for (const section of await client.stopPoint.getRoute(id)) {
+          const route = (section.lineId ?? "").toLowerCase()
+          const text = (
+            section.vehicleDestinationText ||
+            section.destinationName ||
+            ""
+          ).trim()
+          if (route && text && !byRoute[route]) byRoute[route] = text
+        }
+      } catch {
+        // No timetable for this stop: its rows fall back to live arrivals only.
+      }
+      return [id, byRoute] as const
+    })
+  )
+  return Object.fromEntries(entries)
 }
 
 export async function getBoardRiverPiers(): Promise<SearchBoardPlacesResult> {
@@ -285,6 +319,30 @@ export async function searchBoardCycleDocks(
     }
   } catch {
     return { ok: false, error: "Dock search is unavailable right now." }
+  }
+}
+
+/**
+ * Every dock within `radius` of a point, with its counts: one map cell's
+ * worth for the Cycle hire map as it is panned (lib/tfl/customise-map-viewport).
+ */
+export async function getCycleDocksAround(
+  lat: number,
+  lon: number,
+  radius: number
+): Promise<BoardCycleDocksResult> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { ok: false, error: "Invalid coordinates." }
+  }
+  try {
+    const { places } = await getTflClient().bikePoint.getByRadius({
+      lat,
+      lon,
+      radius: Math.min(Math.max(radius, 100), 1_000),
+    })
+    return { ok: true, docks: dockPoints(places) }
+  } catch {
+    return { ok: false, error: "Docks are unavailable right now." }
   }
 }
 

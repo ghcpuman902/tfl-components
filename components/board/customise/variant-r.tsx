@@ -20,9 +20,9 @@ import {
 import {
   CycleEditor,
   RiverEditor,
-  StatusEditor,
-  TrainsEditor,
 } from "@/components/board/customise/editors"
+import { TrainsEditor } from "@/components/board/customise/trains-editor"
+import { StatusEditor } from "@/components/board/customise/status-editor"
 import {
   ICON_BUTTON,
   PanelMenu,
@@ -41,6 +41,7 @@ import {
   useBusStops,
 } from "@/components/board/customise/use-bus-stops"
 import { useCycleDocks } from "@/components/board/customise/use-cycle-docks"
+import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
@@ -53,6 +54,7 @@ import {
   onBoardPanels,
 } from "@/lib/tfl/board-customise"
 import type { BoardPanelKind } from "@/lib/tfl/board-panels"
+import { routesOf } from "@/lib/tfl/customise-selection"
 import { cn } from "@/lib/utils"
 
 const SUB = "flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground"
@@ -83,6 +85,22 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
 const CycleSummary = ({ api }: { api: CustomiseController }) => {
   const { docks, ready } = useCycleDocks(api.cycleDocks)
   const names = docks.flatMap((dock) => (dock ? [tidyDisplayName(dock.name)] : []))
+  return (
+    <span className={SUB}>
+      <span className="truncate">
+        {ready && names.length > 0 ? names.join(", ") : " "}
+      </span>
+    </span>
+  )
+}
+
+/** River boats: the chosen piers' names, in board order (the catalogue is read once, on this device). */
+const RiverSummary = ({ api }: { api: CustomiseController }) => {
+  const { piers, ready } = useRiverMapPiers()
+  const names = api.riverStops.flatMap((id) => {
+    const pier = piers.find((item) => item.id === id)
+    return pier ? [tidyDisplayName(pier.name)] : []
+  })
   return (
     <span className={SUB}>
       <span className="truncate">
@@ -198,9 +216,13 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
 
 /** Route chips for the Buses row, indented like the Trains text column. */
 const BusesChips = ({ api }: { api: CustomiseController }) => {
-  const { routes, ready } = useBusStops(api.busStops)
-  const shown = routes.filter(
-    (route) => !api.busRoutes || api.busRoutes.includes(route)
+  const { stops, routes, ready } = useBusStops(api.busStops)
+  const shown = routes.filter((route) =>
+    stops.some(
+      (stop) =>
+        stop?.routes.includes(route) &&
+        (routesOf(api.busStopRoutes, stop.id)?.includes(route) ?? true)
+    )
   )
   if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
   if (shown.length === 0) return null
@@ -227,6 +249,8 @@ const RowSummary = ({
     return <BusesSummary api={api} />
   if (!off && ready && kind === "cycle" && api.cycleDocks.length > 0)
     return <CycleSummary api={api} />
+  if (!off && ready && kind === "river" && api.riverStops.length > 0)
+    return <RiverSummary api={api} />
   if (!off && kind === "status")
     return (
       <span className="mt-1 mb-1 block">

@@ -12,7 +12,6 @@ import { RAIL_ARRIVALS_DEFAULT_PAGE_SIZE } from "@/lib/tfl/arrivals-defaults"
 import {
   parseDockIdItem,
   parsePanelKind,
-  parseRouteIdItem,
   type BoardPanelKind,
 } from "@/lib/tfl/board-panels"
 
@@ -384,6 +383,23 @@ export const BOARD_SETTINGS = {
     },
   } satisfies ListSetting<readonly string[]>,
 
+  /** Stations after `stop`, in the order they were chosen. */
+  arrivalsMore: {
+    kind: "list",
+    param: "a.more",
+    scope: "arrivals",
+    defaultValue: [] as readonly string[],
+    parseItem: parseOptionalString,
+    serializeItem: (value: string) => value,
+    isDefault: (value: readonly string[]) => value.length === 0,
+    url: true,
+    form: false,
+    ui: {
+      label: "More stations",
+      control: "text",
+    },
+  } satisfies ListSetting<readonly string[]>,
+
   slot1: {
     kind: "list",
     param: "p1",
@@ -437,16 +453,17 @@ export const BOARD_SETTINGS = {
 
   busRoutes: {
     kind: "list",
-    param: "b.routes",
+    param: "b.sr",
     scope: "bus",
     defaultValue: [] as readonly string[],
-    parseItem: parseRouteIdItem,
+    parseItem: parseOptionalString,
     serializeItem: (value: string) => value,
     isDefault: (value: readonly string[]) => value.length === 0,
     url: true,
     form: true,
     ui: {
       label: "Bus routes",
+      help: "Routes at each stop, as stop:route.route. A stop on its own shows every route.",
       control: "text",
     },
   } satisfies ListSetting<readonly string[]>,

@@ -46,6 +46,8 @@ export const TEXT_LINK =
 export const SQUARE_CHECK =
   "size-5 shrink-0 appearance-none border border-input bg-background checked:border-foreground checked:bg-foreground checked:shadow-[inset_0_0_0_3px_var(--background)]"
 
+export { ChosenMark } from "@/components/board/customise/chosen-mark"
+
 const ROUNDEL: Record<BoardPanelKind, RoundelPreset> = {
   rail: "underground",
   bus: "buses",

@@ -60,10 +60,10 @@ test.describe("landing URL state", () => {
     expect(hash).toMatch(/stopName=Blackhorse/)
 
     await page.reload({ waitUntil: "domcontentloaded" })
-    await expect(page.locator("[data-slot=arrivals-board]")).toContainText(
-      /Blackhorse Road/,
-      { timeout: 30_000 }
-    )
+    // For a moment after a reload the default board and the picked one are both in the page.
+    await expect(
+      page.locator("[data-slot=arrivals-board]", { hasText: /Blackhorse Road/ })
+    ).toHaveCount(1, { timeout: 30_000 })
     expect(new URL(page.url()).hash).toBe(hash)
   })
 

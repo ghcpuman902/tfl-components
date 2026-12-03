@@ -19,6 +19,8 @@ import {
   pierMapLabel,
   pointInBounds,
   pointsByDistance,
+  pointsOutsideView,
+  stopsWithoutLiveTimes,
   selectCycleDock,
   busStopToExplorerPoint,
   selectRiverPier,
@@ -98,6 +100,36 @@ describe("customise editor selection", () => {
       "BikePoints_2",
     ])
     assert.deepEqual(selectCycleDock(["BikePoints_1"], "  "), ["BikePoints_1"])
+  })
+
+  it("finds the chosen stops the view does not show", () => {
+    const view = { west: -0.15, east: -0.1, south: 51.5, north: 51.52 }
+    const points = [
+      { id: "in", lat: 51.51, lon: -0.12 },
+      { id: "out", lat: 51.6, lon: -0.12 },
+      { id: "unchosen", lat: 51.6, lon: -0.12 },
+      { id: "unplaced" },
+    ]
+    assert.deepEqual(
+      pointsOutsideView(points, new Set(["in", "out", "unplaced"]), view).map(
+        (point) => point.id
+      ),
+      ["out"]
+    )
+  })
+
+  it("marks stops with no live times only once a read has finished", () => {
+    const ids = ["A", "B"]
+    const read = { data: [{ naptanId: "A" }], fetchError: null, fetchedAt: 1 }
+    assert.deepEqual([...stopsWithoutLiveTimes(ids, read)], ["B"])
+    assert.deepEqual(
+      [...stopsWithoutLiveTimes(ids, { ...read, data: [], fetchedAt: null })],
+      []
+    )
+    assert.deepEqual(
+      [...stopsWithoutLiveTimes(ids, { ...read, fetchError: "failed" })],
+      ids
+    )
   })
 
   it("keeps the nothing-near note as one line", () => {

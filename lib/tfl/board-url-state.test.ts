@@ -135,7 +135,7 @@ describe("parseBoardConfig", () => {
     assert.deepEqual(config.slots.p1, ["rail", "bus", "cycle"])
     assert.deepEqual(config.slots.p2, ["status"])
     assert.equal(config.bus.stop, "490000091G")
-    assert.deepEqual(config.bus.routes, ["73", "n8"])
+    assert.deepEqual(config.bus.stopRoutes, { "490000091G": ["73", "n8"] })
     assert.deepEqual(config.cycle.docks, ["BikePoints_237", "BikePoints_46"])
   })
 
@@ -376,6 +376,64 @@ describe("buildBoardHref", () => {
   })
 })
 
+describe("several stops in a link", () => {
+  const rewrite = (link: string) => {
+    const href = buildBoardHref(parseBoardConfig(link))
+    return href.slice(href.indexOf("#"))
+  }
+
+  it("reads an older b.routes as each stop's list and writes b.sr instead", () => {
+    const link = "p1=bus&b.stop=A,B&b.routes=15,100"
+    assert.deepEqual(parseBoardConfig(link).bus.stopRoutes, {
+      A: ["15", "100"],
+      B: ["15", "100"],
+    })
+    const hash = rewrite(link)
+    assert.match(hash, /b\.sr=A:15\.100,B:15\.100/)
+    assert.doesNotMatch(hash, /b\.routes/)
+    assert.deepEqual(parseBoardConfig(hash).bus, parseBoardConfig(link).bus)
+  })
+
+  it("b.sr wins over b.routes; a stop on its own shows every route", () => {
+    const { bus } = parseBoardConfig("b.stop=A,B&b.routes=42&b.sr=A:15.100,B")
+    assert.deepEqual(bus.stopRoutes, { A: ["15", "100"] })
+  })
+
+  it("drops routes of a stop that is no longer on the board", () => {
+    assert.doesNotMatch(rewrite("p1=bus&b.stop=A&b.sr=A,B:15"), /b\.sr/)
+  })
+
+  it("reads stop alone as before, and stations after it from a.more", () => {
+    assert.equal(parseBoardConfig("stop=A").arrivals.moreStops, undefined)
+    const config = parseBoardConfig("stop=A&a.more=B,C,A")
+    assert.equal(config.stop, "A")
+    assert.deepEqual(config.arrivals.moreStops, ["B", "C"])
+    assert.deepEqual(
+      parseBoardConfig(rewrite("stop=A&a.more=B,C")).arrivals.moreStops,
+      ["B", "C"]
+    )
+  })
+
+  it("keeps the query's stop and name on the first station", () => {
+    const href = buildBoardHref({
+      stop: "A",
+      stopName: "First",
+      arrivals: { moreStops: ["B"] },
+    })
+    const query = new URLSearchParams(
+      href.slice(href.indexOf("?"), href.indexOf("#"))
+    )
+    assert.equal(query.get("stop"), "A")
+    assert.equal(query.get("stopName"), "First")
+  })
+
+  it("reads one pier or several", () => {
+    assert.equal(parseBoardConfig("r.stop=A").river.stop, "A")
+    assert.equal(parseBoardConfig("r.stop=A,B").river.stop, "A,B")
+    assert.match(rewrite("p1=river&r.stop=A,B"), /r\.stop=A,B/)
+  })
+})
+
 describe("describeBoardHrefSegments", () => {
   it("returns an empty list for defaults", () => {
     assert.deepEqual(describeBoardHrefSegments({}), [])
@@ -400,7 +458,7 @@ describe("describeBoardHrefSegments", () => {
       describeBoardHrefSegments({
         stop: "940GZZLIVST",
         slots: { p1: ["rail", "bus"], p2: [] },
-        bus: { stop: "490000091G", routes: ["73"] },
+        bus: { stop: "490000091G", stopRoutes: { "490000091G": ["73"] } },
         river: { stop: "930GCAW" },
         cycle: { docks: ["BikePoints_237"] },
         status: { lines: ["elizabeth"], overview: "selection" },

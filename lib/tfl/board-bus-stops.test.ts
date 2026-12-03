@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 import {
   busArrivalsRequest,
   busPanelRouteOrder,
+  busStopRoutesFromBoardWide,
   mergeArrivalsByTime,
   orderBusPanelRows,
   parseBusStopIds,
@@ -66,11 +67,30 @@ describe("Board bus panel follows the customise editor's order", () => {
     assert.deepEqual(busPanelRouteOrder(rows, ["490G2", "490G1"], undefined), ["8", "73", "25", "390"])
   })
 
-  it("b.routes in its dragged order wins and drops the routes it leaves out", () => {
-    const ordered = orderBusPanelRows(rows, ["490G1", "490G2"], ["73", "25"])
+  it("an old board-wide b.routes keeps its dragged order and drops the routes it leaves out", () => {
+    const stops = ["490G1", "490G2"]
+    const ordered = orderBusPanelRows(
+      rows,
+      stops,
+      busStopRoutesFromBoardWide(stops, ["73", "25"])
+    )
     assert.deepEqual(
       ordered.map((row) => row.id),
       ["1", "5", "4"]
+    )
+  })
+
+  it("one stop's routes do not filter another stop's", () => {
+    const shared = [
+      ...rows,
+      { id: "6", naptanId: "490G1", lineId: "73", lineName: "73" },
+    ]
+    const ordered = orderBusPanelRows(shared, ["490G1", "490G2"], {
+      "490G1": ["25"],
+    })
+    assert.deepEqual(
+      ordered.map((row) => row.id),
+      ["4", "3", "1", "5"]
     )
   })
 

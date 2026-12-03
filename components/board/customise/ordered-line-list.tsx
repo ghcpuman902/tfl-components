@@ -5,6 +5,7 @@ import { ArrowUpToLineIcon, PlusIcon, XIcon } from "lucide-react"
 import {
   DragGrip,
   PRESS_SURFACE,
+  WHOLE_ROW_SURFACE,
   useDragOrder,
 } from "@/components/board/customise/drag-order"
 import {
@@ -33,7 +34,7 @@ const lineItem = (id: string): OrderedItem => ({
 })
 
 /**
- * Vertical priority list. Drag the grip (on touch, hold a row then drag),
+ * Vertical priority list. Drag the row anywhere or its grip (on touch, hold a row then drag),
  * or use ⤒ to move a line to the top, or arrow keys on the grip. ✕ takes a
  * line out. With `hidden`, a row can also be dragged into a Hidden zone
  * below the list; `flush` drops the touch inset so rows start at the edge.
@@ -69,6 +70,7 @@ export const OrderedLineList = ({
     useDragOrder<HTMLOListElement>({
       ids,
       onPlace,
+      wholeRow: true,
       dropZone: hidden
         ? { ref: zoneRef, canDrop: hidden.canHide, onDrop: hidden.onHide }
         : undefined,
@@ -94,6 +96,7 @@ export const OrderedLineList = ({
                 "flex min-h-11 gap-1 border-b border-border last:border-b-0",
                 top ? "items-start" : "items-center",
                 PRESS_SURFACE,
+                ids.length > 1 && WHOLE_ROW_SURFACE,
                 motion.className
               )}
               style={motion.style}
@@ -106,10 +109,12 @@ export const OrderedLineList = ({
                   top && "items-start [&>button]:h-11"
                 )}
               />
+              {/* Always two digits wide, so names never move when the count passes 9. */}
               <span
+                data-row-number
                 className={cn(
-                  "shrink-0 text-right text-sm text-muted-foreground tabular-nums",
-                  top ? "w-4 pt-3 leading-5" : "w-6"
+                  "w-[2ch] shrink-0 text-right text-sm text-muted-foreground tabular-nums",
+                  top && "pt-3 leading-5"
                 )}
               >
                 {index + 1}
@@ -149,10 +154,12 @@ export const OrderedLineList = ({
       </ol>
       {footer}
       {hidden ? (
-        <div className="space-y-1 pt-4">
-          <SectionHeading>Hidden</SectionHeading>
+        // The drop zone sits tight under its own list (8 px), so it reads as this list's;
+        // the space before the next section is the section's own.
+        <div className="pt-2">
           <div
             ref={zoneRef}
+            data-hide-zone
             className={cn(
               "border-y border-dashed border-foreground/40 px-3 py-2 text-sm text-muted-foreground",
               dropping && "bg-muted text-foreground"
@@ -161,7 +168,8 @@ export const OrderedLineList = ({
             {hidden.hint}
           </div>
           {hidden.ids.length > 0 ? (
-            <div className="pt-3">
+            <div className="space-y-1 pt-2">
+              <SectionHeading>Hidden</SectionHeading>
               <ul aria-label="Hidden" className="border-y border-border">
                 {hidden.ids.map((id) => {
                   const { name, body } = item(id)

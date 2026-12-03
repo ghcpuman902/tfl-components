@@ -96,8 +96,17 @@ import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
+import { ChosenMark } from "@/components/board/customise/chosen-mark"
 import { cn } from "@/lib/utils"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
+import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
+import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
+
+/** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
+const pointsWithHover = (event: { pointerType: string }) =>
+  event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
+
 
 /** Enough rows that every stop of a same-name place (Bank Station A–K) arrives. */
 const INSTANT_LIMIT = 40
@@ -251,8 +260,18 @@ const ListName = ({ name }: { name: string }) => {
 
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
-    ? `${row.name}, station`
-    : `${row.name}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    ? `${tidyDisplayName(row.name)}, station`
+    : `${tidyDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+
+/**
+ * A lit row runs edge to edge: the fill carries on over the list's side
+ * padding (1rem) without moving anything. Used only while a mouse hovers.
+ */
+export const ROW_HOVER =
+  "bg-muted shadow-[-1rem_0_0_var(--color-muted),1rem_0_0_var(--color-muted)]"
+
+/** A results scroller keeps a fixed gutter for its scrollbar, so rows never shift sideways. */
+export const SCROLL_GUTTER = "[scrollbar-gutter:stable] [scrollbar-width:thin]"
 
 const pointOfRow = (row: StopRow): ExplorerPoint => ({
   id: row.id,
@@ -361,7 +380,10 @@ type Entry = {
 }
 
 export const dockCounts = (dock: ExplorerPoint) =>
-  `${Math.max(0, (dock.bikes ?? 0) - (dock.eBikes ?? 0))} bikes · ${dock.eBikes ?? 0} e-bikes · ${dock.spaces ?? 0} spaces`
+  // Counts not read yet are unknown, not zero: a blank line of the same height until they arrive.
+  dock.bikes == null && dock.eBikes == null && dock.spaces == null
+    ? "\u00a0"
+    : `${Math.max(0, (dock.bikes ?? 0) - (dock.eBikes ?? 0))} bikes · ${dock.eBikes ?? 0} e-bikes · ${dock.spaces ?? 0} spaces`
 
 export const DockMarker = ({ dock }: { dock: ExplorerPoint }) => {
   const bikes = dock.bikes ?? 0
@@ -391,6 +413,7 @@ const MODE_COPY: Record<SearchMode, { label: string; list: string; all: string; 
   rail: { label: "Search a station", list: "Matching stations", all: "stations", field: "Station" },
   bus: { label: "Search a bus stop", list: "Matching bus stops", all: "stops", field: "Bus stop" },
   cycle: { label: "Search a dock", list: "Matching docks", all: "docks", field: "Dock" },
+  river: { label: "Search a pier", list: "Matching piers", all: "piers", field: "Pier" },
 }
 
 /** Cycle mode: docks by name, or nearest the anchor while the field is empty. */
@@ -444,7 +467,7 @@ export type PlaceSearchProps = {
    */
   mode?: SearchMode
   placeholder?: string
-  /** Ids already on the board; their rows say so. */
+  /** Ids already on the board; their rows show the round tick instead of the +. */
   chosenIds?: readonly string[]
   /** Cycle mode: a dock was picked. */
   onSelectDock?: (dock: ExplorerPoint) => void
@@ -454,10 +477,25 @@ export type PlaceSearchProps = {
   aside?: ReactNode
   onOpenChange?: (open: boolean) => void
   /**
+   * Customise discovery on a wide screen: the open view stays inside its
+   * container (the right column over the editor's own map) instead of
+   * covering the page. No second map; the results list is the one scroller.
+   */
+  contained?: boolean
+  /** Contained only: shown between the field and the results (the phone sheet's map). */
+  between?: ReactNode
+  /**
+   * Contained only: the listed results as map points while a query is typed
+   * (null otherwise), so the editor's own map can pin and frame them.
+   */
+  onResultPoints?: (points: readonly ExplorerPoint[] | null) => void
+  /**
    * Bus or dock editor: "Near me" hands your position to the editor (its own
    * map flies there) instead of opening the search view over the page.
    */
   onLocate?: (at: { lat: number; lon: number }) => void
+  /** River editor: the piers it searches (on this device, no request), nearest first at rest. */
+  piers?: readonly ExplorerPoint[]
 }
 
 /**
@@ -483,6 +521,10 @@ export const PlaceSearch = ({
   aside,
   onOpenChange,
   onLocate,
+  contained = false,
+  between,
+  onResultPoints,
+  piers,
 }: PlaceSearchProps) => {
   const [state, dispatch] = useReducer(combinedReducer, initialCombinedState)
   const [open, setOpen] = useState(false)
@@ -616,6 +658,12 @@ export const PlaceSearch = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [located])
 
+  // The station list arrived after a query was typed: work the same query out again.
+  const stationCount = stations.length
+  useEffect(() => {
+    if (stationCount > 0) searchRef.current?.indexReady()
+  }, [stationCount])
+
   // The index is a big static chunk: fetched when the browser is idle or the box is focused.
   const ensureIndex = () => {
     if (kitRef.current) return
@@ -693,7 +741,22 @@ export const PlaceSearch = ({
   const near =
     located ?? (anchor?.lat != null && anchor.lon != null ? { lat: anchor.lat, lon: anchor.lon } : undefined)
   const dockSearch = useDockSearch(open && mode === "cycle", state.query, near)
-  const docks = dockSearch.docks
+  // Docks and piers list as points, not stop-index rows.
+  const pointsMode = mode === "cycle" || mode === "river"
+  const pierQuery = mode === "river" && open ? state.query : null
+  const pierMatches = useMemo(
+    () =>
+      pierQuery == null || !piers
+        ? []
+        : pointsByDistance(
+            filterExplorerRiverPoints(piers, pierQuery),
+            near ?? { lat: 51.5074, lon: -0.1278 }
+          ),
+    // `near` is read for the order only; it changes with the anchor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pierQuery, piers, near?.lat, near?.lon]
+  )
+  const docks = mode === "river" ? pierMatches : dockSearch.docks
   const chosen = new Set(chosenIds ?? [])
 
   if (!typed && pinnedRange) setPinnedRange(null)
@@ -786,13 +849,13 @@ export const PlaceSearch = ({
     setPinnedRange(range)
   }
   const groups = useMemo(() => groupSearchRows(rows), [rows])
-  const best = mode === "cycle" ? undefined : groups.best
+  const best = pointsMode ? undefined : groups.best
   const shown: { all: boolean } =
     expanded.query === state.query ? expanded : { all: false }
-  const items = mode === "cycle" ? [] : shown.all ? groups.items : groups.items.slice(0, COLLAPSED_ITEMS)
-  const hasMore = mode !== "cycle" && !shown.all && groups.items.length > COLLAPSED_ITEMS
+  const items = pointsMode ? [] : shown.all ? groups.items : groups.items.slice(0, COLLAPSED_ITEMS)
+  const hasMore = !pointsMode && !shown.all && groups.items.length > COLLAPSED_ITEMS
   useEffect(() => {
-    if (mode === "cycle") return
+    if (pointsMode) return
     const listed = rows
       .filter((row) => row.lat != null && row.lon != null)
       .map(pointOfRow)
@@ -806,10 +869,10 @@ export const PlaceSearch = ({
       )
     }
     setStoredMapPoints(pointStoreValues(mapPointStoreRef.current))
-  }, [mode, rows, open, index, frame, mapStoreArmed])
+  }, [pointsMode, rows, open, index, frame, mapStoreArmed])
 
   const points = useMemo(() => {
-    if (mode === "cycle") {
+    if (pointsMode) {
       return docks.filter((dock) => dock.lat != null && dock.lon != null)
     }
     const listed = rows
@@ -818,7 +881,33 @@ export const PlaceSearch = ({
     // Until the user pans or zooms, draw only the current list so the
     // approved search view stays pixel-identical.
     return mapStoreArmed ? storedMapPoints : listed
-  }, [docks, mode, rows, mapStoreArmed, storedMapPoints])
+  }, [docks, pointsMode, rows, mapStoreArmed, storedMapPoints])
+
+  // Contained: hand the listed results to the editor's map while typing.
+  const resultPointsRef = useRef(onResultPoints)
+  useEffect(() => {
+    resultPointsRef.current = onResultPoints
+  })
+  // Only the rows the list shows, so the map frames what you can read.
+  // Keyed by ids: the list arrays are rebuilt every render.
+  const listedRows = [best, ...items.map((item) => item.row)].filter(
+    (row): row is StopRow => row != null && row.lat != null && row.lon != null
+  )
+  const listedKey = listedRows.map((row) => row.id).join(",")
+  const listedPoints = useMemo(
+    () =>
+      pointsMode
+        ? points
+        : listedKey
+          ? listedRows.map(pointOfRow)
+          : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pointsMode, points, listedKey]
+  )
+  const shownResults = contained && open && typed ? listedPoints : null
+  useEffect(() => {
+    resultPointsRef.current?.(shownResults)
+  }, [shownResults])
 
   // Typed: the result stops stay pins at any zoom; the other stops in view are the dots below the pin zoom.
   const drawsDots = mode === undefined || mode === "bus"
@@ -868,8 +957,11 @@ export const PlaceSearch = ({
   const pushRow = (row: StopRow) =>
     entries.push({ option: { id: row.id, label: rowLabel(row) }, row })
   if (best) pushRow(best)
-  for (const dock of mode === "cycle" ? docks : [])
-    entries.push({ option: { id: dock.id, label: `${tidyDisplayName(dock.name)}, dock` }, dock })
+  for (const dock of pointsMode ? docks : [])
+    entries.push({
+      option: { id: dock.id, label: `${tidyDisplayName(dock.name)}, ${mode === "river" ? "pier" : "dock"}` },
+      dock,
+    })
   for (const item of items) pushRow(item.row)
   const options = entries.map((entry) => entry.option)
   const active = activeId ? options.findIndex((option) => option.id === activeId) : -1
@@ -883,8 +975,8 @@ export const PlaceSearch = ({
   }
   const rowById = new Map(rows.map((row) => [row.id, row]))
   const dockById = new Map(docks.map((dock) => [dock.id, dock]))
-  // The sticky row holds the best match; in cycle mode, the first dock.
-  const head = best ? entries[0] : mode === "cycle" ? entries[0] : undefined
+  // The sticky row holds the best match; for docks and piers, the first one.
+  const head = best ? entries[0] : pointsMode ? entries[0] : undefined
   const mapSelectedId = entries[active]?.row?.id ?? entries[active]?.dock?.id ?? head?.row?.id ?? head?.dock?.id
 
   const locate = () => {
@@ -895,7 +987,7 @@ export const PlaceSearch = ({
     setLocateNote(undefined)
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
-        if ((mode === "bus" || mode === "cycle") && onLocate) {
+        if ((mode === "bus" || mode === "cycle" || mode === "river") && onLocate) {
           if (open) close()
           onLocate({ lat: coords.latitude, lon: coords.longitude })
           return
@@ -924,19 +1016,28 @@ export const PlaceSearch = ({
     )
   }
 
+  // The station list is a separate load: until it is in, "no match" would be a guess.
+  const stationsReady = mode !== "rail" || stations.length > 0
+  const waitingForList = mode === "rail" && Boolean(state.query.trim()) && rows.length === 0 && !stationsReady
   const empty =
-    mode === "cycle"
+    mode === "river"
+      ? docks.length === 0 && Boolean(state.query.trim())
+      : mode === "cycle"
       ? !dockSearch.pending && !dockSearch.error && docks.length === 0 && Boolean(state.query.trim())
-      : state.query.trim() && rows.length === 0 && indexReady && (state.status === "ok" || state.status === "idle")
+      : state.query.trim() && rows.length === 0 && indexReady && stationsReady && (state.status === "ok" || state.status === "idle")
   const nearestNote = mode && !state.query.trim() && entries.length > 0 ? "Nearest first." : null
   const footer =
-    mode === "cycle"
+    mode === "river"
+      ? empty ? noMatchFor(mode) : nearestNote
+      : mode === "cycle"
       ? (dockSearch.error ?? (empty ? noMatchFor(mode) : nearestNote))
       : state.status === "slow"
         ? "Searching bus stops…"
         : state.status === "failed"
           ? state.message
-          : empty
+          : waitingForList
+            ? "Loading stations…"
+            : empty
             ? mode
               ? noMatchFor(mode)
               : NO_PLACES
@@ -951,25 +1052,35 @@ export const PlaceSearch = ({
     onMouseEnter: () => setActiveId(option.id),
   })
 
+  // An editor's search shows each result's state as the round + or tick; the homepage's has none.
+  const marked = chosenIds !== undefined
+
   const rowBody = (row: StopRow) => {
     const station =
       row.kind === "station"
         ? stationPointOfRow(row, stations, hubStationIds)
         : undefined
-    const detail = chosen.has(row.id)
-      ? "On the board"
-      : row.kind === "station"
+    // The chosen state is the round mark at the row end, so the detail never changes with it.
+    const detail =
+      row.kind === "station"
         ? station?.zone
           ? `Zone ${station.zone}`
           : ""
         : row.towards
           ? `towards ${row.towards}`
           : ""
+    const isChosen =
+      chosen.has(row.id) ||
+      Boolean(
+        station &&
+          (chosen.has(station.id) ||
+            (station.aliasIds ?? []).some((id) => chosen.has(id)))
+      )
     return (
       <>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2 text-lg leading-snug">
-            <ListName name={row.name} />
+            <ListName name={tidyDisplayName(row.name)} />
             {row.kind === "bus" && row.letter ? (
               <StopLetterBadge letter={row.letter} size="sm" />
             ) : null}
@@ -987,21 +1098,39 @@ export const PlaceSearch = ({
         ) : (
           <RouteChips routes={dayRoutes(row.lines)} max={6} />
         )}
+        {marked ? <ChosenMark chosen={isChosen} className="self-start" /> : null}
       </>
     )
   }
 
-  const dockBody = (dock: ExplorerPoint) => (
+  // One list, one row height: every row keeps the count line (blank until its counts are read), or none does.
+  const anyCounts = docks.some(
+    (dock) => dock.bikes != null || dock.eBikes != null || dock.spaces != null
+  )
+  const dockBody = (dock: ExplorerPoint) => mode === "river" ? (
+    <>
+      <span className="min-w-[min(100%,12rem)] flex-1">
+        <span className="flex min-w-0 text-lg leading-snug">
+          <ListName name={tidyDisplayName(dock.name)} />
+        </span>
+      </span>
+      <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} />
+      {marked ? <ChosenMark chosen={chosen.has(dock.id)} className="self-start" /> : null}
+    </>
+  ) : (
     <>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 text-lg leading-snug">
           <ListName name={tidyDisplayName(dock.name)} />
         </span>
-        <span className="block text-sm text-pretty text-muted-foreground">
-          {chosen.has(dock.id) ? "On the board" : dockCounts(dock)}
-        </span>
+        {anyCounts ? (
+          <span className="block text-sm text-pretty text-muted-foreground">
+            {dockCounts(dock)}
+          </span>
+        ) : null}
       </span>
       <DockMarker dock={dock} />
+      {marked ? <ChosenMark chosen={chosen.has(dock.id)} /> : null}
     </>
   )
   const entryBody = (entry: Entry) =>
@@ -1015,16 +1144,22 @@ export const PlaceSearch = ({
       {/* Open: covers only the main area under the header; the nav stays visible and on top. */}
       <div
         className={
-          open
-            ? "fixed inset-x-0 top-(--site-header-height) bottom-0 flex justify-center bg-background"
-            : undefined
+          contained
+            ? "flex min-h-0 flex-col"
+            : open
+              ? "fixed inset-x-0 top-(--site-header-height) bottom-0 flex justify-center bg-background"
+              : undefined
         }
       >
         <div
-          className={cn("flex w-full flex-col", open && "h-full max-w-3xl min-w-0")}
-          style={open ? { paddingTop: openTop } : undefined}
+          className={cn(
+            "flex w-full flex-col",
+            contained ? "min-h-0" : open && "h-full max-w-3xl min-w-0"
+          )}
+          style={open && !contained ? { paddingTop: openTop } : undefined}
         >
-          <div className={cn(open && "shrink-0 px-4 sm:px-8")}>
+          {/* Contained: the field area ends in its own hairline, so scrolled rows go under that, clear of the text's underline. */}
+          <div className={cn(contained ? "shrink-0 border-b border-border px-4 pb-2" : open && "shrink-0 px-4 sm:px-8")}>
             {/* Square hairline underline, no fill: the approved A5 field (the DROP SQUARE exception). */}
             <div
               ref={fieldRef}
@@ -1120,8 +1255,10 @@ export const PlaceSearch = ({
               </p>
             ) : null}
           </div>
+          {contained && between ? <div className="shrink-0">{between}</div> : null}
           {open ? (
             <>
+              {contained ? null : (
               <div data-search-map className="relative min-h-0 flex-1">
                 <SearchMap
                   points={points}
@@ -1177,15 +1314,18 @@ export const PlaceSearch = ({
                   className="min-h-0 rounded-none border-0"
                 />
               </div>
+              )}
               <div
                 id={listId}
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
-                className="shrink-0"
+                data-search-results={contained ? "contained" : undefined}
+                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain", SCROLL_GUTTER) : "shrink-0"}
               >
                 <div
                   className={cn(
-                    "flex min-h-16 items-center gap-3 px-4 py-2 sm:px-8",
+                    "flex min-h-16 items-center gap-3 px-4 py-2",
+                    !contained && "sm:px-8",
                     head && "cursor-pointer bg-muted"
                   )}
                   {...(head ? optionProps(head.option, 0) : { role: "presentation" })}
@@ -1196,8 +1336,8 @@ export const PlaceSearch = ({
                 <ul
                   role="group"
                   aria-label="More results"
-                  className="overflow-y-auto overscroll-contain px-4 sm:px-8"
-                  style={{ height: keyboardPx }}
+                  className={contained ? "px-4" : "overflow-y-auto overscroll-contain px-4 sm:px-8"}
+                  style={contained ? undefined : { height: keyboardPx }}
                 >
                   {entries.map((entry, at) =>
                     at === 0 && head ? null : (
@@ -1205,8 +1345,9 @@ export const PlaceSearch = ({
                         key={entry.option.id}
                         className={cn(
                           listRow,
-                          entry.dock && "items-center",
-                          at === active && "bg-muted"
+                          entry.dock && mode !== "river" && "items-center",
+                          entry.dock && mode === "river" && "flex-wrap gap-y-1",
+                          at === active && (contained ? ROW_HOVER : "bg-muted")
                         )}
                         {...optionProps(entry.option, at)}
                         onClick={() => activate(entry)}
@@ -1258,18 +1399,45 @@ export const PlaceSearch = ({
         ) : null}
       </div>
       {/* Holds the field's place in the page while the field sits in the open view. */}
-      {open ? <div aria-hidden className="h-[4.5rem] sm:h-[5.5rem]" /> : null}
+      {open && !contained ? <div aria-hidden className="h-[4.5rem] sm:h-[5.5rem]" /> : null}
     </div>
   )
 }
 
 /** A search result as the station/stop list draws it: name, optional detail, line marks. */
+/** A pier's river routes: the Board's river chips, balanced by the shared chip column. */
+export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
+  routes.length > 0 ? (
+    <RouteChipColumn
+      routes={routes}
+      widen
+      className="min-w-0 justify-start"
+      renderChip={(route) => (
+        <span className="inline-flex flex-col">
+          <RiverRouteChip lineId={route} />
+          <span
+            data-line=""
+            className="[--line-raw:var(--river-line-day)] dark:[--line-raw:var(--river-line-night)]"
+            style={riverRouteUnderlineVars(route) as CSSProperties}
+          >
+            <LineColorBar heightClass="h-1" />
+          </span>
+        </span>
+      )}
+    />
+  ) : null
+
 export const SearchResultRow = ({
   name,
   detail,
   lines,
   routes,
   onSelect,
+  pressed,
+  end,
+  bare,
+  hovered,
+  onHoverChange,
 }: {
   name: string
   detail?: string
@@ -1277,15 +1445,39 @@ export const SearchResultRow = ({
   /** River route ids (`rb1`). Drawn with the Board's river chip, not line dashes. */
   routes?: readonly string[]
   onSelect: () => void
+  /** Set where the row toggles: whether it is chosen, with its mark in `end`. */
+  pressed?: boolean
+  end?: ReactNode
+  /** No hairline under the row (a card with nothing below it). */
+  bare?: boolean
+  /** Its pin is under the pointer. */
+  hovered?: boolean
+  onHoverChange?: (hovered: boolean) => void
 }) => (
-  <li>
+  <li
+    className={hovered ? ROW_HOVER : undefined}
+    // A real pointer only: a tap must not leave the row lit (touch has no hover).
+    onPointerEnter={
+      onHoverChange &&
+      ((event) => {
+        if (pointsWithHover(event)) onHoverChange(true)
+      })
+    }
+    onPointerLeave={
+      onHoverChange &&
+      ((event) => {
+        if (pointsWithHover(event)) onHoverChange(false)
+      })
+    }
+  >
     <button
       type="button"
       className={
         routes && routes.length > 0
-          ? "flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 border-b border-border py-2.5 text-left"
-          : "flex min-h-14 w-full cursor-pointer items-start gap-3 border-b border-border py-2.5 text-left"
+          ? cn("flex min-h-14 w-full cursor-pointer flex-wrap items-start gap-x-3 gap-y-1 py-2.5 text-left", !bare && "border-b border-border")
+          : cn("flex min-h-14 w-full cursor-pointer items-start gap-3 py-2.5 text-left", !bare && "border-b border-border")
       }
+      aria-pressed={pressed}
       onClick={onSelect}
     >
       <span className={routes && routes.length > 0 ? "min-w-[min(100%,12rem)] flex-1" : "min-w-0 flex-1"}>
@@ -1299,28 +1491,13 @@ export const SearchResultRow = ({
         ) : null}
       </span>
       {routes && routes.length > 0 ? (
-        <RouteChipColumn
-          routes={routes}
-          widen
-          className="min-w-0 justify-start"
-          renderChip={(route) => (
-            <span className="inline-flex flex-col">
-              <RiverRouteChip lineId={route} />
-              <span
-                data-line=""
-                className="[--line-raw:var(--river-line-day)] dark:[--line-raw:var(--river-line-night)]"
-                style={riverRouteUnderlineVars(route) as CSSProperties}
-              >
-                <LineColorBar heightClass="h-1" />
-              </span>
-            </span>
-          )}
-        />
+        <SearchResultRoutes routes={routes} />
       ) : lines && lines.length > 0 ? (
         <span className="max-w-[45%] shrink-0 self-start pt-2">
           <LineMarks lines={lines} />
         </span>
       ) : null}
+      {end}
     </button>
   </li>
 )

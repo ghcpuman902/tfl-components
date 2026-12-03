@@ -163,7 +163,7 @@ describe("homepage search field", () => {
     // The badge is the name's next sibling in the same row.
     assert.match(
       search,
-      /<ListName name=\{row\.name\} \/>\s*\{row\.kind === "bus" && row\.letter \? \(\s*<StopLetterBadge letter=\{row\.letter\} size="sm" \/>/
+      /<ListName name=\{tidyDisplayName\(row\.name\)\} \/>\s*\{row\.kind === "bus" && row\.letter \? \(\s*<StopLetterBadge letter=\{row\.letter\} size="sm" \/>/
     )
   })
 

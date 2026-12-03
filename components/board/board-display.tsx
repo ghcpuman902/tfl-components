@@ -26,7 +26,9 @@ import {
 } from "@/components/board/board-view-demo-notice"
 import { BusArrivalsBoard } from "@/components/tfl/arrivals/bus-arrivals-board"
 import { RailArrivalsBoard } from "@/components/tfl/arrivals/rail-arrivals-board"
+import { BoardMoreStation } from "@/components/board/board-more-stations"
 import { RiverBusArrivalsBoard } from "@/components/tfl/arrivals/river-bus-arrivals-board"
+import { arrivalsByPier, riverPierIds } from "@/lib/tfl/river-piers"
 import {
   CycleHireDocksDisplay,
   CycleHireDocksDisplaySkeleton,
@@ -535,7 +537,12 @@ export const BoardDisplay = ({
     [config.bus.stop]
   )
   const busStopId = busStopIds[0] ?? ""
-  const riverStopId = config.river.stop ?? ""
+  // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
+  const riverStopIds = useMemo(
+    () => riverPierIds(config.river.stop),
+    [config.river.stop]
+  )
+  const riverStopId = riverStopIds[0] ?? ""
   const cycleDockIds = config.cycle.docks ?? []
 
   const busRequest = busArrivalsRequest(
@@ -547,7 +554,7 @@ export const BoardDisplay = ({
     siteScope: "board",
   })
   const riverArrivals = useDualPathArrivals({
-    stopPointId: boardReady && showRiver ? riverStopId : "",
+    ...busArrivalsRequest(boardReady && showRiver ? riverStopIds.join(",") : ""),
     appKeyOverride: boardReady ? appKey : null,
     siteScope: "board",
   })
@@ -912,10 +919,11 @@ export const BoardDisplay = ({
     stopId,
   ])
 
-  // Route sections in the editor's order: `b.routes` as dragged, else by `b.stop` order.
+  // Route sections in the editor's order: by `b.stop`, each stop's routes as dragged.
   const busData = useMemo(
-    () => orderBusPanelRows(busArrivals.data, busStopIds, config.bus.routes),
-    [busArrivals.data, busStopIds, config.bus.routes]
+    () =>
+      orderBusPanelRows(busArrivals.data, busStopIds, config.bus.stopRoutes),
+    [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
   // The header names the first stop in `b.stop` order, not whichever stop's bus is soonest.
   const busStopName =
@@ -950,7 +958,7 @@ export const BoardDisplay = ({
   const panelSource: Record<BoardPanelKind, string> = {
     rail: stopId,
     bus: busStopIds.join(","),
-    river: riverStopId,
+    river: riverStopIds.join(","),
     cycle: (config.cycle.docks ?? []).join(","),
     status: (config.status.lines ?? []).join(","),
   }
@@ -1047,7 +1055,7 @@ export const BoardDisplay = ({
           />
         )
       }
-      return (
+      const first = (
         <RailArrivalsBoard
           stopName={stopName}
           stopPointId={stopId || undefined}
@@ -1071,6 +1079,35 @@ export const BoardDisplay = ({
           classNames={BOUND_COLUMNS_CLASS_NAMES}
         />
       )
+      // Several stations (`a.more`): one Trains section per station, in order.
+      const more = stopId ? (config.arrivals.moreStops ?? []) : []
+      if (more.length === 0) return first
+      return (
+        <div className={`grid min-w-0 ${BOARD_RHYTHM_GAP_CLASS}`}>
+          {first}
+          {more.map((id) => (
+            <BoardMoreStation
+              key={id}
+              stopId={id}
+              config={config}
+              enabled={boardReady && showRail}
+              appKey={boardReady ? appKey : null}
+              stationLines={stationLines}
+              stationNames={stationNames}
+              arrivalsStopIds={arrivalsStopIds}
+              look={{
+                lineStatus: status.data,
+                behaviour: panelBehaviour,
+                pinFirst: arrivalsProps.pinFirst,
+                startDelayMs: unattended ? 0 : undefined,
+                classNames: BOUND_COLUMNS_CLASS_NAMES,
+                pageSize: arrivalsProps.pageSize,
+                pageSizeByLine,
+              }}
+            />
+          ))}
+        </div>
+      )
     }
     if (kind === "bus") {
       return (
@@ -1092,6 +1129,29 @@ export const BoardDisplay = ({
             busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined
           }
         />
+      )
+    }
+    if (kind === "river" && riverStopIds.length > 1) {
+      return (
+        <div className="flex flex-col gap-6" data-river-piers={riverStopIds.length}>
+          {arrivalsByPier(riverStopIds, riverArrivals.data).map((pier) => (
+            <RiverBusArrivalsBoard
+              key={pier.id}
+              stopName={pier.rows[0]?.stationName ?? "River"}
+              stopPointId={pier.id}
+              headingLevel={2}
+              data={pier.rows}
+              now={riverArrivals.fetchedAt ?? undefined}
+              groupBy="route"
+              pageSize={config.river.rows ?? (isGlance ? 3 : undefined)}
+              behaviour={panelBehaviour}
+              pinFirst={arrivalsProps.pinFirst}
+              startDelayMs={unattended ? 800 : undefined}
+              loading={riverArrivals.loading}
+              error={riverError}
+            />
+          ))}
+        </div>
       )
     }
     if (kind === "river") {
