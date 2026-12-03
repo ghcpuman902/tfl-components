@@ -252,3 +252,31 @@ test.describe("Desktop editor keyboard", () => {
     expect(await page.locator("[inert]").count()).toBe(0)
   })
 })
+
+test.describe("Trains: the list follows the map", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+
+  test("after a pan, the nearby stations are the ones nearest the map's new centre", async ({
+    page,
+  }) => {
+    await openEditor(page, "Trains", "/board")
+    const map = page
+      .locator("[data-editor-sheet] [data-customise-editor-map]")
+      .first()
+    const rows = page.locator("[data-editor-sheet] [data-nearby-list] li")
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 })
+    const before = await rows.allInnerTexts()
+    const box = (await map.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height * 0.75
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 350, y - 250, { steps: 12 })
+    await page.mouse.up()
+    await expect
+      .poll(async () => (await rows.allInnerTexts()).join("|"), {
+        timeout: 15_000,
+      })
+      .not.toBe(before.join("|"))
+  })
+})

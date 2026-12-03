@@ -85,6 +85,8 @@ const SOURCE_ID = "explorer-points"
 const LAYER_ID = "explorer-points-circle"
 /** Invisible circles under the station marks: a 44 px tap target at every zoom. */
 const HIT_LAYER_ID = "explorer-points-hit"
+/** The invisible circle round a station dot that takes the click (60 px across, so a near miss still lands). */
+const STATION_HIT_RADIUS_PX = 30
 const LABEL_LAYER_ID = "explorer-points-label"
 const SELECTED_LABEL_LAYER_ID = "explorer-points-label-selected"
 const SEARCH_SOURCE_ID = "explorer-search-circle"
@@ -171,6 +173,8 @@ type ExplorerPointMapProps = {
    */
   flyToView?: Pick<MapView, "center" | "zoom" | "bearing" | "pitch">
   flyToViewKey?: number
+  /** Centre the camera on a point (keeping the zoom), inside `fitPadding`. Moves when `key` changes. */
+  centerOn?: { lat: number; lon: number; key: number }
   /** Bump to fly to the same `flyToBounds` again. */
   flyToKey?: number
   onSelect: (point: ExplorerPoint) => void
@@ -780,7 +784,10 @@ const addExplorerLayers = (
       source: SOURCE_ID,
       filter: STATION_ONLY,
       paint: {
-        "circle-radius": hitRadiusPx(STATION_MARK_SELECTED.outerRadius),
+        "circle-radius": Math.max(
+          hitRadiusPx(STATION_MARK_SELECTED.outerRadius),
+          STATION_HIT_RADIUS_PX
+        ),
         "circle-color": "#000000",
         "circle-opacity": 0,
         "circle-stroke-width": 0,
@@ -1894,6 +1901,7 @@ export const ExplorerPointMap = ({
   flyToKey = 0,
   flyToView,
   flyToViewKey = 0,
+  centerOn,
   onSelect,
   className,
   onSearchHere,
@@ -2737,6 +2745,37 @@ export const ExplorerPointMap = ({
       duration: prefersReducedMotion() ? 0 : 600,
     })
   }, [flyToViewKey, mapEpoch])
+
+  // Centre on a chosen point, in the part of the map the panels leave open.
+  const centerRef = useRef(centerOn)
+  const fitPaddingRef = useRef(fitPadding)
+  useEffect(() => {
+    centerRef.current = centerOn
+    fitPaddingRef.current = fitPadding
+  })
+  const lastCenterKeyRef = useRef(centerOn?.key ?? 0)
+  const centerKey = centerOn?.key ?? 0
+  useEffect(() => {
+    const map = mapRef.current
+    const target = centerRef.current
+    if (!map || !target || centerKey === lastCenterKeyRef.current) return
+    lastCenterKeyRef.current = centerKey
+    skipFollowSelectedRef.current = true
+    programmaticMoveRef.current = true
+    const padding = fitPaddingRef.current
+    map.easeTo({
+      center: [target.lon, target.lat],
+      ...(padding
+        ? {
+            padding:
+              typeof padding === "number"
+                ? { top: padding, right: padding, bottom: padding, left: padding }
+                : padding,
+          }
+        : {}),
+      duration: prefersReducedMotion() ? 0 : 400,
+    })
+  }, [centerKey, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

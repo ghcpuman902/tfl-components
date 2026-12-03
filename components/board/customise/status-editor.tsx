@@ -1,10 +1,13 @@
 "use client"
 
 import {
-  useEffect,
+  useDocumentDark,
+  useNetworkSegments,
+  useStatusRouteLines,
+} from "@/components/board/customise/use-network-lines"
+import {
   useMemo,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react"
 import { Undo2Icon } from "lucide-react"
@@ -43,10 +46,7 @@ import {
   removeLine,
 } from "@/lib/tfl/board-customise"
 import {
-  loadNetworkSegments,
   resultFrame,
-  statusNetworkRouteLines,
-  type NetworkSegment,
 } from "@/lib/tfl/status-network-map"
 import {
   ROW_HOVER,
@@ -76,59 +76,6 @@ const PHONE_RESULTS_PADDING = { top: 36, right: 64, bottom: 36, left: 36 }
 /** A mouse on a device that hovers: a tap never lights a row (same guard as Buses). */
 const pointsWithHover = (event: { pointerType: string }) =>
   event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
-
-const subscribeDark = (onChange: () => void) => {
-  const observer = new MutationObserver(onChange)
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-  })
-  return () => observer.disconnect()
-}
-const useDocumentDark = () =>
-  useSyncExternalStore(
-    subscribeDark,
-    () => document.documentElement.classList.contains("dark"),
-    () => false
-  )
-
-const useNetworkSegments = () => {
-  const [segments, setSegments] = useState<readonly NetworkSegment[]>([])
-  useEffect(() => {
-    let live = true
-    loadNetworkSegments()
-      .then((loaded) => {
-        if (live) setSegments(loaded)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [])
-  return segments
-}
-
-/**
- * The map's lines, rebuilt only when the board's lines (as an id list), the
- * hovered line or the theme change, so the map does not reload its data on
- * every render (typing in the field re-renders the editor).
- */
-const useStatusRouteLines = (
-  segments: readonly NetworkSegment[],
-  onKey: string,
-  hoveredId: string | null,
-  dark: boolean
-) =>
-  useMemo(
-    () =>
-      statusNetworkRouteLines(
-        segments,
-        new Set(onKey ? onKey.split(",") : []),
-        hoveredId,
-        dark
-      ),
-    [segments, onKey, hoveredId, dark]
-  )
 
 /** A picked station as the Board's stop: its own id, else a member the Board knows. */
 const pickStationIds = (

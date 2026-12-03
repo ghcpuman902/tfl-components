@@ -13,14 +13,14 @@ import {
   lngLatBoundsOfPoints,
   pointsOutsideView,
 } from "@/lib/tfl/customise-editor-map"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
+import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { distanceMeters } from "@/lib/tfl/geo"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 
 type Bounds = { west: number; east: number; south: number; north: number }
 
 // One function for every render: a new one would make the map rebuild its pins.
-const tidyPointLabel = (point: ExplorerPoint) => tidyDisplayName(point.name)
+const tidyPointLabel = (point: ExplorerPoint) => shortStationName(point.name)
 
 /** Two stops this close with the same name (the two sides of a road) share one label. */
 const SHARED_LABEL_METRES = 250
@@ -108,6 +108,7 @@ export const PinPreview = ({
 export const CustomiseEditorMap = ({
   className,
   onViewChange,
+  onSelect,
   preview,
   flyToBounds,
   ...props
@@ -119,6 +120,9 @@ export const CustomiseEditorMap = ({
   const [center, setCenter] = useState<string>()
   const [zoomText, setZoomText] = useState<string>()
   const [view, setView] = useState<Bounds>()
+  // A clicked pin: the camera centres on it, and its card closes and opens again (a new one per pin).
+  const [centre, setCentre] = useState<{ lat: number; lon: number; key: number }>()
+  const [cardKey, setCardKey] = useState("")
   // "Outside the map" tapped: that box, until the editor asks for another.
   const [shown, setShown] = useState<{
     box: Bounds
@@ -145,7 +149,7 @@ export const CustomiseEditorMap = ({
     if (!repeatedKey) return tidyPointLabel
     const repeated = new Set(repeatedKey.split(","))
     return (point: ExplorerPoint) =>
-      repeated.has(point.id) ? "" : tidyDisplayName(point.name)
+      repeated.has(point.id) ? "" : shortStationName(point.name)
   }, [repeatedKey])
   const slot = useEditorMapSlot()
   const height = slot
@@ -186,6 +190,17 @@ export const CustomiseEditorMap = ({
           setView(next.bounds)
           onViewChange?.(next)
         }}
+        centerOn={centre}
+        onSelect={(point) => {
+          onSelect(point)
+          setCardKey(point.id)
+          if (point.lat != null && point.lon != null)
+            setCentre((last) => ({
+              lat: point.lat!,
+              lon: point.lon!,
+              key: (last?.key ?? 0) + 1,
+            }))
+        }}
         flyToBounds={shown && shown.over === asked ? shown.box : flyToBounds}
         flyToKey={shown?.key ?? 0}
         {...props}
@@ -203,7 +218,17 @@ export const CustomiseEditorMap = ({
           {outside.length} more selected outside the map
         </Button>
       ) : null}
-      {preview ? <div className="contents">{preview}</div> : null}
+      {preview ? (
+        // Keyed by the pin: the last card is gone at once and the next one fades in as the map centres.
+        <div
+          key={cardKey}
+          data-pin-card-swap
+          className="pointer-events-none absolute inset-0 z-10 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 *:pointer-events-auto motion-reduce:animate-none"
+          style={{ animationDelay: "140ms", animationFillMode: "both" }}
+        >
+          {preview}
+        </div>
+      ) : null}
     </div>
   )
   if (slot) return createPortal(map, slot)

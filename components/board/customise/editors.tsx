@@ -181,7 +181,12 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
     [basePoints]
   )
   // The nearest docks; a chosen one stays, marked, so a second tap takes it off.
-  const nearbyDocks = pointsByDistance(nearby, origin).slice(0, 8)
+  // Once the user pans, the list follows what the map shows (the docks nearest its centre).
+  const nearbyDocks = (
+    view
+      ? pointsByDistance(points, view.center)
+      : pointsByDistance(nearby, origin)
+  ).slice(0, 8)
   const previewDock = points.find((dock) => dock.id === previewId)
   const item = (id: string) => {
     const dock = docks[ids.indexOf(id)]
@@ -405,6 +410,8 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
       lat: CENTRAL_THAMES_VIEW.lat,
       lon: CENTRAL_THAMES_VIEW.lon,
     }
+  // Once the user pans, the list follows what the map shows.
+  const { view: userView, onViewChange: onUserView } = useSettledUserView()
   // While typing: the matching piers, framed once per result set (every pier is already a pin).
   const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
   const resultBounds = results?.length
@@ -419,7 +426,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     () => new Map(piers.map((pier) => [pier.id, pier])),
     [piers]
   )
-  const nearbyPiers = pointsByDistance(piers, origin).slice(0, 8)
+  const nearbyPiers = pointsByDistance(piers, userView?.center ?? origin).slice(0, 8)
   const previewPier = previewId ? pierById.get(previewId) : undefined
   const routeLines = useMemo(() => buildRiverRouteLines(piers), [piers])
   const pierRanks = useMemo(() => riverPierLabelRanks(piers), [piers])
@@ -511,6 +518,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
       selectedIds={chosen}
       hoveredId={hoveredId}
       onHoverChange={setHoveredId}
+      onViewChange={onUserView}
       initialView={RIVER_EDITOR_OPEN_VIEW}
       fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
       flyToBounds={

@@ -41,6 +41,12 @@ import {
   WIDE_FRAME_SPAN,
   withMinimumFrame,
 } from "@/lib/tfl/board-trains-stations"
+import {
+  useDocumentDark,
+  useNetworkSegments,
+  useStatusRouteLines,
+} from "@/components/board/customise/use-network-lines"
+import { useSettledUserView } from "@/components/board/customise/use-editor-map-points"
 import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { cn } from "@/lib/utils"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
@@ -83,6 +89,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
     api.toggleStation(chosen ?? boardId(point))
   }
 
+  const { view: userView, onViewChange: onUserView } = useSettledUserView()
   const origin = located ??
     api.search.near ?? { lat: 51.5154, lon: -0.1415 }
   const chosenPoints = ids.flatMap((id) =>
@@ -149,7 +156,12 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   if (homeBounds == null && chosenPoints.length + nearPoints.length > 0) {
     setHomeBounds(lngLatBoundsOfPoints([...chosenPoints, ...nearPoints]))
   }
-  const nearbyStations = pointsByDistance(nearPoints, origin).slice(
+  // Once the user pans, the list follows what the map shows (the stations nearest its centre).
+  const nearbyStations = (
+    userView
+      ? pointsByDistance(allPoints, userView.center)
+      : pointsByDistance(nearPoints, origin)
+  ).slice(
     0,
     NEARBY_STATIONS
   )
@@ -183,6 +195,13 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   ]
   const on = api.railLines.length > 0 ? api.railLines : serving
   const hidden = serving.filter((id) => !on.includes(id))
+  // The network under the stations: the board's lines in colour, the rest faded.
+  const networkLines = useStatusRouteLines(
+    useNetworkSegments(),
+    on.join(","),
+    null,
+    useDocumentDark()
+  )
 
   const nearbyList =
     nearbyStations.length > 0 ? (
@@ -245,6 +264,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
   const editorMap = (
     <CustomiseEditorMap
       points={points}
+      routeLines={networkLines}
       selectedIds={chosenIds}
       emphasisIds={resultIds}
       hoveredId={hoveredId}
@@ -262,6 +282,7 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       flyToView={openingView ?? undefined}
       flyToViewKey={backKey}
       onViewChange={(view) => {
+        onUserView(view)
         // Only the camera's own moves before any search: the settled opening view is the last of them.
         if (!view.byUser && !leftHome) setLatestView(view)
       }}
