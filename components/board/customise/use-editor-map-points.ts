@@ -234,7 +234,8 @@ export const useBusStopsInView = (view: MapView | undefined) => {
   return useMemo(() => {
     if (!view || !zoomedIn || !kit)
       return { points: NO_POINTS, routes: NO_ROUTES }
-    const { west, south, east, north } = view.bounds
+    // A margin round the view, so a stop at the edge (or panned in a little) is already a pin, not a dot.
+    const { west, south, east, north } = padView(view.bounds)
     const rows = kit
       .searchStops(kit.index, "", {
         near: view.center,

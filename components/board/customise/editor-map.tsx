@@ -35,7 +35,8 @@ const repeatedLabelIds = (points: readonly ExplorerPoint[]) => {
     const near = labelled.some(
       (other) =>
         other.name === name &&
-        distanceMeters(other.lat, other.lon, point.lat!, point.lon!) < SHARED_LABEL_METRES
+        distanceMeters(other.lat, other.lon, point.lat!, point.lon!) <
+          SHARED_LABEL_METRES
     )
     if (near) repeated.add(point.id)
     else labelled.push({ name, lat: point.lat, lon: point.lon })
@@ -119,7 +120,11 @@ export const CustomiseEditorMap = ({
   const [zoomText, setZoomText] = useState<string>()
   const [view, setView] = useState<Bounds>()
   // "Outside the map" tapped: that box, until the editor asks for another.
-  const [shown, setShown] = useState<{ box: Bounds; key: number; over: string }>()
+  const [shown, setShown] = useState<{
+    box: Bounds
+    key: number
+    over: string
+  }>()
   const asked = boundsKey(flyToBounds)
   const outside =
     props.selectedIds && view
@@ -151,6 +156,13 @@ export const CustomiseEditorMap = ({
       data-customise-editor-map
       data-map-center={center}
       data-map-zoom={zoomText}
+      data-map-bounds={
+        view
+          ? [view.west, view.south, view.east, view.north]
+              .map((n) => n.toFixed(5))
+              .join(",")
+          : undefined
+      }
       className={cn(
         slot
           ? "h-full [&_[data-pin-preview]]:max-h-[34%]"
@@ -167,7 +179,9 @@ export const CustomiseEditorMap = ({
         pointLabel={pointLabel}
         className={cn(height, "w-full rounded-none", className)}
         onViewChange={(next) => {
-          setCenter(`${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`)
+          setCenter(
+            `${next.center.lat.toFixed(5)},${next.center.lon.toFixed(5)}`
+          )
           setZoomText(next.zoom.toFixed(3))
           setView(next.bounds)
           onViewChange?.(next)

@@ -195,8 +195,12 @@ test.describe("Buses", () => {
     await expect
       .poll(() => markers.count(), { timeout: 15_000 })
       .toBeGreaterThanOrEqual(out)
+    // An unchosen stop's marker opens its card with Add.
+    const card = page.locator("[data-editor-sheet] [data-pin-preview]")
+    const add = card.getByRole("button", { name: "Add", exact: true })
     await expect(async () => {
-      const at = await page.evaluate(() => {
+      const spots = await page.evaluate(() => {
+        const found: { x: number; y: number }[] = []
         for (const marker of document.querySelectorAll(
           "[data-editor-sheet] [data-customise-editor-map] .maplibregl-marker"
         )) {
@@ -204,22 +208,21 @@ test.describe("Buses", () => {
           const x = box.x + box.width / 2
           const y = box.y + box.height / 2
           if (box.width && marker.contains(document.elementFromPoint(x, y)))
-            return { x, y }
+            found.push({ x, y })
         }
-        return null
+        return found
       })
-      expect(at).not.toBeNull()
-      await page.mouse.click(at!.x, at!.y)
-      await expect(
-        page.locator("[data-editor-sheet] [data-pin-preview]")
-      ).toBeVisible({
-        timeout: 3_000,
-      })
-    }).toPass({ timeout: 20_000 })
-    await expect(
-      page
-        .locator("[data-editor-sheet] [data-pin-preview]")
-        .getByRole("button", { name: /^(Add|Remove)$/ })
-    ).toBeVisible()
+      let added = false
+      for (const at of spots) {
+        await page.mouse.click(at.x, at.y)
+        await expect(card).toBeVisible({ timeout: 3_000 })
+        if (await add.isVisible()) {
+          added = true
+          break
+        }
+        await card.getByRole("button", { name: "Close preview" }).click()
+      }
+      expect(added).toBe(true)
+    }).toPass({ timeout: 30_000 })
   })
 })
