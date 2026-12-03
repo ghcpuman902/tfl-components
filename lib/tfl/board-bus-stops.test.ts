@@ -13,6 +13,10 @@ import { buildBoardHref, parseBoardConfig } from "./board-url-state"
 
 describe("b.stop as a list", () => {
   it("an old single id is a one-stop list and round-trips unchanged", () => {
+    assert.deepEqual(
+      parseBusStopIds("490003112J,garbage<b>, ,490003112J"),
+      ["490003112J"]
+    )
     assert.deepEqual(parseBusStopIds("490000173RC"), ["490000173RC"])
     const config = parseBoardConfig("#stop=940GZZLUOXC&b.stop=490000173RC")
     assert.equal(config.bus.stop, "490000173RC")

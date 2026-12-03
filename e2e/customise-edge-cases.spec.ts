@@ -305,3 +305,61 @@ test.describe("Trains: the list follows the map", () => {
       .not.toBe(before.join("|"))
   })
 })
+
+test.describe("Old links with unknown or junk ids", () => {
+  test.use({ viewport: { width: 1440, height: 900 } })
+  const sheet = (page: Page) => page.locator("[data-editor-sheet]").first()
+
+  test("Buses: an unknown stop and a junk id leave the selection, the real stop stays", async ({
+    page,
+  }) => {
+    await openEditor(
+      page,
+      "Buses",
+      "/board#p1=bus&b.stop=490003112J,490999999Z,garbage%3Cb%3E,490003112J"
+    )
+    await expect(sheet(page)).toContainText("Bedford Street", {
+      timeout: 30_000,
+    })
+    await expect(sheet(page)).not.toContainText("garbage")
+    await expect(sheet(page)).not.toContainText("490999999Z", {
+      timeout: 30_000,
+    })
+  })
+
+  test("Trains: an unknown station in a.more has no row", async ({ page }) => {
+    await openEditor(
+      page,
+      "Trains",
+      "/board#stop=940GZZLUOXC&a.more=940GZZLUXXX"
+    )
+    const list = page.getByRole("list", { name: "Stations, in board order" })
+    await expect(list.getByRole("listitem")).toHaveCount(1)
+    await expect(sheet(page)).not.toContainText("940GZZLUXXX")
+  })
+
+  test("Board: an unknown station in a.more draws no section", async ({
+    page,
+  }) => {
+    await board(page, "#stop=940GZZLUOXC&a.more=940GZZLUXXX")
+    await expect(page.locator("main")).toContainText("Oxford Circus", {
+      timeout: 30_000,
+    })
+    await expect(page.locator("main")).not.toContainText("940GZZLUXXX")
+    await expect(page.locator("main")).not.toContainText(
+      "Couldn't load arrivals"
+    )
+  })
+
+  test("Cycle hire: an unknown dock leaves the selection, the real dock stays", async ({
+    page,
+  }) => {
+    await openEditor(
+      page,
+      "Cycle hire",
+      "/board#p1=cycle&c.docks=BikePoints_1,BikePoints_99999"
+    )
+    await expect(sheet(page)).toContainText(/bikes/, { timeout: 30_000 })
+    await expect(sheet(page)).not.toContainText("99999", { timeout: 30_000 })
+  })
+})

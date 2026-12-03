@@ -6,6 +6,8 @@ import { formatBikePointId } from "@/lib/tfl/board-panels"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { sharedRead } from "@/lib/tfl/shared-read"
 
+const NO_IDS: readonly string[] = []
+
 /** Docks known on this page, by id: seeded from what is on screen, then filled from TfL. */
 const known = new Map<string, ExplorerPoint>()
 const hasCounts = (dock: ExplorerPoint) => dock.bikes != null || dock.spaces != null
@@ -70,5 +72,13 @@ export const useCycleDocks = (ids: readonly string[]) => {
     ready: done,
     /** TfL could not be reached for these docks, even on a second try. */
     failed: done && Boolean(missingKey) && settled.failed,
+    /**
+     * Docks TfL answered for and does not know (a removed dock, or a typo in an
+     * old link). Empty until a read has landed, and when TfL could not be reached.
+     */
+    unknownIds:
+      done && !settled.failed && settled.key === missingKey
+        ? missingKey.split(",").filter((id) => id && !known.has(id))
+        : NO_IDS,
   }
 }

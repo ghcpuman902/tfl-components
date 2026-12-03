@@ -131,6 +131,7 @@ import {
   boardHashFromConfig,
   normalizeBoardHash,
   parseBoardConfig,
+  dropUnknownStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
@@ -292,7 +293,7 @@ const useBoardConfigFromHash = (
   )
 
   const config = useMemo((): BoardConfig => {
-    const parsed = parseBoardConfig(hash)
+    const parsed = dropUnknownStations(parseBoardConfig(hash), stationNames)
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
     return { ...parsed, stopName }
@@ -358,7 +359,7 @@ const applyStopName = (
 ): BoardConfig => {
   const autoName = lookupBoardStationName(stationNames, parsed.stop)
   const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
-  return { ...parsed, stopName }
+  return { ...dropUnknownStations(parsed, stationNames), stopName }
 }
 
 export const BoardDisplay = ({

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   AddStopsSheet,
   EditorDiscovery,
@@ -130,7 +130,16 @@ const SavedBoardLoading = () => (
 /** Cycle hire: map of nearby docks, the search field, the list, Height. */
 export const CycleEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.cycleDocks
-  const { docks, ready: docksReady } = useCycleDocks(ids)
+  const { docks, ready: docksReady, unknownIds } = useCycleDocks(ids)
+  // A dock an old link names that TfL does not know leaves the selection: no empty row.
+  const unknownKey = unknownIds.join(",")
+  useEffect(() => {
+    if (!unknownKey) return
+    const drop = new Set(unknownKey.split(","))
+    api.setCycleDocks(ids.filter((id) => !drop.has(formatBikePointId(id))))
+    // Only when TfL's answer names new unknown docks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownKey])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // Two-column modal: search and nearby rows float over the map on the right.
   const discoveryWide = useEditorMapSlot() != null

@@ -360,6 +360,17 @@ const StopRoutesSection = memo(
 export const BusEditor = ({ api }: { api: CustomiseController }) => {
   const ids = api.busStops
   const { stops } = useBusStops(ids)
+  // A stop an old link names that TfL does not know leaves the selection: no row named by its id.
+  const unknownKey = stops
+    .flatMap((stop) => (stop?.unknown ? [stop.id] : []))
+    .join(",")
+  useEffect(() => {
+    if (!unknownKey) return
+    const drop = new Set(unknownKey.split(","))
+    api.setBusStops(ids.filter((id) => !drop.has(id)))
+    // Only when TfL's answer names new unknown stops.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownKey])
   const { points: boardPoints, ready: boardReady } = useBusMapPoints(ids)
   const chosenKey = ids.join(",")
   const chosenIds = useMemo(
