@@ -9,15 +9,19 @@ const openRiver = async (page: Page, hash = "") => {
   // River boats is listed whether or not it is on the board yet.
   const buses = page.getByRole("button", { name: /River boats/i }).first()
   await expect(async () => {
+    // The phone opens Customise on its own a moment after load: give it that moment first.
+    await buses.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {})
     if (!(await buses.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
+      // The phone opens Customise by itself; clicking it again would close it.
+      const customise = page.getByRole("button", { name: "Customise", exact: true })
+      if ((await customise.getAttribute("aria-expanded")) !== "true") await customise.click()
     }
     await expect(buses).toBeVisible({ timeout: 3_000 })
   }).toPass({ timeout: 30_000 })
   const editor = page.getByRole("button", { name: RIVER }).first()
-  if (!(await editor.isVisible())) {
-    await page.getByRole("button", { name: /(Add|Show) River boats/i }).first().click()
-  }
+  const add = page.getByRole("button", { name: /(Add|Show) River boats/i }).first()
+  await expect(editor.or(add).first()).toBeVisible({ timeout: 15_000 })
+  if (!(await editor.isVisible())) await add.click()
   await page.getByRole("button", { name: RIVER }).first().click()
 }
 
