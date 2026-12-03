@@ -86,6 +86,8 @@ test.describe("Trains map camera at 1440px", () => {
     await expect(
       page.locator(`${slot} [data-customise-editor-map]`)
     ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
+    // The opening frame is the fit to the stations (the map first shows its start view at zoom 15; under load the fit comes a moment later).
+    await expect.poll(() => zoomOf(page), { timeout: 30_000 }).not.toBe(15)
     await settled(page)
     const opening = await centreOf(page)
     const openingZoom = await zoomOf(page)
