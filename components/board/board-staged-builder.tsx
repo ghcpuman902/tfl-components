@@ -42,6 +42,8 @@ import {
 import {
   draftForStationPick,
   draftWithLayout,
+  layoutForPickedModes,
+  WALK_METERS,
   followStationStatusLines,
   nearbyModesForLayout,
   panelHasTarget,
@@ -537,7 +539,8 @@ export const BoardStagedBuilder = ({
         try {
           const result = await getBoardNearbyPlaces(
             position.coords.latitude,
-            position.coords.longitude
+            position.coords.longitude,
+            "walk"
           )
           if (stale()) return
           if (!result.ok) {
@@ -555,38 +558,43 @@ export const BoardStagedBuilder = ({
           const lineIds = (
             lookupBoardStationLines(stationLines, rail.id) ?? []
           ).map((line) => line.lineId)
-          updateDraft((current) =>
-            startIfNeeded({
-              ...current,
+          // The modes come from what is within a short walk, not from the old board.
+          const buses = (result.buses ?? []).map((stop) => stop.id)
+          const inReach = new Set<BoardPanelKind>([
+            ...(rail.meters <= WALK_METERS ? (["rail"] as const) : []),
+            ...(buses.length > 0 || result.bus ? (["bus"] as const) : []),
+            ...(result.river ? (["river"] as const) : []),
+            ...(result.docks.length > 0 ? (["cycle"] as const) : []),
+          ])
+          updateDraft((current) => {
+            const base = draftWithLayout(current, config)
+            return startIfNeeded({
+              ...base,
               locationUsed: true,
               continueWithoutStop: false,
               stopId: rail.id,
+              moreStopIds: [],
               stopName: rail.name,
               lineIds: lineIds.length > 0 ? lineIds : current.lineIds,
               statusLineIds:
                 lineIds.length > 0
                   ? extraStatusLineIdsForServing(lineIds)
                   : current.statusLineIds,
-              busStopId: current.busStopsCustom
-                ? current.busStopId
-                : (serializeBusStopIds(
-                    (result.buses ?? []).map((stop) => stop.id)
-                  ) ??
-                  result.bus?.id ??
-                  null),
+              busStopId:
+                serializeBusStopIds(buses) ?? result.bus?.id ?? null,
+              busStopsCustom: false,
+              busStopRoutes: {},
               riverStopId: result.river?.id ?? null,
-              cycleDockIds: current.cycleDocksCustom
-                ? current.cycleDockIds
-                : result.docks,
-              nearbyModes: [
-                result.bus ? "bus" : null,
-                result.river ? "river" : null,
-                result.docks.length > 0 ? "cycle" : null,
-              ].filter((item): item is "bus" | "river" | "cycle" =>
-                Boolean(item)
+              cycleDockIds: result.docks,
+              cycleDocksCustom: false,
+              nearbyModes: (["bus", "river", "cycle"] as const).filter((mode) =>
+                inReach.has(mode)
               ),
+              layout: base.layout
+                ? layoutForPickedModes(base.layout, inReach)
+                : null,
             })
-          )
+          })
         } catch {
           if (!stale()) failLocate("lookup")
         }
