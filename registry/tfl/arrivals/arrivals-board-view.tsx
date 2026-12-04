@@ -130,8 +130,10 @@ export const ARRIVALS_TILE_CLASS =
 const TITLE_CLASS =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
 
-const TYPICAL_BUS_ROUTE_GROUPS = 5
+const TYPICAL_BUS_ROUTE_GROUPS = 2
 const TYPICAL_BUS_ROWS_PER_GROUP = 3
+
+const GROUPS_GRID_CLASS = "grid min-w-0 grid-cols-1"
 
 const LIST_RESET_CLASS = "m-0 ml-0 list-none space-y-0 p-0 [&>li]:mt-0"
 
@@ -189,7 +191,7 @@ const HeldRowTile = ({
   if (tile === "skeleton") {
     return (
       <div className={cn("flex items-center", ARRIVALS_TILE_CLASS)}>
-        <Skeleton className="h-5 w-full rounded-none" />
+        <Skeleton className="h-6 w-full" />
       </div>
     )
   }
@@ -229,7 +231,11 @@ export const ArrivalsBoardSkeleton = ({
   retry,
   shell,
   roundel,
+  pageSize,
+  classNames,
 }: {
+  pageSize?: number
+  classNames?: ArrivalsBoardClassNames
   roundel?: RoundelPreset
   mode?: ArrivalsBoardMode
   className?: string
@@ -287,7 +293,7 @@ export const ArrivalsBoardSkeleton = ({
             {stopLetter ? <StopLetterBadge letter={stopLetter} /> : null}
           </>
         ) : (
-          <Skeleton className="h-8 w-56 max-w-full rounded-none" />
+          <Skeleton className="h-8 w-56 max-w-full" />
         )}
       </div>
       {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
@@ -298,32 +304,34 @@ export const ArrivalsBoardSkeleton = ({
               key={rowIndex}
               className={cn("flex items-center", ARRIVALS_TILE_CLASS)}
             >
-              <Skeleton className="h-5 w-full" />
+              <Skeleton className="h-6 w-full" />
             </div>
           ))}
         </div>
       ) : (
-        Array.from({ length: mode === "bus" ? TYPICAL_BUS_ROUTE_GROUPS : 2 }).map((_, sectionIndex) => (
-          <div key={sectionIndex}>
-            <div
-              className={cn(
-                "flex items-center border-b-4 border-border",
-                ARRIVALS_TILE_CLASS
+        <div className={cn(GROUPS_GRID_CLASS, classNames?.groups)}>
+          {Array.from({ length: mode === "bus" ? TYPICAL_BUS_ROUTE_GROUPS : 2 }).map((_, sectionIndex) => (
+            <div key={sectionIndex}>
+              <div
+                className={cn(
+                  "flex items-center border-b-4 border-border",
+                  ARRIVALS_TILE_CLASS
+                )}
+              >
+                {failed ? null : <Skeleton className="h-7 w-28" />}
+              </div>
+              {arrivalsHeldTiles(failed ? "failed" : "loading", mode === "bus" ? (pageSize ?? TYPICAL_BUS_ROWS_PER_GROUP) : 4).map(
+                (tile, rowIndex) => (
+                  <HeldRowTile
+                    key={rowIndex}
+                    tile={tile === "note" && sectionIndex > 0 ? "dash" : tile}
+                    retry={retry}
+                  />
+                )
               )}
-            >
-              {failed ? null : <Skeleton className="h-6 w-28 rounded-none" />}
             </div>
-            {arrivalsHeldTiles(failed ? "failed" : "loading", mode === "bus" ? TYPICAL_BUS_ROWS_PER_GROUP : 4).map(
-              (tile, rowIndex) => (
-                <HeldRowTile
-                  key={rowIndex}
-                  tile={tile === "note" && sectionIndex > 0 ? "dash" : tile}
-                  retry={retry}
-                />
-              )
-            )}
-          </div>
-        ))
+          ))}
+        </div>
       )}
     </div>
   )
@@ -391,7 +399,7 @@ const HeldGroupBody = ({
               {heading !== "pending" ? (
                 <BoundHeadingLabel bound={heading} />
               ) : hold === "loading" ? (
-                <Skeleton className="h-5 w-32 rounded-none" />
+                <Skeleton className="h-7 w-32" />
               ) : null}
             </div>
           ) : null}
@@ -748,7 +756,7 @@ export const ArrivalsBoardView = ({
               />
             </TitleTag>
           ) : loading ? (
-            <Skeleton className="h-8 w-56 max-w-full rounded-none" />
+            <Skeleton className="h-8 w-56 max-w-full" />
           ) : (
             <TitleTag className={cn("min-w-0 flex-1", TITLE_CLASS)}>
               <span className="sr-only">Arrivals</span>
@@ -806,7 +814,7 @@ export const ArrivalsBoardView = ({
         ) : isRouteArrivalsMode(mode) ? (
           <div
             data-slot="arrivals-groups"
-            className={cn("grid min-w-0 grid-cols-1", classNames?.groups)}
+            className={cn(GROUPS_GRID_CLASS, classNames?.groups)}
           >
             {prepared.groups.map((group, index) => (
               <ArrivalsPagedGroup
@@ -828,7 +836,7 @@ export const ArrivalsBoardView = ({
         ) : (
           <div
             data-slot="arrivals-groups"
-            className={cn("grid min-w-0 grid-cols-1", classNames?.groups)}
+            className={cn(GROUPS_GRID_CLASS, classNames?.groups)}
           >
             {prepared.groups.map((group, groupIndex) => (
               <section

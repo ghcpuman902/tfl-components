@@ -81,7 +81,11 @@ export const BusArrivalsBoardSkeleton = ({
   stopName,
   stopLetter,
   stopContext,
+  pageSize,
+  classNames,
 }: {
+  pageSize?: number
+  classNames?: ArrivalsBoardClassNames
   className?: string
   stopName?: string
   stopLetter?: string
@@ -94,6 +98,8 @@ export const BusArrivalsBoardSkeleton = ({
     stopName={stopName}
     stopLetter={stopLetter}
     stopContext={stopContext}
+    pageSize={pageSize}
+    classNames={classNames}
   />
 )
 
@@ -135,6 +141,8 @@ export const BusArrivalsBoard = ({
         stopName={heading}
         stopLetter={stopLetter}
         stopContext={chrome.stopContext}
+        pageSize={pageSize}
+        classNames={classNames}
       />
     )
   }
