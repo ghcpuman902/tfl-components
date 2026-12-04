@@ -148,6 +148,14 @@ describe("Board bus read", () => {
 
 
 describe("splitBusPanelRows", () => {
+  it("holds one card per chosen stop before arrivals load", () => {
+    assert.deepEqual(splitBusPanelRows([], ["RF", "RE", "RC"], {}), [
+      { id: "RF", rows: [] },
+      { id: "RE", rows: [] },
+      { id: "RC", rows: [] },
+    ])
+  })
+
   it("keeps selected stops in order with only their own routes, even when empty", () => {
     const rows = [
       { naptanId: "RE", lineId: "22" },

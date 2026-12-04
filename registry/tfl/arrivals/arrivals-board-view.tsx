@@ -130,6 +130,9 @@ export const ARRIVALS_TILE_CLASS =
 const TITLE_CLASS =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
 
+const TYPICAL_BUS_ROUTE_GROUPS = 5
+const TYPICAL_BUS_ROWS_PER_GROUP = 3
+
 const LIST_RESET_CLASS = "m-0 ml-0 list-none space-y-0 p-0 [&>li]:mt-0"
 
 export {
@@ -275,7 +278,7 @@ export const ArrivalsBoardSkeleton = ({
             />
             <p
               className={cn(
-                "flex h-full min-w-0 flex-1 items-center text-3xl",
+                "flex h-full min-w-0 flex-1 items-center",
                 TITLE_CLASS
               )}
             >
@@ -300,7 +303,7 @@ export const ArrivalsBoardSkeleton = ({
           ))}
         </div>
       ) : (
-        Array.from({ length: 2 }).map((_, sectionIndex) => (
+        Array.from({ length: mode === "bus" ? TYPICAL_BUS_ROUTE_GROUPS : 2 }).map((_, sectionIndex) => (
           <div key={sectionIndex}>
             <div
               className={cn(
@@ -310,7 +313,7 @@ export const ArrivalsBoardSkeleton = ({
             >
               {failed ? null : <Skeleton className="h-6 w-28 rounded-none" />}
             </div>
-            {arrivalsHeldTiles(failed ? "failed" : "loading", 4).map(
+            {arrivalsHeldTiles(failed ? "failed" : "loading", mode === "bus" ? TYPICAL_BUS_ROWS_PER_GROUP : 4).map(
               (tile, rowIndex) => (
                 <HeldRowTile
                   key={rowIndex}
