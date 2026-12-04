@@ -72,6 +72,8 @@ export type ArrivalsBoardChromeProps = {
    * Fits via abbr/scale, same policy as destinations.
    */
   stopName?: string
+  /** Optional stop direction; null reserves its space while details load. */
+  stopContext?: string | null
   /**
    * NaPTAN / stop-point id. Not shown in the board UI. Rail leftover tiles
    * and empty-row chips use it to ignore line status that does not affect
@@ -219,6 +221,7 @@ export const ArrivalsBoardSkeleton = ({
   className,
   stopName,
   stopLetter,
+  stopContext,
   error,
   retry,
   shell,
@@ -230,6 +233,7 @@ export const ArrivalsBoardSkeleton = ({
   /** Known stop identity — paint immediately; do not wait on predictions. */
   stopName?: string
   stopLetter?: string
+  stopContext?: string | null
   /** Rail: the first fetch failed. The shell keeps its height around the note. */
   error?: string | null
   retry?: ArrivalsRetry
@@ -283,6 +287,7 @@ export const ArrivalsBoardSkeleton = ({
           <Skeleton className="h-8 w-56 max-w-full rounded-none" />
         )}
       </div>
+      {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
       {routeShell ? (
         <div>
           {Array.from({ length: 6 }).map((_, rowIndex) => (
@@ -652,6 +657,7 @@ export const ArrivalsBoardView = ({
   mode,
   prepared,
   stopName,
+  stopContext,
   stopPointId,
   roundel,
   resolvedStopLetter,
@@ -754,6 +760,7 @@ export const ArrivalsBoardView = ({
             </p>
           ) : null}
         </div>
+        {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
         <BusStopDisruptionCover />
 
         {hold === "failed" ? (

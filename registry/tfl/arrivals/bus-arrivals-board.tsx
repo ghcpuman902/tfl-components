@@ -80,10 +80,12 @@ export const BusArrivalsBoardSkeleton = ({
   className,
   stopName,
   stopLetter,
+  stopContext,
 }: {
   className?: string
   stopName?: string
   stopLetter?: string
+  stopContext?: string | null
 } = {}) => (
   <ArrivalsBoardSkeleton
     mode="bus"
@@ -91,6 +93,7 @@ export const BusArrivalsBoardSkeleton = ({
     className={className}
     stopName={stopName}
     stopLetter={stopLetter}
+    stopContext={stopContext}
   />
 )
 
@@ -131,6 +134,7 @@ export const BusArrivalsBoard = ({
         className={className}
         stopName={heading}
         stopLetter={stopLetter}
+        stopContext={chrome.stopContext}
       />
     )
   }

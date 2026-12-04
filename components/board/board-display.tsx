@@ -1176,7 +1176,9 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
-            const name = busStopDisplayName((info && !info.unknown ? info.name : undefined) || id)
+            const name = info && !info.unknown && info.name !== id
+              ? busStopDisplayName(info.name)
+              : info?.unknown ? "Stop unavailable" : "Loading stop"
             const nightRoutes = info?.routes ?? []
             const nightOnly = rows.length === 0 && !busArrivals.loading &&
               nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
@@ -1186,6 +1188,7 @@ export const BoardDisplay = ({
                   stopName={name}
                   stopPointId={id}
                   stopLetter={info?.letter}
+                  stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
                   headingLevel={2}
                   data={rows}
                   now={busArrivals.fetchedAt ?? undefined}
@@ -1199,9 +1202,6 @@ export const BoardDisplay = ({
                   error={busError}
                   classNames={busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined}
                 />
-                {busCards.length > 1 && info?.context ? (
-                  <p className="px-1 pt-2 text-sm text-muted-foreground">{info.context}</p>
-                ) : null}
                 {nightOnly ? (
                   <p data-night-only className="px-1 pt-2 text-sm text-muted-foreground">
                     Night buses only: {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
