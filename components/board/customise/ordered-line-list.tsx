@@ -14,6 +14,7 @@ import {
   lineName,
 } from "@/components/board/customise/parts"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import { cn } from "@/lib/utils"
@@ -37,7 +38,10 @@ const lineItem = (id: string): OrderedItem => ({
 
 export const MoveButtons = ({ name, ...move }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
   <DropdownMenu>
-    <DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+    <Tooltip>
+      <TooltipTrigger render={<DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON} />}><EllipsisIcon className="size-5" aria-hidden /></TooltipTrigger>
+      <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">{name} options</TooltipContent>
+    </Tooltip>
     <DropdownMenuContent align="end" className="w-48"><MoveItems {...move} /></DropdownMenuContent>
   </DropdownMenu>
 )
@@ -139,14 +143,15 @@ export const OrderedLineList = ({
               </span>
               <MoveButtons name={name} index={index} count={ids.length} onPlace={(next) => next === 0 && onTop ? onTop(id) : onPlace(id, next)} />
               {onRemove ? (
-                <button
+                <Tooltip>
+                <TooltipTrigger render={<button
                   type="button"
                   aria-label={`Take ${name} out`}
                   className={ICON_BUTTON}
                   onClick={() => onRemove(id)}
-                >
-                  <XIcon className="size-5" aria-hidden />
-                </button>
+                />}><XIcon className="size-5" aria-hidden /></TooltipTrigger>
+                <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">Take {name} out</TooltipContent>
+                </Tooltip>
               ) : null}
             </li>
           )

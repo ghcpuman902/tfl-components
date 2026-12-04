@@ -11,6 +11,7 @@ import {
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
 import { XIcon } from "lucide-react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   CustomiseEditorMap,
   PinPreview,
@@ -205,15 +206,16 @@ const StopRow = memo(
           {onToggle ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen} /></span> : null}
         </Body>
         {onRemove ? (
-          <button
+          <Tooltip>
+          <TooltipTrigger render={<button
             type="button"
             aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
             data-row-action
             className={`${ICON_BUTTON} -my-1.5`}
             onClick={onRemove}
-          >
-            <XIcon className="size-5" aria-hidden />
-          </button>
+          />}><XIcon className="size-5" aria-hidden /></TooltipTrigger>
+          <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">Remove {stop?.name ?? id}{stop?.letter ? ` stop ${stop.letter}` : ""}</TooltipContent>
+          </Tooltip>
         ) : null}
       </li>
     )

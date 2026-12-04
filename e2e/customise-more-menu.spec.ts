@@ -14,6 +14,10 @@ const checkMenu = async (page: Page, rows: Locator) => {
   const optionsLabel = (await rows.first().getByRole("button", { name: / options$/ }).getAttribute("aria-label")) ?? ""
   expect(label || optionsLabel).toBeTruthy()
   const first = rows.first().getByRole("button", { name: / options$/ })
+  if (page.viewportSize()?.width === 1440) {
+    await first.hover()
+    await expect(page.getByRole("tooltip")).toHaveText(optionsLabel)
+  }
   await first.click()
   const menu = page.getByRole("menu")
   await expect(menu.getByRole("menuitem", { name: "Move to top" })).toBeDisabled()
@@ -21,6 +25,9 @@ const checkMenu = async (page: Page, rows: Locator) => {
   await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeEnabled()
   await page.keyboard.press("Escape")
   await expect(first).toBeFocused()
+  await first.click()
+  await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeVisible()
+  await page.keyboard.press("Escape")
   await first.press("Enter")
   await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeVisible()
   // Opened from the keyboard, the first enabled item (here Move down) already has focus.
@@ -33,6 +40,8 @@ const checkMenu = async (page: Page, rows: Locator) => {
   await expect(menu).toBeHidden()
   await rows.last().getByRole("button", { name: / options$/ }).click()
   await expect(menu.getByRole("menuitem", { name: "Move down" })).toBeDisabled()
+  await expect(menu.getByRole("menuitem", { name: "Move up" })).toBeEnabled()
+  await expect(menu.getByRole("menuitem", { name: "Move to top" })).toBeEnabled()
   await page.keyboard.press("Escape")
   await expect(menu).toBeHidden()
   await first.click()
