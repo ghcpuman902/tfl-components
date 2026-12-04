@@ -34,7 +34,7 @@ export const seedBusStop = (raw: BusStopInfo) => {
   seeded.set(info.id, info)
 }
 
-const readStop = (id: string): Promise<BusStopInfo> => {
+export const readBusStop = (id: string): Promise<BusStopInfo> => {
   const hit = cache.get(id)
   if (hit) return hit
   const read = Promise.all([
@@ -63,7 +63,7 @@ export const useBusStops = (ids: readonly string[]) => {
   useEffect(() => {
     let cancelled = false
     for (const id of key ? key.split(",") : []) {
-      void readStop(id)
+      void readBusStop(id)
         .then((info) => {
           if (cancelled) return
           setKnown((current) =>
@@ -82,6 +82,7 @@ export const useBusStops = (ids: readonly string[]) => {
   )
   return {
     stops,
+    known,
     ready: stops.every(Boolean),
     /** Routes at any of the stops, in board order (9 before 18 before 205). */
     routes: [...new Set(stops.flatMap((stop) => stop?.routes ?? []))].sort(

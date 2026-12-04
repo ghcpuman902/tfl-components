@@ -10,7 +10,9 @@ export const fixtureOxfordNames = async (page: Page) => {
     // The test may end while a fetch is in flight; that is not a failure.
     const response = await route.fetch().catch(() => null)
     if (!response) return
-    const body = (await response.text()).replace(/\{[^{}]*"(?:id|naptanId)":"490000173R[FCG]"[^{}]*\}/g, (object) => {
+    const text = await response.text().catch(() => null)
+    if (text === null) return
+    const body = text.replace(/\{[^{}]*"(?:id|naptanId)":"490000173R[FCG]"[^{}]*\}/g, (object) => {
       const street = object.includes("490000173RF") ? "Margaret" : "Regent"
       return object.replace(/"name":"(?:[^"\\]|\\.)*"/, `"name":"Oxford Circus Station / ${street} Street"`)
     })

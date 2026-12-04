@@ -96,7 +96,6 @@ import {
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
 import { setSearchName } from "@/components/board/customise/search-name-store"
-import { applyStationAbbreviations } from "@/lib/tfl/station-abbreviations"
 import type { StationLabelFormatResult } from "@/lib/tfl/station-typography"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
@@ -233,13 +232,15 @@ const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: bool
   const { ref, room } = useNameRoom(nameFirst)
   const owner = useRef(Symbol())
   const onFormat = useCallback((result: StationLabelFormatResult) => {
-    if (!searchId || !result.abbreviated) {
+    if (!searchId) {
       setSearchName(owner.current)
       return
     }
-    const tier = result.displayName === applyStationAbbreviations(name, 1) ? 1 : 2
-    setSearchName(owner.current, { id: searchId, tier })
-  }, [name, searchId])
+    const painted = result.lines.join(" ").replace(/\s+/g, " ").trim()
+    // What is painted (the DOM text also carries invisible find-in-page completions).
+    ref.current?.setAttribute("data-search-painted", painted)
+    setSearchName(owner.current, { id: searchId, name, text: painted })
+  }, [name, searchId, ref])
   useEffect(() => {
     const key = owner.current
     return () => setSearchName(key)
@@ -257,7 +258,7 @@ const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: bool
     return () => cancelAnimationFrame(frame)
   }, [name, room, ref])
   return (
-    <span ref={ref} data-search-row-name className="w-max max-w-full min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-search-row-name data-search-full-name={name} className="w-max max-w-full min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
         layout="auto"
@@ -888,16 +889,30 @@ export const PlaceSearch = ({
   const busIds = contained && mode === "bus" && typed
     ? served.filter((row) => row.kind === "bus").map((row) => row.id)
     : []
-  const { stops: resolvedBusStops } = useBusStops(busIds)
+  const { stops: resolvedBusStops, known: knownBusStops } = useBusStops(busIds)
+  const detailIds = contained && typed && mode !== "bus"
+    ? served.filter((row) => row.kind === "bus").slice(0, 12).map((row) => row.id)
+    : []
+  const { known: otherBusStops } = useBusStops(detailIds)
   const rows = useMemo(() => {
     const busNames = new Map(resolvedBusStops.flatMap((stop) =>
       stop && !stop.unknown && stop.name !== stop.id ? [[stop.id, stop.name] as const] : []
     ))
     return served.map((row) => {
       const name = busNames.get(row.id)
-      return row.kind === "bus" && name ? { ...row, name } : row
+      if (row.kind !== "bus") return row
+      const details = knownBusStops.get(row.id) ?? otherBusStops.get(row.id)
+      return {
+        ...row,
+        ...(name ? { name } : {}),
+        ...(details && !details.unknown && details.name !== details.id ? {
+          letter: details.letter,
+          towards: details.context?.replace(/^towards /, ""),
+          lines: [...details.routes],
+        } : {}),
+      }
     })
-  }, [served, resolvedBusStops])
+  }, [served, resolvedBusStops, knownBusStops, otherBusStops])
   const wideFit =
     open &&
     !mode &&

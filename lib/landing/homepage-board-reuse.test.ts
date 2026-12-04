@@ -153,7 +153,7 @@ describe("homepage search field", () => {
     // The name slot is as wide as the name (flex-initial), never flex-1, and the
     // name fits against the room beside the letter, not its own shrink-wrapped box.
     const listName = search.slice(search.indexOf("const ListName"), search.indexOf("export const SearchRowBody"))
-    assert.match(listName, /<span\s+ref=\{ref\}\s+data-search-row-name\s+className="w-max max-w-full min-w-0 flex-initial"/)
+    assert.match(listName, /<span\s+ref=\{ref\}\s+data-search-row-name(?:\s+data-search-full-name=\{name\})?\s+className="w-max max-w-full min-w-0 flex-initial"/)
     assert.doesNotMatch(listName, /\bflex-1\b/)
     assert.match(listName, /maxWidth=\{room\}/)
     // Names abbreviate, then wrap; they never shrink (StationName defaults to scale-down).

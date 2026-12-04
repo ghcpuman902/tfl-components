@@ -8,6 +8,7 @@ import {
   normalizeStopPoint,
   parseCompassPoint,
 } from "tfl-ts"
+import { normalizeBusRouteIds } from "@/lib/tfl/board-panels"
 import { readStopLetter } from "@/lib/tfl/bus-stop-letter"
 
 export type AdditionalProperty = {
@@ -102,11 +103,11 @@ export const mapStopPoint = (stop: {
     stopLetter: readStopLetter(stop.stopLetter, stop.indicator),
     towards: lifted.towards,
     distance: stop.distance,
-    lines: stop.lines
-      ?.map((line) =>
+    lines: stop.lines && [...normalizeBusRouteIds(stop.lines
+      .map((line) =>
         typeof line === "string" ? line : (line.name ?? line.id)
       )
-      .filter((value): value is string => Boolean(value)),
+      .filter((value): value is string => Boolean(value)))],
     lat: typeof stop.lat === "number" ? stop.lat : undefined,
     lon: typeof stop.lon === "number" ? stop.lon : undefined,
     smsCode: lifted.smsCode,

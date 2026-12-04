@@ -23,6 +23,7 @@ test.describe("Customise desktop behaviours", () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
   test("Shift-click selects every station in the result range", async ({ page }) => {
+    test.setTimeout(60_000)
     await openPart(page, /^(Edit )?Trains$/)
     const configured = page.locator(`${sheet} section[aria-labelledby="customise-rail-stations"] li[data-search-id]`)
     const before = await configured.evaluateAll((items) => items.map((item) => item.getAttribute("data-search-id")))

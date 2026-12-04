@@ -13,11 +13,10 @@ import {
   lngLatBoundsOfPoints,
   pointsOutsideView,
 } from "@/lib/tfl/customise-editor-map"
-import { shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, shortStationName, tidyDisplayName } from "@/lib/tfl/display-name"
 import { distanceMeters } from "@/lib/tfl/geo"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
-import { applyStationAbbreviations } from "@/lib/tfl/station-abbreviations"
-import { getSearchNames, getServerSearchNames, subscribeSearchNames } from "@/components/board/customise/search-name-store"
+import { getSearchNames, getServerSearchNames, searchNameKey, subscribeSearchNames } from "@/components/board/customise/search-name-store"
 
 type Bounds = { west: number; east: number; south: number; north: number }
 
@@ -170,13 +169,14 @@ export const CustomiseEditorMap = ({
   const searchNames = useSyncExternalStore(subscribeSearchNames, getSearchNames, getServerSearchNames)
   // Stable while the repeats are the same, so the map does not rebuild its pins.
   const pointLabel = useMemo(() => {
-    if (!repeatedKey && searchNames.size === 0) return tidyPointLabel
+    if (!repeatedKey && searchNames.byId.size === 0) return tidyPointLabel
     const repeated = new Set(repeatedKey.split(","))
     return (point: ExplorerPoint) => {
       if (repeated.has(point.id)) return ""
       const name = shortStationName(point.name)
-      const tier = searchNames.get(point.id)
-      return tier ? applyStationAbbreviations(name, tier) : name
+      const painted = searchNames.byId.get(point.id) ?? searchNames.byName.get(searchNameKey(point.name))
+      if (painted === undefined) return name
+      return painted || busStopDisplayName(point.name)
     }
   }, [repeatedKey, searchNames])
   const slot = useEditorMapSlot()
@@ -206,7 +206,7 @@ export const CustomiseEditorMap = ({
       )}
     >
       {props.points.map((point) => (
-        <span key={point.id} hidden data-map-label-id={point.id} data-map-label-text={pointLabel(point)} />
+        <span key={point.id} hidden data-map-label-id={point.id} data-map-label-name={point.name} data-map-label-text={pointLabel(point)} />
       ))}
       <ExplorerPointMapLazy
         cooperativeGestures={false}

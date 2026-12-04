@@ -71,6 +71,24 @@ for (const width of [390, 1440]) {
       }, { timeout: 30_000 }).toBe(true)
     }
 
+    if (width === 390) {
+      await expect.poll(async () => {
+        const rows = await page.locator("[data-search-results=contained] [data-search-row-name]").evaluateAll((elements) =>
+          elements.map((element) => ({ full: element.getAttribute("data-search-full-name"), text: element.getAttribute("data-search-painted") ?? "" }))
+        )
+        const labels = await page.locator("[data-customise-editor-map] [data-map-label-id]").evaluateAll((elements) =>
+          elements.map((element) => ({ full: element.getAttribute("data-map-label-name"), text: element.getAttribute("data-map-label-text") }))
+        )
+        const normalise = (value: string | null) => (value ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+        const comparable = labels.flatMap((label) => {
+          if (!label.text) return []
+          const row = rows.find((item) => normalise(item.full) === normalise(label.full))
+          return row ? [{ row: row.text, label: label.text }] : []
+        })
+        return comparable.length > 0 && comparable.every(({ row, label }) => normalise(row) === normalise(label))
+      }, { timeout: 30_000 }).toBe(true)
+    }
+
     await page.goto(`/board/view${hash}`)
     const cards = await Promise.all(stops.map(({ id }) =>
       paintedName(page.locator(`[data-bus-stop-card="${id}"]`).getByRole("heading").first())
