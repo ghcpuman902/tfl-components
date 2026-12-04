@@ -191,7 +191,7 @@ const HeldRowTile = ({
   if (tile === "skeleton") {
     return (
       <div className={cn("flex items-center", ARRIVALS_TILE_CLASS)}>
-        <Skeleton className="h-6 w-full" />
+        <Skeleton className="h-6 w-full rounded-none" />
       </div>
     )
   }
@@ -232,8 +232,10 @@ export const ArrivalsBoardSkeleton = ({
   shell,
   roundel,
   pageSize,
+  groupCount,
   classNames,
 }: {
+  groupCount?: number
   pageSize?: number
   classNames?: ArrivalsBoardClassNames
   roundel?: RoundelPreset
@@ -293,7 +295,7 @@ export const ArrivalsBoardSkeleton = ({
             {stopLetter ? <StopLetterBadge letter={stopLetter} /> : null}
           </>
         ) : (
-          <Skeleton className="h-8 w-56 max-w-full" />
+          <Skeleton className="h-8 w-56 max-w-full rounded-none" />
         )}
       </div>
       {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
@@ -304,13 +306,13 @@ export const ArrivalsBoardSkeleton = ({
               key={rowIndex}
               className={cn("flex items-center", ARRIVALS_TILE_CLASS)}
             >
-              <Skeleton className="h-6 w-full" />
+              <Skeleton className="h-6 w-full rounded-none" />
             </div>
           ))}
         </div>
       ) : (
         <div className={cn(GROUPS_GRID_CLASS, classNames?.groups)}>
-          {Array.from({ length: mode === "bus" ? TYPICAL_BUS_ROUTE_GROUPS : 2 }).map((_, sectionIndex) => (
+          {Array.from({ length: mode === "bus" ? (groupCount ?? TYPICAL_BUS_ROUTE_GROUPS) : 2 }).map((_, sectionIndex) => (
             <div key={sectionIndex}>
               <div
                 className={cn(
@@ -318,7 +320,7 @@ export const ArrivalsBoardSkeleton = ({
                   ARRIVALS_TILE_CLASS
                 )}
               >
-                {failed ? null : <Skeleton className="h-7 w-28" />}
+                {failed ? null : <Skeleton className="h-7 w-28 rounded-none" />}
               </div>
               {arrivalsHeldTiles(failed ? "failed" : "loading", mode === "bus" ? (pageSize ?? TYPICAL_BUS_ROWS_PER_GROUP) : 4).map(
                 (tile, rowIndex) => (
@@ -756,7 +758,7 @@ export const ArrivalsBoardView = ({
               />
             </TitleTag>
           ) : loading ? (
-            <Skeleton className="h-8 w-56 max-w-full" />
+            <Skeleton className="h-8 w-56 max-w-full rounded-none" />
           ) : (
             <TitleTag className={cn("min-w-0 flex-1", TITLE_CLASS)}>
               <span className="sr-only">Arrivals</span>

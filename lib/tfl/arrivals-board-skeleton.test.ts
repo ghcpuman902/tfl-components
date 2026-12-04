@@ -34,7 +34,7 @@ describe("bus board loading skeleton", () => {
     assert.match(skeletonFn, /routeShell \? \(/)
   })
 
-  it("uses rounded bars and the loaded grid and whole rhythm tiles", () => {
+  it("uses square bars and the loaded grid and whole rhythm tiles", () => {
     const bound = read("registry/tfl/arrivals/arrivals-bound-group.tsx")
     const skeleton = view.slice(view.indexOf("export const ArrivalsBoardSkeleton"), view.indexOf("\nconst HeldGroupBody"))
     assert.match(view, /const TYPICAL_BUS_ROUTE_GROUPS = 2/)
@@ -47,7 +47,9 @@ describe("bus board loading skeleton", () => {
     assert.match(skeleton, /h-7 w-28/)
     assert.match(bound, /text-xl leading-7 font-semibold/)
     assert.match(bound, /grid items-center gap-x-3 text-base/)
-    assert.doesNotMatch(view, /Skeleton className="[^"]*rounded-none/)
-    assert.match(bus, /pageSize=\{pageSize\}[\s\S]*classNames=\{classNames\}/)
+    assert.match(skeleton, /groupCount \?\? TYPICAL_BUS_ROUTE_GROUPS/)
+    assert.match(skeleton, /h-7 w-28 rounded-none/)
+    assert.match(view, /h-6 w-full rounded-none/)
+    assert.match(bus, /pageSize=\{pageSize\}[\s\S]*groupCount=\{groupCount\}[\s\S]*classNames=\{classNames\}/)
   })
 })

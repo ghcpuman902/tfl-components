@@ -13,6 +13,7 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
+import { busSkeletonGroupCount, readStoredBusStop } from "@/lib/tfl/board-bus-stop-storage"
 import { busStopDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
@@ -147,6 +148,10 @@ import {
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
+
+const subscribeStorageReady = () => () => {}
+const storageReadyClient = () => true
+const storageReadyServer = () => false
 
 const readBoardPanelHeights = (): BoardPanelHeights => {
   try {
@@ -553,6 +558,7 @@ export const BoardDisplay = ({
   const busStopId = busStopIds[0] ?? ""
   // The stop's own name and routes, for a header and a note when nothing is due.
   const { stops: busStopInfo } = useBusStops(busStopIds)
+  const storageReady = useSyncExternalStore(subscribeStorageReady, storageReadyClient, storageReadyServer)
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
   const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
@@ -1176,9 +1182,10 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
+            const stored = storageReady && busArrivals.loading && rows.length === 0 ? readStoredBusStop(id) : undefined
             const name = info && !info.unknown && info.name !== id
               ? busStopDisplayName(info.name)
-              : info?.unknown ? "Stop unavailable" : "Loading stop"
+              : info?.unknown ? "Stop unavailable" : stored ? busStopDisplayName(stored.name) : busArrivals.loading ? undefined : "Loading stop"
             const nightRoutes = info?.routes ?? []
             const nightOnly = rows.length === 0 && !busArrivals.loading &&
               nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
@@ -1187,7 +1194,8 @@ export const BoardDisplay = ({
                 <BusArrivalsBoard
                   stopName={name}
                   stopPointId={id}
-                  stopLetter={info?.letter}
+                  stopLetter={info?.letter ?? stored?.letter}
+                  groupCount={busSkeletonGroupCount(info?.routesKnown === false ? undefined : info?.routes.length, stored)}
                   stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
                   headingLevel={2}
                   data={rows}
