@@ -136,7 +136,9 @@ const NetworkLineRow = ({
       <span className="min-w-0 flex-1">
         <LineBadge lineId={id} name={lineName(id)} />
       </span>
-      <ChosenMark chosen={chosen} />
+      <span data-row-action className="flex w-11 shrink-0 justify-center">
+        <ChosenMark chosen={chosen} className="mt-0" />
+      </span>
     </button>
   </li>
 )
