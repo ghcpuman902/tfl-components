@@ -13,7 +13,8 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
-import { busSkeletonGroupCount, readStoredBusStop } from "@/lib/tfl/board-bus-stop-storage"
+import { busSkeletonGroupCount, readStoredBusStop, writeLiveBusGroupCount } from "@/lib/tfl/board-bus-stop-storage"
+import { prepareBusArrivals } from "@/lib/tfl/arrivals-prepare"
 import { busStopDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
@@ -1001,6 +1002,14 @@ export const BoardDisplay = ({
     [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
 
+  useEffect(() => {
+    if (!boardReady || !showBus || busArrivals.loading || busError || !busArrivals.fetchedAt) return
+    for (const { id, rows } of busCards) {
+      const count = prepareBusArrivals({ data: rows, groupBy: "route", groupSortBy: "source", now: busArrivals.fetchedAt }).groups.length
+      writeLiveBusGroupCount(id, count, true)
+    }
+  }, [boardReady, showBus, busArrivals.loading, busArrivals.fetchedAt, busError, busCards, busStopInfo])
+
   const statusData = useMemo(() => {
     const lines = config.status.lines
     if (!lines?.length || config.status.overview !== "selection") {
@@ -1195,7 +1204,7 @@ export const BoardDisplay = ({
                   stopName={name}
                   stopPointId={id}
                   stopLetter={info?.letter ?? stored?.letter}
-                  groupCount={busSkeletonGroupCount(info?.routesKnown === false ? undefined : info?.routes.length, stored)}
+                  groupCount={busSkeletonGroupCount(stored)}
                   stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
                   headingLevel={2}
                   data={rows}
