@@ -130,7 +130,7 @@ export const ARRIVALS_TILE_CLASS =
 const TITLE_CLASS =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
 
-const TYPICAL_BUS_ROUTE_GROUPS = 2
+const TYPICAL_BUS_ROUTE_GROUPS = 4
 const TYPICAL_BUS_ROWS_PER_GROUP = 3
 
 const GROUPS_GRID_CLASS = "grid min-w-0 grid-cols-1"

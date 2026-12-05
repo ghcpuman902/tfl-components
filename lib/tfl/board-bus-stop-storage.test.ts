@@ -14,9 +14,9 @@ it("uses live counts for RF, RC and RG and the default for an unseen stop", () =
       writeLiveBusGroupCount(id, count, true)
       assert.equal(busSkeletonGroupCount(readStoredBusStop(id)), count)
     }
-    assert.equal(busSkeletonGroupCount(readStoredBusStop("unseen")) ?? 2, 2)
+    assert.equal(busSkeletonGroupCount(readStoredBusStop("unseen")) ?? 4, 4)
     data.set(BOARD_BUS_STOP_STORAGE_KEY, JSON.stringify({ old: { name: "Oxford Circus", groupCount: 12 } }))
-    assert.equal(busSkeletonGroupCount(readStoredBusStop("old")) ?? 2, 2)
+    assert.equal(busSkeletonGroupCount(readStoredBusStop("old")) ?? 4, 4)
     assert.equal(readStoredBusStop("old")?.name, "Oxford Circus")
   } finally { Reflect.deleteProperty(globalThis, "window") }
 })

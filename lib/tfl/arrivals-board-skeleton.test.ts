@@ -37,7 +37,7 @@ describe("bus board loading skeleton", () => {
   it("uses square bars and the loaded grid and whole rhythm tiles", () => {
     const bound = read("registry/tfl/arrivals/arrivals-bound-group.tsx")
     const skeleton = view.slice(view.indexOf("export const ArrivalsBoardSkeleton"), view.indexOf("\nconst HeldGroupBody"))
-    assert.match(view, /const TYPICAL_BUS_ROUTE_GROUPS = 2/)
+    assert.match(view, /const TYPICAL_BUS_ROUTE_GROUPS = 4/)
     assert.match(view, /const TYPICAL_BUS_ROWS_PER_GROUP = 3/)
     assert.match(skeleton, /pageSize \?\? TYPICAL_BUS_ROWS_PER_GROUP/)
     assert.match(skeleton, /cn\(GROUPS_GRID_CLASS, classNames\?\.groups\)/)
