@@ -16,6 +16,7 @@ import {
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
 import { busSkeletonGroupCount, readStoredBusStop, writeLiveBusGroupCount } from "@/lib/tfl/board-bus-stop-storage"
+import { readStoredRiverPierName, writeStoredRiverPierNames } from "@/lib/tfl/board-river-pier-storage"
 import { prepareBusArrivals } from "@/lib/tfl/arrivals-prepare"
 import { busStopDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
@@ -580,6 +581,12 @@ export const BoardDisplay = ({
         : riverStopIdsAsked,
     [riverStopIdsAsked, riverCatalogue]
   )
+  useEffect(() => {
+    writeStoredRiverPierNames(
+      riverCatalogue.filter((pier) => riverStopIdsAsked.includes(pier.id))
+    )
+  }, [riverCatalogue, riverStopIdsAsked])
+  // Live catalogue name first; the stored one only when the catalogue is not to hand.
   const riverPierName = (id: string) =>
     riverCatalogue.find((pier) => pier.id === id)?.name
   const riverStopId = riverStopIds[0] ?? ""
@@ -1195,7 +1202,7 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
-            const stored = storageReady && busArrivals.loading && rows.length === 0 ? readStoredBusStop(id) : undefined
+            const stored = storageReady ? readStoredBusStop(id) : undefined
             const name = info && !info.unknown && info.name !== id
               ? busStopDisplayName(info.name)
               : info?.unknown ? "Stop unavailable" : stored ? busStopDisplayName(stored.name) : busArrivals.loading ? undefined : "Loading stop"
@@ -1207,7 +1214,7 @@ export const BoardDisplay = ({
                 <BusArrivalsBoard
                   stopName={name}
                   stopPointId={id}
-                  stopLetter={info?.letter ?? stored?.letter}
+                  stopLetter={info?.unknown ? undefined : info?.letter ?? stored?.letter}
                   groupCount={busSkeletonGroupCount(stored)}
                   stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
                   headingLevel={2}
@@ -1244,7 +1251,10 @@ export const BoardDisplay = ({
             <RiverBusArrivalsBoard
               key={pier.id}
               stopName={
-                riverPierName(pier.id) ?? pier.rows[0]?.stationName ?? "River"
+                riverPierName(pier.id) ??
+                pier.rows[0]?.stationName ??
+                (storageReady ? readStoredRiverPierName(pier.id) : undefined) ??
+                "River"
               }
               stopPointId={pier.id}
               headingLevel={2}
@@ -1268,6 +1278,7 @@ export const BoardDisplay = ({
           stopName={
             riverPierName(riverStopId) ??
             riverArrivals.data[0]?.stationName ??
+            (storageReady && riverStopId ? readStoredRiverPierName(riverStopId) : undefined) ??
             "River"
           }
           stopPointId={riverStopId || undefined}
