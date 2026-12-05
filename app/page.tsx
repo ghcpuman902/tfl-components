@@ -35,10 +35,14 @@ const HomeFromParams = async ({
   )
 }
 
-/** Same footprint as the product (search, then Board), so nothing moves when it arrives. */
+/**
+ * Same footprint as the product (search, then Board), so nothing moves when it arrives.
+ * On a phone the Board runs well past one screen, so the fallback fills the
+ * screen too: the footer waits below the fold instead of jumping out of view.
+ */
 const HomeFallback = () => (
   <div
-    className="mx-auto w-full max-w-3xl px-4 pt-6 pb-10 sm:px-8 lg:pt-10"
+    className="mx-auto w-full max-w-3xl px-4 pt-6 pb-10 max-sm:min-h-dvh sm:px-8 lg:pt-10"
     aria-hidden
   >
     <div className="h-[4.5rem] border-b border-foreground sm:h-[5.5rem]" />
