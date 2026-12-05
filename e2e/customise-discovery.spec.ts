@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const SHEET = "[data-editor-sheet]"
 
@@ -6,12 +7,7 @@ const SHEET = "[data-editor-sheet]"
 const openBuses = async (page: Page) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
   await expect(
     page.locator(`${SHEET} [data-customise-editor-map]`)
@@ -79,12 +75,7 @@ test.describe("Customise discovery at 390px", () => {
   }) => {
     await page.goto("/board")
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
-    await expect(async () => {
-      if (!(await editor.isVisible())) {
-        await page.getByRole("button", { name: "Customise", exact: true }).click()
-      }
-      await expect(editor).toBeVisible({ timeout: 3_000 })
-    }).toPass({ timeout: 30_000 })
+    await revealEditor(page, editor)
     await editor.click()
     const config = '[data-editor-sheet="drawer"]'
     await expect(page.locator(config)).toBeVisible()

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const SHEET = "[data-editor-sheet]"
 const MAP = `${SHEET} [data-customise-editor-map]`
@@ -8,12 +9,7 @@ const PINS = `${MAP} [data-point-id]`
 const openEditor = async (page: Page, name: RegExp) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name }).first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
   await expect(page.locator(MAP)).toHaveAttribute("data-map-center", /\d/, {
     timeout: 60_000,
@@ -96,17 +92,23 @@ test.describe("Customise reference at 1440px", () => {
     const slot = (await page.locator("[data-editor-map-slot]").boundingBox())!
     const panel = (await page.locator("[data-editor-discovery-panel]").boundingBox())!
     expect(panel.height).toBeLessThanOrEqual(slot.height * 0.5 + 1)
-    // At least one result pin is in the open part of the map, under the panel.
-    const below = await page.locator(PINS).evaluateAll(
-      (pins, [bottom, end]) =>
-        pins.filter((pin) => {
-          const box = pin.getBoundingClientRect()
-          const y = box.y + box.height / 2
-          return y > bottom && y < end
-        }).length,
-      [panel.y + panel.height, slot.y + slot.height] as const
-    )
-    expect(below).toBeGreaterThan(0)
+    // At least one result pin is in the open part of the map, under the panel. The pins
+    // land a moment after the map settles, so poll rather than count once.
+    await expect
+      .poll(
+        () =>
+          page.locator(PINS).evaluateAll(
+            (pins, [bottom, end]) =>
+              pins.filter((pin) => {
+                const box = pin.getBoundingClientRect()
+                const y = box.y + box.height / 2
+                return y > bottom && y < end
+              }).length,
+            [panel.y + panel.height, slot.y + slot.height] as const
+          ),
+        { timeout: 15_000 }
+      )
+      .toBeGreaterThan(0)
   })
 
   test("panning shows more docks with no search", async ({ page }) => {

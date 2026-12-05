@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const SHEET = "[data-editor-sheet]"
 const RIVER = /^(Edit )?River boats$/
@@ -8,16 +9,7 @@ const openRiver = async (page: Page, hash = "") => {
   await page.goto(`/board${hash}`)
   // River boats is listed whether or not it is on the board yet.
   const buses = page.getByRole("button", { name: /River boats/i }).first()
-  await expect(async () => {
-    // The phone opens Customise on its own a moment after load: give it that moment first.
-    await buses.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {})
-    if (!(await buses.isVisible())) {
-      // The phone opens Customise by itself; clicking it again would close it.
-      const customise = page.getByRole("button", { name: "Customise", exact: true })
-      if ((await customise.getAttribute("aria-expanded")) !== "true") await customise.click()
-    }
-    await expect(buses).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, buses)
   const editor = page.getByRole("button", { name: RIVER }).first()
   const add = page.getByRole("button", { name: /(Add|Show) River boats/i }).first()
   await expect(editor.or(add).first()).toBeVisible({ timeout: 15_000 })
@@ -186,5 +178,26 @@ for (const width of [1440, 390]) {
     const row = page.getByRole("list", { name: "Piers, in board order" }).locator("li").first()
     await expect(row).toContainText("Tower Pier", { timeout: 30_000 })
     await expect(row).toContainText(/towards /i)
+    await page.goto("/board/view#p1=river&r.stop=930GTMP")
+    await expect(page.getByRole("heading", { name: /Tower Pier/i }).first()).toBeVisible({ timeout: 30_000 })
+  })
+}
+
+for (const width of [390, 1440]) {
+  test(`configured pier matches its selected discovery row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await openRiver(page, "#p1=river&r.stop=930GTMP")
+    const configured = page.getByRole("list", { name: "Piers, in board order" }).locator('[data-search-id="930GTMP"]')
+    await expect(configured).toContainText("Tower Pier", { timeout: 30_000 })
+    await expect(configured.locator("[data-route-chip-area]")).toBeVisible()
+    await expect(configured.getByRole("button", { name: /Take Tower Pier out/i })).toBeVisible()
+    const name = await configured.locator("[data-search-row-name]").innerText()
+    const chips = await configured.locator("[data-route-chip-area]").innerText()
+    if (width === 390) await page.getByRole("button", { name: "Add piers", exact: true }).click()
+    const discovery = page.locator('[data-nearby-list] [data-search-id="930GTMP"]')
+    await expect(discovery).toBeVisible({ timeout: 30_000 })
+    await expect(discovery.locator("[data-chosen-mark]")).toBeVisible()
+    await expect(discovery.locator("[data-search-row-name]")).toHaveText(name)
+    await expect(discovery.locator("[data-route-chip-area]")).toHaveText(chips, { useInnerText: true })
   })
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const SHEET = "[data-editor-sheet]"
 
@@ -6,12 +7,7 @@ const SHEET = "[data-editor-sheet]"
 const openEditor = async (page: Page, any: RegExp, editorName: RegExp) => {
   await page.goto("/board")
   const listed = page.getByRole("button", { name: any }).first()
-  await expect(async () => {
-    if (!(await listed.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(listed).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, listed)
   const editor = page.getByRole("button", { name: editorName }).first()
   // A part that is off the board is added first.
   if (!(await editor.isVisible())) {

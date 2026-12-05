@@ -53,7 +53,10 @@ import { getLineNameTiers, joinLineNames } from "@/lib/tfl/line-names"
 import { arrivalsHeadingLadder } from "@/lib/tfl/station-abbreviations"
 import { cn } from "@/lib/utils"
 
+import type { RoundelPreset } from "@/lib/tfl/roundel-presets"
+
 export type BoardGlanceArrivalsProps = {
+  roundel?: RoundelPreset
   data?: readonly RealtimePrediction[]
   stopName?: string
   stopPointId?: string
@@ -490,6 +493,7 @@ export const BoardGlanceArrivals = ({
   data,
   stopName,
   stopPointId,
+  roundel = "underground",
   priority,
   lineOrder,
   pair = false,
@@ -551,7 +555,7 @@ export const BoardGlanceArrivals = ({
     >
       <div className="box-border flex h-[length:var(--glance-roundel)] shrink-0 items-center gap-x-[calc(var(--glance-u)*1.5)] overflow-clip">
         <TfLRoundel
-          variant="underground"
+          variant={roundel}
           className="size-[length:var(--glance-roundel)] shrink-0"
           aria-hidden
         />

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
+import { formatStationLabel } from "@/lib/tfl/station-typography"
 import { tidyDisplayName, withTidyNames, shortStationName, busStopDisplayName } from "@/lib/tfl/display-name"
 
 describe("tidyDisplayName", () => {
@@ -54,5 +55,49 @@ describe("busStopDisplayName", () => {
       ["Oxford Circus Station / Regent Street", "Oxford Circus Station / Regent Street"],
       ["Oxford Circus Station  / Great Titchfiel", "Oxford Circus Station / Great Titchfiel"],
     ]) assert.equal(busStopDisplayName(raw), expected)
+  })
+})
+
+
+describe("stop name fitting", () => {
+  const measure = (text: string) => text.length
+  const fit = (name: string, maxWidth: number) => formatStationLabel(
+    busStopDisplayName(name), measure,
+    { maxWidth, fontSize: 1, maxLines: 1, allowAbbreviation: true, allowScaleDown: false }
+  ).lines.join(" ")
+
+  it("keeps the full name when it fits and abbreviates only when needed", () => {
+    const name = "Oxford Circus Stn / Margaret Street"
+    assert.equal(fit(name, 100), "Oxford Circus Station / Margaret Street")
+    assert.equal(fit(name, 30), "Oxford Circus Stn / Margaret St")
+  })
+
+  it("preserves the distinct slash parts when abbreviated", () => {
+    const regent = fit("Oxford Circus Station / Regent Street", 30)
+    const titchfield = fit("Oxford Circus Station / Great Titchfiel", 30)
+    assert.match(regent, /\//)
+    assert.match(titchfield, /\//)
+    assert.notEqual(regent, titchfield)
+    assert.notEqual(regent, "Oxford Circus")
+    assert.notEqual(titchfield, "Oxford Circus")
+  })
+
+  it("fits the full name on two lines before abbreviating", () => {
+    const result = formatStationLabel("Oxford Circus Station / Regent Street", measure, {
+      maxWidth: 23, fontSize: 1, maxLines: 2, allowAbbreviation: true, allowScaleDown: false,
+    })
+    assert.equal(result.lines.join(" "), "Oxford Circus Station / Regent Street")
+    assert.equal(result.fits, true)
+  })
+
+  it("never mixes full and abbreviated occurrences of the same word", () => {
+    const name = "Station Street / Station Street"
+    for (let width = 8; width <= name.length; width++) {
+      const result = formatStationLabel(name, measure, {
+        maxWidth: width, fontSize: 1, maxLines: 2, allowAbbreviation: true, allowScaleDown: false,
+      }).lines.join(" ")
+      assert.ok(!(/\bStation\b/.test(result) && /\bStn\b/.test(result)))
+      assert.ok(!(/\bStreet\b/.test(result) && /\bSt\b/.test(result)))
+    }
   })
 })

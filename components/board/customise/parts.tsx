@@ -12,6 +12,7 @@ import {
 import { LINE_ORDER } from "tfl-ts"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { BoardModeRoundel } from "@/components/board/board-mode-roundel"
 import type { CustomiseController } from "@/components/board/customise/types"
 import {
@@ -132,7 +133,10 @@ export const PanelMenu = ({ api, kind, takeOff = false, move }: {
   const itemClass = "min-h-11 cursor-pointer data-highlighted:bg-accent"
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={`${label} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger render={<DropdownMenuTrigger aria-label={`${label} options`} className={ICON_BUTTON} />}><EllipsisIcon className="size-5" aria-hidden /></TooltipTrigger>
+        <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">{label} options</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" aria-label={`${label} options`} className="w-64">
         {move ? <MoveItems {...move} /> : null}
         <DropdownMenuItem className={itemClass} onClick={() => api.toggleSolo(kind)}>{solo ? "Show everything again" : "Only show this"}</DropdownMenuItem>
@@ -299,7 +303,7 @@ const BOARD_TITLE =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
 
 /** The Board's own station header: roundel and fitted name. */
-export const BoardStationHeader = ({ name }: { name: string }) => (
+export const BoardStationHeader = ({ name, roundel }: { name: string; roundel: RoundelPreset }) => (
   <div
     style={ARRIVALS_RHYTHM_VARS}
     className="@container/arrivals w-full min-w-0"
@@ -311,7 +315,7 @@ export const BoardStationHeader = ({ name }: { name: string }) => (
       )}
     >
       <TfLRoundel
-        variant="underground"
+        variant={roundel}
         className="size-[var(--arrivals-row)] shrink-0"
         aria-hidden
       />

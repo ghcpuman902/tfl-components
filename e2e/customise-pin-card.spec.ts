@@ -1,14 +1,10 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const openPart = async (page: Page, part: string) => {
   await page.goto(part === "Cycle hire" ? "/board#p1=cycle&c.docks=BikePoints_1" : "/board#stop=940GZZLUBST")
   const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${part}$`) }).first()
-  try {
-    await expect(editor).toBeVisible({ timeout: 8_000 })
-  } catch {
-    await page.getByRole("button", { name: "Customise", exact: true }).click()
-    await expect(editor).toBeVisible({ timeout: 20_000 })
-  }
+  await revealEditor(page, editor)
   await editor.click()
   await page.locator("[data-editor-sheet]").first().waitFor({ timeout: 30_000 })
 }
@@ -72,9 +68,11 @@ test("line controls reorder rows and disable at the ends", async ({ page }) => {
   await rows.first().getByRole("button", { name: / options$/ }).click()
   await expect(page.getByRole("menuitem", { name: "Move up" })).toBeDisabled()
   await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitem")).toHaveCount(0)
   await rows.last().getByRole("button", { name: / options$/ }).click()
   await expect(page.getByRole("menuitem", { name: "Move down" })).toBeDisabled()
   await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitem")).toHaveCount(0)
   await rows.first().getByRole("button", { name: / options$/ }).click()
   await page.getByRole("menuitem", { name: "Move down" }).click()
   await expect.poll(names).toEqual([second, first, ...rest])

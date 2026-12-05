@@ -1,14 +1,10 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const openTrains = async (page: Page) => {
   await page.goto("/board#stop=940GZZLUBST")
   const editor = page.getByRole("button", { name: /^(Edit )?Trains$/ }).first()
-  try {
-    await expect(editor).toBeVisible({ timeout: 8_000 })
-  } catch {
-    await page.getByRole("button", { name: "Customise", exact: true }).click()
-    await expect(editor).toBeVisible({ timeout: 20_000 })
-  }
+  await revealEditor(page, editor)
   await editor.click()
   await page.locator("[data-editor-sheet]").first().waitFor({ timeout: 30_000 })
 }

@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
+import { expectConsistentOxfordNames, fixtureOxfordNames, oxfordHash, oxfordNames } from "./support/oxford-circus"
 
 const openEditor = async (page: Page, mode: "Buses" | "River boats", phone: boolean) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${mode}$`) }).first()
-  if (!(await editor.isVisible())) await page.getByRole("button", { name: "Customise", exact: true }).click()
-  await expect(editor).toBeVisible({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
   if (phone) await page.getByRole("button", { name: mode === "Buses" ? "Add stops" : "Add piers", exact: true }).click()
 }
@@ -69,7 +70,47 @@ test("bus route chips leave room for the stop name", async ({ page }) => {
   for (const row of await rows.all()) {
     const top = row.locator("[data-search-row-top]")
     const chips = top.locator(":scope > span:last-child")
-    const widths = await Promise.all([top.boundingBox(), chips.boundingBox()])
-    if (widths[0] && widths[1]) expect(widths[1].width).toBeLessThanOrEqual(widths[0].width * 0.41)
+    const name = top.locator("[data-search-row-name]")
+    const letter = top.locator("[data-search-row-letter]")
+    const [topBox, chipsBox, nameBox, letterBox] = await Promise.all([
+      top.boundingBox(), chips.boundingBox(), name.boundingBox(), letter.boundingBox(),
+    ])
+    expect(topBox).not.toBeNull()
+    expect(chipsBox).not.toBeNull()
+    expect(nameBox).not.toBeNull()
+    if (!topBox || !chipsBox || !nameBox) continue
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(chipsBox.x + 1)
+    if (letterBox) expect(letterBox.x + letterBox.width).toBeLessThanOrEqual(chipsBox.x + 1)
+    const naturalWidth = await name.evaluate((element) => {
+      const clone = element.cloneNode(true) as HTMLElement
+      clone.style.cssText = "position:fixed;width:max-content;max-width:none;visibility:hidden"
+      element.parentElement!.appendChild(clone)
+      const width = clone.getBoundingClientRect().width
+      clone.remove()
+      return width
+    })
+    const available = topBox.width - (letterBox?.width ?? 0) - 44
+    expect(nameBox.width + 2).toBeGreaterThanOrEqual(Math.min(naturalWidth / 2, available))
   }
 })
+
+for (const width of [390, 1440]) {
+  test(`Oxford Circus names stay the same in nearby and search lists at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await fixtureOxfordNames(page)
+    await page.goto(`/board${oxfordHash}`)
+    const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
+    await revealEditor(page, editor)
+    await editor.click()
+    if (width === 390) await page.getByRole("button", { name: "Add stops", exact: true }).click()
+    const nearby = await oxfordNames(page.locator("[data-nearby-list]"))
+    expectConsistentOxfordNames(nearby)
+    const field = page.getByRole("combobox").last()
+    await field.fill("Oxford Circus")
+    const results = await oxfordNames(page.locator("[data-search-results=contained]"))
+    expectConsistentOxfordNames(results)
+    expect(results).toEqual(nearby)
+    await field.fill("")
+    expect(await oxfordNames(page.locator("[data-nearby-list]"))).toEqual(nearby)
+  })
+}

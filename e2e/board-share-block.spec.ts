@@ -16,6 +16,8 @@ for (const width of [390, 1440]) {
     const copy = share.getByRole("button", { name: "Copy link" })
     const qr = share.getByRole("button", { name: "Show QR code" })
     const shareButton = share.getByRole("button", { name: "Share", exact: true })
+    await expect(copy).toBeVisible({ timeout: 30_000 })
+    await expect(url).toHaveValue(/^http/)
     await expect(shareButton).toBeVisible({ timeout: 30_000 })
 
     const [urlBox, copyBox, qrBox, shareBox] = await Promise.all([

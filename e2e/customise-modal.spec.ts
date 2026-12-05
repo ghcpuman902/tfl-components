@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 // By the Tower of London: well away from the Board's default stop (Oxford Circus).
 const USER = { latitude: 51.5081, longitude: -0.0759 }
@@ -8,12 +9,7 @@ const SHEET = "[data-editor-sheet]"
 const openCustomise = async (page: Page, part: string) => {
   await page.goto("/board")
   const editor = page.getByRole("button", { name: part, exact: true })
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
 }
 
 const openEditor = async (page: Page, part: string) => {
@@ -29,6 +25,18 @@ const openEditor = async (page: Page, part: string) => {
     page.locator(`${SHEET} [data-customise-editor-map]`)
   ).toHaveAttribute("data-map-center", /\d/, { timeout: 60_000 })
 }
+
+/**
+ * The nearby list may abbreviate a dock name ("Little Argyll St, West End") where the
+ * configured list, with more room, shows it whole ("Little Argyll Street, West End").
+ */
+const sameDock = (name: string) =>
+  new RegExp(
+    name
+      .split(/\bSt\b/)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("(?:St|Street)")
+  )
 
 /** Adds the first unchosen dock in the nearby list and returns its name. */
 const addNearestDock = async (page: Page) => {
@@ -47,7 +55,7 @@ const addNearestDock = async (page: Page) => {
   await row.locator("button").first().click()
   await expect(
     page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"]`)
-  ).toContainText(name)
+  ).toContainText(sameDock(name))
   return name
 }
 
@@ -56,7 +64,7 @@ const expectKept = async (page: Page, name: string) => {
   await openEditor(page, "Cycle hire")
   await expect(
     page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"]`)
-  ).toContainText(name)
+  ).toContainText(sameDock(name))
 }
 
 test.describe("editor modal at 1440px", () => {

@@ -1,10 +1,10 @@
 import { expect, test, type Locator } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const stopId = "490003112J"
 
 const checkRow = async (row: Locator) => {
   const area = row.locator("[data-route-chip-area]")
-  const action = row.locator("[data-row-action]")
   await expect(area.locator("[data-more-routes]")).toBeVisible({ timeout: 30_000 })
   const geometry = await row.evaluate((element) => {
     const area = element.querySelector<HTMLElement>("[data-route-chip-area]")!
@@ -22,6 +22,8 @@ const checkRow = async (row: Locator) => {
       }),
       rowLeft: rowBox.left,
       rowRight: rowBox.right,
+      areaLeft: areaBox.left,
+      areaRight: areaBox.right,
       action: { left: actionBox.left, right: actionBox.right, top: actionBox.top, bottom: actionBox.bottom },
     }
   })
@@ -30,6 +32,8 @@ const checkRow = async (row: Locator) => {
   for (const chip of geometry.chips) {
     expect(chip.left).toBeGreaterThanOrEqual(geometry.rowLeft - 1)
     expect(chip.right).toBeLessThanOrEqual(geometry.rowRight + 1)
+    expect(chip.left).toBeGreaterThanOrEqual(geometry.areaLeft - 1)
+    expect(chip.right).toBeLessThanOrEqual(geometry.areaRight + 1)
     expect(chip.right <= geometry.action.left || chip.left >= geometry.action.right || chip.bottom <= geometry.action.top || chip.top >= geometry.action.bottom).toBe(true)
   }
   const more = geometry.chips.find((chip) => /^\+\d+$/.test(chip.text.trim()))
@@ -42,12 +46,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`/board#p1=bus&b.stop=${stopId}`)
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
-    try {
-      await expect(editor).toBeVisible({ timeout: 8_000 })
-    } catch {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-      await expect(editor).toBeVisible({ timeout: 20_000 })
-    }
+    await revealEditor(page, editor)
     await editor.click()
     const configured = page.locator(`[data-editor-sheet] [data-search-id="${stopId}"]`).first()
     const total = await checkRow(configured)

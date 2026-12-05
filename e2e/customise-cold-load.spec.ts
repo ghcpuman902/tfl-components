@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 // A Board with three chosen docks, as a returning user has it in local storage.
 const DRAFT_CHOSEN =
@@ -38,12 +39,7 @@ const coldOpen = async (page: Page, mode: string, draft = DRAFT_CHOSEN) => {
   await seedBoard(page, draft)
   await page.goto("/board")
   const editor = page.getByRole("button", { name: new RegExp(`^(Edit )?${mode}$`) }).first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 60_000 })
+  await revealEditor(page, editor)
   const add = page.getByRole("button", { name: new RegExp(`(Add|Show) ${mode}`, "i") }).first()
   if (await add.isVisible()) await add.click()
   await editor.click()
@@ -128,16 +124,16 @@ test.describe("Customise on a cold first load", () => {
     await expect(config.locator("[data-dock-skeleton]")).toHaveCount(0)
   })
 
-  test("Cycle hire: a delayed nearby fill shows a placeholder, not 'No dock yet'", async ({ page }) => {
+  test("Cycle hire: a delayed nearby fill shows a placeholder, not 'No docks yet'", async ({ page }) => {
     const hold = await holdBoardActions(page)
     await coldOpen(page, "Cycle hire", DRAFT_NEARBY)
     const config = page.locator(CONFIG)
     await expect(config.locator("[data-saved-loading]")).toBeVisible({ timeout: 8_000 })
-    await expect(config).not.toContainText("No dock yet")
+    await expect(config).not.toContainText("No docks yet")
     expect(await page.evaluate(() => sessionStorage.getItem("sawEmpty"))).toBeNull()
     hold.release()
     await expect(config.locator("[data-saved-loading]")).toHaveCount(0, { timeout: 20_000 })
-    await expect(config).not.toContainText("No dock yet")
+    await expect(config).not.toContainText("No docks yet")
   })
 
   test("River boats: a delayed nearby fill shows a placeholder, not 'No pier yet'", async ({ page }) => {

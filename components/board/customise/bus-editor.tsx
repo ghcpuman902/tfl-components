@@ -11,6 +11,7 @@ import {
   useInPhoneEditorSheet,
 } from "@/components/board/customise/editor-sheet"
 import { XIcon } from "lucide-react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   CustomiseEditorMap,
   PinPreview,
@@ -86,10 +87,12 @@ const sameRoute = (
 const StopBody = ({
   stop,
   allRoutes,
+  searchId,
 }: {
   stop: BusStopInfo | undefined
   /** The preview shows every route; a row fits what it can. */
   allRoutes?: boolean
+  searchId?: string
 }) => {
   const routes = dayRoutes(stop?.routes ?? [])
   // Nothing known yet: square bars of the final row's size, so Height and the lists never jump.
@@ -106,7 +109,9 @@ const StopBody = ({
   return (
     <SearchRowBody
       name={busStopDisplayName(stop.name)}
+      searchId={searchId}
       letter={stop.letter}
+      nameFirst={!allRoutes}
       detail={stop.context}
       marks={<RouteChipColumn routes={routes} collapse={!allRoutes} widen={allRoutes} />}
     />
@@ -197,19 +202,21 @@ const StopRow = memo(
             onToggle && "cursor-pointer"
           )}
         >
-          <StopBody stop={stop} />
+          {/* Chosen and nearby rows alike: one name per stop in every view. */}
+          <StopBody stop={stop} searchId={id} />
           {onToggle ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen} /></span> : null}
         </Body>
         {onRemove ? (
-          <button
+          <Tooltip>
+          <TooltipTrigger render={<button
             type="button"
             aria-label={`Remove ${stop?.name ?? id}${stop?.letter ? ` stop ${stop.letter}` : ""}`}
             data-row-action
             className={`${ICON_BUTTON} -my-1.5`}
             onClick={onRemove}
-          >
-            <XIcon className="size-5" aria-hidden />
-          </button>
+          />}><XIcon className="size-5" aria-hidden /></TooltipTrigger>
+          <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">Remove {stop?.name ?? id}{stop?.letter ? ` stop ${stop.letter}` : ""}</TooltipContent>
+          </Tooltip>
         ) : null}
       </li>
     )
@@ -586,6 +593,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
             <div className="flex items-start gap-2">
               <StopBody
                 stop={preview}
+                searchId={preview.id}
                 allRoutes
               />
             </div>
@@ -617,6 +625,18 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           routes: hit.routes,
         })
         api.setBusStops([...ids, hit.id])
+      }}
+      onSelectRange={(hits) => {
+        const added = new Set(ids)
+        for (const hit of hits) {
+          if (hit.kind !== "bus" || added.has(hit.id)) continue
+          seedBusStop({
+            id: hit.id, name: hit.name, letter: hit.stopLetter,
+            context: hit.towards ? `towards ${hit.towards}` : undefined, routes: hit.routes,
+          })
+          added.add(hit.id)
+        }
+        if (added.size > ids.length) api.setBusStops([...added])
       }}
       onLocate={setLocated}
       onOpenChange={setSearching}

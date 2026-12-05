@@ -72,6 +72,8 @@ export type ArrivalsBoardChromeProps = {
    * Fits via abbr/scale, same policy as destinations.
    */
   stopName?: string
+  /** Optional stop direction; null reserves its space while details load. */
+  stopContext?: string | null
   /**
    * NaPTAN / stop-point id. Not shown in the board UI. Rail leftover tiles
    * and empty-row chips use it to ignore line status that does not affect
@@ -127,6 +129,11 @@ export const ARRIVALS_TILE_CLASS =
 
 const TITLE_CLASS =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
+
+const TYPICAL_BUS_ROUTE_GROUPS = 4
+const TYPICAL_BUS_ROWS_PER_GROUP = 3
+
+const GROUPS_GRID_CLASS = "grid min-w-0 grid-cols-1"
 
 const LIST_RESET_CLASS = "m-0 ml-0 list-none space-y-0 p-0 [&>li]:mt-0"
 
@@ -184,7 +191,7 @@ const HeldRowTile = ({
   if (tile === "skeleton") {
     return (
       <div className={cn("flex items-center", ARRIVALS_TILE_CLASS)}>
-        <Skeleton className="h-5 w-full rounded-none" />
+        <Skeleton className="h-6 w-full rounded-none" />
       </div>
     )
   }
@@ -219,17 +226,25 @@ export const ArrivalsBoardSkeleton = ({
   className,
   stopName,
   stopLetter,
+  stopContext,
   error,
   retry,
   shell,
   roundel,
+  pageSize,
+  groupCount,
+  classNames,
 }: {
+  groupCount?: number
+  pageSize?: number
+  classNames?: ArrivalsBoardClassNames
   roundel?: RoundelPreset
   mode?: ArrivalsBoardMode
   className?: string
   /** Known stop identity — paint immediately; do not wait on predictions. */
   stopName?: string
   stopLetter?: string
+  stopContext?: string | null
   /** Rail: the first fetch failed. The shell keeps its height around the note. */
   error?: string | null
   retry?: ArrivalsRetry
@@ -271,7 +286,7 @@ export const ArrivalsBoardSkeleton = ({
             />
             <p
               className={cn(
-                "flex h-full min-w-0 flex-1 items-center text-3xl",
+                "flex h-full min-w-0 flex-1 items-center",
                 TITLE_CLASS
               )}
             >
@@ -283,6 +298,7 @@ export const ArrivalsBoardSkeleton = ({
           <Skeleton className="h-8 w-56 max-w-full rounded-none" />
         )}
       </div>
+      {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
       {routeShell ? (
         <div>
           {Array.from({ length: 6 }).map((_, rowIndex) => (
@@ -290,32 +306,34 @@ export const ArrivalsBoardSkeleton = ({
               key={rowIndex}
               className={cn("flex items-center", ARRIVALS_TILE_CLASS)}
             >
-              <Skeleton className="h-5 w-full" />
+              <Skeleton className="h-6 w-full rounded-none" />
             </div>
           ))}
         </div>
       ) : (
-        Array.from({ length: 2 }).map((_, sectionIndex) => (
-          <div key={sectionIndex}>
-            <div
-              className={cn(
-                "flex items-center border-b-4 border-border",
-                ARRIVALS_TILE_CLASS
+        <div className={cn(GROUPS_GRID_CLASS, classNames?.groups)}>
+          {Array.from({ length: mode === "bus" ? (groupCount ?? TYPICAL_BUS_ROUTE_GROUPS) : 2 }).map((_, sectionIndex) => (
+            <div key={sectionIndex}>
+              <div
+                className={cn(
+                  "flex items-center border-b-4 border-border",
+                  ARRIVALS_TILE_CLASS
+                )}
+              >
+                {failed ? null : <Skeleton className="h-7 w-28 rounded-none" />}
+              </div>
+              {arrivalsHeldTiles(failed ? "failed" : "loading", mode === "bus" ? (pageSize ?? TYPICAL_BUS_ROWS_PER_GROUP) : 4).map(
+                (tile, rowIndex) => (
+                  <HeldRowTile
+                    key={rowIndex}
+                    tile={tile === "note" && sectionIndex > 0 ? "dash" : tile}
+                    retry={retry}
+                  />
+                )
               )}
-            >
-              {failed ? null : <Skeleton className="h-6 w-28 rounded-none" />}
             </div>
-            {arrivalsHeldTiles(failed ? "failed" : "loading", 4).map(
-              (tile, rowIndex) => (
-                <HeldRowTile
-                  key={rowIndex}
-                  tile={tile === "note" && sectionIndex > 0 ? "dash" : tile}
-                  retry={retry}
-                />
-              )
-            )}
-          </div>
-        ))
+          ))}
+        </div>
       )}
     </div>
   )
@@ -383,7 +401,7 @@ const HeldGroupBody = ({
               {heading !== "pending" ? (
                 <BoundHeadingLabel bound={heading} />
               ) : hold === "loading" ? (
-                <Skeleton className="h-5 w-32 rounded-none" />
+                <Skeleton className="h-7 w-32" />
               ) : null}
             </div>
           ) : null}
@@ -652,6 +670,7 @@ export const ArrivalsBoardView = ({
   mode,
   prepared,
   stopName,
+  stopContext,
   stopPointId,
   roundel,
   resolvedStopLetter,
@@ -754,6 +773,7 @@ export const ArrivalsBoardView = ({
             </p>
           ) : null}
         </div>
+        {stopContext !== undefined ? <p data-stop-context className="min-h-7 px-1 pt-2 text-sm text-muted-foreground">{stopContext}</p> : null}
         <BusStopDisruptionCover />
 
         {hold === "failed" ? (
@@ -796,7 +816,7 @@ export const ArrivalsBoardView = ({
         ) : isRouteArrivalsMode(mode) ? (
           <div
             data-slot="arrivals-groups"
-            className={cn("grid min-w-0 grid-cols-1", classNames?.groups)}
+            className={cn(GROUPS_GRID_CLASS, classNames?.groups)}
           >
             {prepared.groups.map((group, index) => (
               <ArrivalsPagedGroup
@@ -818,7 +838,7 @@ export const ArrivalsBoardView = ({
         ) : (
           <div
             data-slot="arrivals-groups"
-            className={cn("grid min-w-0 grid-cols-1", classNames?.groups)}
+            className={cn(GROUPS_GRID_CLASS, classNames?.groups)}
           >
             {prepared.groups.map((group, groupIndex) => (
               <section

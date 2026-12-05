@@ -1,5 +1,7 @@
 "use client"
 
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
+
 import {
   useCallback,
   useEffect,
@@ -13,6 +15,9 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
+import { busSkeletonGroupCount, readStoredBusStop, writeLiveBusGroupCount } from "@/lib/tfl/board-bus-stop-storage"
+import { readStoredRiverPierName, writeStoredRiverPierNames } from "@/lib/tfl/board-river-pier-storage"
+import { prepareBusArrivals } from "@/lib/tfl/arrivals-prepare"
 import { busStopDisplayName } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
@@ -147,6 +152,10 @@ import {
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
+
+const subscribeStorageReady = () => () => {}
+const storageReadyClient = () => true
+const storageReadyServer = () => false
 
 const readBoardPanelHeights = (): BoardPanelHeights => {
   try {
@@ -553,6 +562,7 @@ export const BoardDisplay = ({
   const busStopId = busStopIds[0] ?? ""
   // The stop's own name and routes, for a header and a note when nothing is due.
   const { stops: busStopInfo } = useBusStops(busStopIds)
+  const storageReady = useSyncExternalStore(subscribeStorageReady, storageReadyClient, storageReadyServer)
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
   const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
@@ -571,6 +581,12 @@ export const BoardDisplay = ({
         : riverStopIdsAsked,
     [riverStopIdsAsked, riverCatalogue]
   )
+  useEffect(() => {
+    writeStoredRiverPierNames(
+      riverCatalogue.filter((pier) => riverStopIdsAsked.includes(pier.id))
+    )
+  }, [riverCatalogue, riverStopIdsAsked])
+  // Live catalogue name first; the stored one only when the catalogue is not to hand.
   const riverPierName = (id: string) =>
     riverCatalogue.find((pier) => pier.id === id)?.name
   const riverStopId = riverStopIds[0] ?? ""
@@ -995,6 +1011,14 @@ export const BoardDisplay = ({
     [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
 
+  useEffect(() => {
+    if (!boardReady || !showBus || busArrivals.loading || busError || !busArrivals.fetchedAt) return
+    for (const { id, rows } of busCards) {
+      const count = prepareBusArrivals({ data: rows, groupBy: "route", groupSortBy: "source", now: busArrivals.fetchedAt }).groups.length
+      writeLiveBusGroupCount(id, count, true)
+    }
+  }, [boardReady, showBus, busArrivals.loading, busArrivals.fetchedAt, busError, busCards, busStopInfo])
+
   const statusData = useMemo(() => {
     const lines = config.status.lines
     if (!lines?.length || config.status.overview !== "selection") {
@@ -1095,6 +1119,7 @@ export const BoardDisplay = ({
       if (isGlance) {
         return (
           <BoardGlanceArrivals
+            roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
             stopName={stopName}
             stopPointId={stopId || undefined}
             headingLevel={2}
@@ -1119,6 +1144,7 @@ export const BoardDisplay = ({
       }
       const first = (
         <RailArrivalsBoard
+          roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
           stopName={stopName}
           stopPointId={stopId || undefined}
           headingLevel={2}
@@ -1176,7 +1202,10 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
-            const name = busStopDisplayName((info && !info.unknown ? info.name : undefined) || id)
+            const stored = storageReady ? readStoredBusStop(id) : undefined
+            const name = info && !info.unknown && info.name !== id
+              ? busStopDisplayName(info.name)
+              : info?.unknown ? "Stop unavailable" : stored ? busStopDisplayName(stored.name) : busArrivals.loading ? undefined : "Loading stop"
             const nightRoutes = info?.routes ?? []
             const nightOnly = rows.length === 0 && !busArrivals.loading &&
               nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
@@ -1185,7 +1214,9 @@ export const BoardDisplay = ({
                 <BusArrivalsBoard
                   stopName={name}
                   stopPointId={id}
-                  stopLetter={info?.letter}
+                  stopLetter={info?.unknown ? undefined : info?.letter ?? stored?.letter}
+                  groupCount={busSkeletonGroupCount(stored)}
+                  stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
                   headingLevel={2}
                   data={rows}
                   now={busArrivals.fetchedAt ?? undefined}
@@ -1199,9 +1230,6 @@ export const BoardDisplay = ({
                   error={busError}
                   classNames={busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined}
                 />
-                {busCards.length > 1 && info?.context ? (
-                  <p className="px-1 pt-2 text-sm text-muted-foreground">{info.context}</p>
-                ) : null}
                 {nightOnly ? (
                   <p data-night-only className="px-1 pt-2 text-sm text-muted-foreground">
                     Night buses only: {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
@@ -1223,7 +1251,10 @@ export const BoardDisplay = ({
             <RiverBusArrivalsBoard
               key={pier.id}
               stopName={
-                pier.rows[0]?.stationName ?? riverPierName(pier.id) ?? "River"
+                riverPierName(pier.id) ??
+                pier.rows[0]?.stationName ??
+                (storageReady ? readStoredRiverPierName(pier.id) : undefined) ??
+                "River"
               }
               stopPointId={pier.id}
               headingLevel={2}
@@ -1245,8 +1276,9 @@ export const BoardDisplay = ({
       return (
         <RiverBusArrivalsBoard
           stopName={
-            riverArrivals.data[0]?.stationName ??
             riverPierName(riverStopId) ??
+            riverArrivals.data[0]?.stationName ??
+            (storageReady && riverStopId ? readStoredRiverPierName(riverStopId) : undefined) ??
             "River"
           }
           stopPointId={riverStopId || undefined}
