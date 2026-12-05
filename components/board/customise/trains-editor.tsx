@@ -23,6 +23,7 @@ import {
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
 import { SCROLL_GUTTER, SearchResultRow } from "@/components/home/place-search"
+import { KeptStationName } from "@/components/board/customise/kept-stop-name"
 import {
   addLine,
   moveLineToTop,
@@ -261,6 +262,8 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
           {nearbyStations.map((point) => (
             <SearchResultRow
               key={point.id}
+              id={point.id}
+              aliasIds={point.aliasIds}
               name={tidyDisplayName(point.name)}
               detail={contextOfPoint(point, nearbyStations)}
               lines={point.lineIds}
@@ -285,13 +288,20 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
       (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
     )?.context
   }
+  /** A chosen station's ids: its own, and its hub and member ids, so search rows find its name. */
+  const idsOf = (id: string) => {
+    const station = api.stations.find(
+      (candidate) => candidate.id === id || candidate.aliasIds.includes(id)
+    )
+    return [id, ...(station ? [station.id, ...station.aliasIds] : [])]
+  }
   const stationItem = (id: string) => {
     const context = contextOf(id)
     return {
       name: context ? `${nameOf(id)}, ${context}` : nameOf(id),
       body: (
         <span className="min-w-0 flex-1 text-base leading-snug text-pretty">
-          {nameOf(id)}
+          <KeptStationName ids={idsOf(id)} name={nameOf(id)} />
           {context ? (
             <span
               data-station-context
@@ -355,6 +365,8 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
           >
             <ul>
               <SearchResultRow
+                id={preview.id}
+                aliasIds={preview.aliasIds}
                 name={tidyDisplayName(preview.name)}
                 detail={contextOfPoint(preview, points)}
                 lines={preview.lineIds}

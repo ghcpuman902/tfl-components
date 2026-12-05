@@ -95,7 +95,7 @@ import {
 } from "@/lib/tfl/stop-index"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
-import { setSearchName } from "@/components/board/customise/search-name-store"
+import { useKeptStopName } from "@/components/board/customise/use-kept-stop-name"
 import type { StationLabelFormatResult } from "@/lib/tfl/station-typography"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
@@ -228,23 +228,18 @@ const widestLine = (el: HTMLElement) => {
  * letter follows the name even when it wraps. Visual only; the option's
  * aria-label has the full name.
  */
-const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: boolean; searchId?: string }) => {
+const ListName = ({ name, nameFirst, searchId, aliasIds }: { name: string; nameFirst: boolean; searchId?: string; aliasIds?: readonly string[] }) => {
   const { ref, room } = useNameRoom(nameFirst)
-  const owner = useRef(Symbol())
+  // One name per stop in every view: a name another row already painted, else this row's own fit.
+  const { kept, keep } = useKeptStopName(searchId ? [searchId, ...(aliasIds ?? [])] : undefined)
   const onFormat = useCallback((result: StationLabelFormatResult) => {
-    if (!searchId) {
-      setSearchName(owner.current)
-      return
-    }
+    if (!searchId) return
     const painted = result.lines.join(" ").replace(/\s+/g, " ").trim()
     // What is painted (the DOM text also carries invisible find-in-page completions).
     ref.current?.setAttribute("data-search-painted", painted)
-    setSearchName(owner.current, { id: searchId, name, text: painted })
-  }, [name, searchId, ref])
-  useEffect(() => {
-    const key = owner.current
-    return () => setSearchName(key)
-  }, [searchId])
+    // Kept only once fitted against the row's room, never a first guess at its own box.
+    if (!kept && room !== undefined) keep(name, result)
+  }, [name, searchId, ref, room, kept, keep])
   // Width set on the DOM node, not in state: cleared, then the painted lines measured.
   useLayoutEffect(() => {
     const slot = ref.current
@@ -256,12 +251,16 @@ const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: bool
       if (widest > 0 && widest < room) slot.style.width = `${widest + 1}px`
     })
     return () => cancelAnimationFrame(frame)
-  }, [name, room, ref])
+  }, [name, room, ref, kept?.text])
   return (
     <span ref={ref} data-search-row-name data-search-full-name={name} className="w-max max-w-full min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
-        layout="auto"
+        // A kept name is shown as painted elsewhere; it wraps in a narrower row, never cut.
+        layout={kept ? "fixed" : "auto"}
+        lines={kept ? [kept.text] : undefined}
+        // The first painted frame is the fitted name: a row never changes its name after it shows.
+        fitBeforePaint
         maxWidth={room}
         maxLines={2}
         allowAbbreviation
@@ -274,18 +273,21 @@ const ListName = ({ name, nameFirst, searchId }: { name: string; nameFirst: bool
 }
 
 
-export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false, searchId }: {
+export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false, searchId, aliasIds }: {
   name: string
   letter?: string
   detail?: string
   marks?: ReactNode
   nameFirst?: boolean
+  /** The stop's id: its row shows the one name every view of that stop shows. */
   searchId?: string
+  /** Other ids of the same stop (a station's hub and member ids). */
+  aliasIds?: readonly string[]
 }) => (
   <span className="flex min-w-0 flex-1 flex-col self-center">
     <span className="flex min-w-0 items-start gap-3" data-search-row-top>
       <span className={cn("flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug", nameFirst && "max-w-[calc(100%-4.5rem-0.75rem)]")}>
-        <ListName name={name} nameFirst={nameFirst} searchId={searchId} />
+        <ListName name={name} nameFirst={nameFirst} searchId={searchId} aliasIds={aliasIds} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
       {marks ? <span className={cn("flex min-w-8 flex-1 justify-end [&>span]:max-w-full", nameFirst && "min-w-[4.5rem]")}>{marks}</span> : null}
@@ -1187,6 +1189,7 @@ export const PlaceSearch = ({
           name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
           searchId={contained && marked ? row.id : undefined}
           letter={row.kind === "bus" ? row.letter : undefined}
+          aliasIds={station ? [station.id, ...station.aliasIds, ...(station.hubId ? [station.hubId] : [])] : undefined}
           nameFirst={row.kind === "bus"}
           detail={detail}
           marks={row.kind === "station" ? (
@@ -1206,6 +1209,7 @@ export const PlaceSearch = ({
     <>
       <SearchRowBody
         name={tidyDisplayName(dock.name)}
+        searchId={contained && marked && mode === "river" ? dock.id : undefined}
         detail={mode === "river" ? riverPierDirection(dock.id) : anyCounts ? dockCounts(dock) : undefined}
         marks={mode === "river" ? <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} /> : <DockMarker dock={dock} />}
       />
@@ -1555,6 +1559,7 @@ export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
 export const SearchResultRow = ({
   name,
   id,
+  aliasIds,
   detail,
   letter,
   lines,
@@ -1567,7 +1572,10 @@ export const SearchResultRow = ({
   onHoverChange,
 }: {
   name: string
+  /** The stop's id: the row then shows the one name every view of that stop shows. */
   id?: string
+  /** Other ids of the same stop (a station's hub and member ids). */
+  aliasIds?: readonly string[]
   detail?: string
   letter?: string
   lines?: readonly string[]
@@ -1613,6 +1621,8 @@ export const SearchResultRow = ({
     >
       <SearchRowBody
         name={name}
+        searchId={id}
+        aliasIds={aliasIds}
         letter={letter}
         detail={detail}
         marks={routes && routes.length > 0 ? <SearchResultRoutes routes={routes} /> : lines && lines.length > 0 ? (

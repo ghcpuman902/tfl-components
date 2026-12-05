@@ -160,7 +160,7 @@ describe("homepage search field", () => {
     assert.match(listName, /allowScaleDown=\{false\}/)
     assert.doesNotMatch(listName, /text-balance/)
     // The badge is the name's next sibling in the same row.
-    assert.match(search, /<ListName name=\{name\} nameFirst=\{nameFirst\} searchId=\{searchId\} \/>/)
+    assert.match(search, /<ListName name=\{name\} nameFirst=\{nameFirst\} searchId=\{searchId\}(?: aliasIds=\{aliasIds\})? \/>/)
     assert.match(search, /<SearchRowBody\s+name=\{row\.kind === "station" \? tidyDisplayName\(row\.name\) : busStopDisplayName\(row\.name\)\}\s+(?:searchId=\{[^}]*\}\s+)?letter=\{row\.kind === "bus" \? row\.letter : undefined\}/)
   })
 

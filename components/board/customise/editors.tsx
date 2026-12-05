@@ -457,6 +457,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     <span className={cn("flex min-w-0 flex-1", card ? "pb-1" : "min-h-14 py-2")}>
       <SearchRowBody
         name={tidyDisplayName(pier?.name ?? "")}
+        searchId={pier?.id}
         detail={pier ? riverPierDirection(pier.id) : undefined}
         marks={pier ? <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} /> : null}
       />

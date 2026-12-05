@@ -202,7 +202,8 @@ const StopRow = memo(
             onToggle && "cursor-pointer"
           )}
         >
-          <StopBody stop={stop} searchId={action === "toggle" ? id : undefined} />
+          {/* Chosen and nearby rows alike: one name per stop in every view. */}
+          <StopBody stop={stop} searchId={id} />
           {onToggle ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={chosen} /></span> : null}
         </Body>
         {onRemove ? (
@@ -592,6 +593,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
             <div className="flex items-start gap-2">
               <StopBody
                 stop={preview}
+                searchId={preview.id}
                 allRoutes
               />
             </div>
