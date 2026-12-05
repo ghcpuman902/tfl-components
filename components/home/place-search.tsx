@@ -572,6 +572,7 @@ export const PlaceSearch = ({
   const [keyboardPx, setKeyboardPx] = useState(0)
   const resultsRef = useRef<HTMLDivElement>(null)
   const rangeAnchor = useRef<{ id: string; results: string } | null>(null)
+  const lastActivation = useRef<{ id: string; at: number } | null>(null)
   const resizeRef = useRef<{ startY: number; startHeight: number; max: number } | null>(null)
   const [resultsHeight, setResultsHeight] = useState<number | null>(null)
   const [resultsMax, setResultsMax] = useState(84)
@@ -1055,7 +1056,11 @@ export const PlaceSearch = ({
     close()
     onSelectDock?.(dock)
   }
-  const activate = (entry: Entry | undefined, shift = false) => {
+  const activate = (entry: Entry | undefined, shift = false, now?: number) => {
+    if (contained && entry && !shift && now !== undefined) {
+      if (lastActivation.current?.id === entry.option.id && now - lastActivation.current.at < 500) return
+      lastActivation.current = { id: entry.option.id, at: now }
+    }
     if (entry?.row && onSelectRange) {
       const results = rangeResults
       const anchor = rangeAnchor.current?.results === results ? rangeAnchor.current.id : null
@@ -1443,7 +1448,7 @@ export const PlaceSearch = ({
                   onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(head, event.shiftKey)
+                    activate(head, event.shiftKey, event.timeStamp)
                   }}
                 >
                   {head ? entryBody(head) : null}
@@ -1468,7 +1473,7 @@ export const PlaceSearch = ({
                         onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(entry, event.shiftKey)
+                    activate(entry, event.shiftKey, event.timeStamp)
                   }}
                       >
                         {entryBody(entry)}
