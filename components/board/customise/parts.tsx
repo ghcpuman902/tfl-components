@@ -303,7 +303,7 @@ const BOARD_TITLE =
   "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
 
 /** The Board's own station header: roundel and fitted name. */
-export const BoardStationHeader = ({ name }: { name: string }) => (
+export const BoardStationHeader = ({ name, roundel }: { name: string; roundel: RoundelPreset }) => (
   <div
     style={ARRIVALS_RHYTHM_VARS}
     className="@container/arrivals w-full min-w-0"
@@ -315,7 +315,7 @@ export const BoardStationHeader = ({ name }: { name: string }) => (
       )}
     >
       <TfLRoundel
-        variant="underground"
+        variant={roundel}
         className="size-[var(--arrivals-row)] shrink-0"
         aria-hidden
       />

@@ -1,5 +1,6 @@
 "use client"
 
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
 import { useMemo } from "react"
 import { normalizeLineId } from "tfl-ts"
 import { RailArrivalsBoard } from "@/components/tfl/arrivals/rail-arrivals-board"
@@ -109,6 +110,7 @@ export const BoardMoreStation = ({
       : { kind: "empty" as const }
   return (
     <RailArrivalsBoard
+      roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
       stopName={lookupBoardStationName(stationNames, stopId) || undefined}
       stopPointId={stopId}
       headingLevel={2}

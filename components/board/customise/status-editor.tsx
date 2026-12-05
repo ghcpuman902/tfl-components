@@ -1,5 +1,7 @@
 "use client"
 
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
+
 import {
   useDocumentDark,
   useNetworkSegments,
@@ -345,7 +347,7 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       {discoverySheet ? null : editorMap}
       {discoveryWide || discoverySheet ? null : networkList}
       <div className="space-y-3">
-        {api.stopId ? <BoardStationHeader name={api.stationName} /> : null}
+        {api.stopId ? <BoardStationHeader name={api.stationName} roundel={railRoundelPreset(api.servingLines.map((line) => line.modeName))} /> : null}
         <p className="text-sm text-muted-foreground">
           {api.statusFollows
             ? `Lines at ${api.stationName} first, then your order.`

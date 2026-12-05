@@ -1,5 +1,7 @@
 "use client"
 
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
+
 import {
   useCallback,
   useEffect,
@@ -1110,6 +1112,7 @@ export const BoardDisplay = ({
       if (isGlance) {
         return (
           <BoardGlanceArrivals
+            roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
             stopName={stopName}
             stopPointId={stopId || undefined}
             headingLevel={2}
@@ -1134,6 +1137,7 @@ export const BoardDisplay = ({
       }
       const first = (
         <RailArrivalsBoard
+          roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
           stopName={stopName}
           stopPointId={stopId || undefined}
           headingLevel={2}
