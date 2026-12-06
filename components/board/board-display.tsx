@@ -149,6 +149,7 @@ import {
   normalizeBoardHash,
   parseBoardConfig,
   dropUnknownStations,
+  resolveHubStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
@@ -298,8 +299,11 @@ const getEmbedded = () =>
   new URLSearchParams(window.location.search).get("embed") === "1"
 const getServerEmbedded = () => false
 
+const NO_HUBS: Readonly<Record<string, string>> = {}
+
 const useBoardConfigFromHash = (
   stationNames: BoardStationNamesIndex,
+  hubStationIds: Readonly<Record<string, string>>,
   enabled: boolean
 ): { config: BoardConfig; ready: boolean } => {
   const hash = useSyncExternalStore(
@@ -314,11 +318,14 @@ const useBoardConfigFromHash = (
   )
 
   const config = useMemo((): BoardConfig => {
-    const parsed = dropUnknownStations(parseBoardConfig(hash), stationNames)
+    const parsed = dropUnknownStations(
+      resolveHubStations(parseBoardConfig(hash), hubStationIds),
+      stationNames
+    )
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
     return { ...parsed, stopName }
-  }, [hash, stationNames])
+  }, [hash, hubStationIds, stationNames])
 
   useEffect(() => {
     if (!enabled || window.parent === window) return
@@ -342,11 +349,25 @@ const useBoardConfigFromHash = (
     // Hydration uses getServerBoardHash (""). Always rewrite from the live
     // fragment — using the render snapshot would strip #stop=…&key=….
     const liveHash = window.location.hash
-    const parsed = parseBoardConfig(liveHash)
+    const raw = parseBoardConfig(liveHash)
+    // A hub id (`HUBKGX`) never stays in the address bar or a Share link:
+    // write the station it resolves to instead.
+    const parsed = resolveHubStations(raw, hubStationIds)
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
-    replaceHashIfNeeded(normalizeBoardHash(liveHash, { stopName }))
-  }, [enabled, hash, stationNames])
+    const override: Partial<BoardConfig> =
+      parsed === raw
+        ? { stopName }
+        : {
+            stopName,
+            stop: parsed.stop,
+            arrivals: {
+              ...parsed.arrivals,
+              moreStops: parsed.arrivals.moreStops,
+            },
+          }
+    replaceHashIfNeeded(normalizeBoardHash(liveHash, override))
+  }, [enabled, hash, hubStationIds, stationNames])
 
   return { config, ready }
 }
@@ -368,6 +389,11 @@ type BoardDisplayProps = {
   /** Server-built stop → hub sibling ids to poll for arrivals. */
   arrivalsStopIds: BoardArrivalsStopIdsIndex
   /**
+   * Server-built hub id → station id, so a link naming a hub (`HUBKGX`)
+   * shows and writes the station instead.
+   */
+  hubStationIds?: Readonly<Record<string, string>>
+  /**
    * Inline preview (landing iPad). Ignores the page hash, fills the parent
    * box, and uses site demo data. Must not lock `document` scroll.
    */
@@ -375,9 +401,11 @@ type BoardDisplayProps = {
 }
 
 const applyStopName = (
-  parsed: BoardConfig,
-  stationNames: BoardStationNamesIndex
+  config: BoardConfig,
+  stationNames: BoardStationNamesIndex,
+  hubStationIds: Readonly<Record<string, string>>
 ): BoardConfig => {
+  const parsed = resolveHubStations(config, hubStationIds)
   const autoName = lookupBoardStationName(stationNames, parsed.stop)
   const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
   return { ...dropUnknownStations(parsed, stationNames), stopName }
@@ -387,11 +415,13 @@ export const BoardDisplay = ({
   stationLines,
   stationNames,
   arrivalsStopIds,
+  hubStationIds = NO_HUBS,
   previewConfig,
 }: BoardDisplayProps) => {
   const isPreview = previewConfig !== undefined
   const { config: hashConfig, ready } = useBoardConfigFromHash(
     stationNames,
+    hubStationIds,
     !isPreview
   )
   const { hydrated, getAppKey, save } = useUserTflCredentials()
@@ -422,9 +452,13 @@ export const BoardDisplay = ({
   const installedConfig = useMemo(
     () =>
       installedHash
-        ? applyStopName(parseBoardConfig(installedHash), stationNames)
+        ? applyStopName(
+            parseBoardConfig(installedHash),
+            stationNames,
+            hubStationIds
+          )
         : null,
-    [installedHash, stationNames]
+    [hubStationIds, installedHash, stationNames]
   )
 
   const usableInstalled =
@@ -439,7 +473,9 @@ export const BoardDisplay = ({
     !isUsableBoardConfig(hashConfig)
 
   const config = useMemo(() => {
-    if (previewConfig) return applyStopName(previewConfig, stationNames)
+    if (previewConfig) {
+      return applyStopName(previewConfig, stationNames, hubStationIds)
+    }
     if (isUsableBoardConfig(hashConfig)) return hashConfig
     if (usableInstalled) {
       return {
@@ -449,7 +485,14 @@ export const BoardDisplay = ({
     }
     if (fromHomeScreen) return hashConfig
     return withDemoBoardFallback(hashConfig)
-  }, [fromHomeScreen, hashConfig, previewConfig, stationNames, usableInstalled])
+  }, [
+    fromHomeScreen,
+    hashConfig,
+    hubStationIds,
+    previewConfig,
+    stationNames,
+    usableInstalled,
+  ])
 
   const surfaceReady = ready && hydrated
   const visitorKey = boardFetchKey(config.key, hydrated ? getAppKey() : null)

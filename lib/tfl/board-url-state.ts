@@ -768,3 +768,39 @@ export const dropUnknownStations = (
   else delete arrivals.moreStops
   return { ...config, arrivals }
 }
+
+/**
+ * A link can carry an interchange id (`HUBKGX`) where a station id belongs.
+ * Hub ids stay internal, so the link is read as the station that carries the
+ * hub's arrivals; any repeat that leaves behind is dropped. Hub ids with no
+ * known station are left for `dropUnknownStations`. Returns `config` itself
+ * when nothing changed.
+ */
+export const resolveHubStations = (
+  config: BoardConfig,
+  hubStationIds: Readonly<Record<string, string>>
+): BoardConfig => {
+  const resolve = (id: string) =>
+    Object.hasOwn(hubStationIds, id) ? hubStationIds[id] : id
+  const stop = config.stop === undefined ? undefined : resolve(config.stop)
+  const more = config.arrivals.moreStops
+  const resolvedMore = more?.map(resolve)
+  const changed =
+    stop !== config.stop ||
+    (resolvedMore?.some((id, index) => id !== more?.[index]) ?? false)
+  if (!changed) return config
+  const next: BoardConfig = { ...config, stop }
+  if (resolvedMore) {
+    const seen = new Set<string>(stop === undefined ? [] : [stop])
+    const unique = resolvedMore.filter((id) => {
+      if (seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+    const arrivals = { ...config.arrivals }
+    if (unique.length > 0) arrivals.moreStops = unique
+    else delete arrivals.moreStops
+    next.arrivals = arrivals
+  }
+  return next
+}

@@ -137,6 +137,7 @@ import {
   hashHasBoardConfig,
   parseBoardConfig,
   dropUnknownStations,
+  resolveHubStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
@@ -338,7 +339,10 @@ export const BoardStagedBuilder = ({
     const hash = window.location.hash
     const imported =
       hashHasBoardConfig(hash)
-        ? dropUnknownStations(parseBoardConfig(hash), stationNames)
+        ? dropUnknownStations(
+            resolveHubStations(parseBoardConfig(hash), hubStationIds),
+            stationNames
+          )
         : null
     const importedDraft = imported
       ? draftFromBoardConfig(imported, {
@@ -369,7 +373,7 @@ export const BoardStagedBuilder = ({
       setReady(true)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [stationNames])
+  }, [hubStationIds, stationNames])
 
   useEffect(() => {
     if (!ready) return

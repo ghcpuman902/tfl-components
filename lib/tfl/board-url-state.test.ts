@@ -9,6 +9,7 @@ import {
   normalizeBoardHash,
   parseBoardConfig,
   dropUnknownStations,
+  resolveHubStations,
 } from "./board-url-state"
 
 describe("parseBoardConfig", () => {
@@ -633,5 +634,61 @@ describe("dropUnknownStations", () => {
       undefined
     )
     assert.ok(!buildBoardHref(clean).includes("940GZZLUXXX"))
+  })
+})
+
+describe("resolveHubStations", () => {
+  const hubs = {
+    HUBKGX: "940GZZLUKSX",
+    HUBVIC: "940GZZLUVIC",
+  }
+
+  it("reads a hub stop as its station", () => {
+    const resolved = resolveHubStations(parseBoardConfig("#stop=HUBKGX"), hubs)
+    assert.equal(resolved.stop, "940GZZLUKSX")
+    assert.ok(!/HUB/i.test(buildBoardHref(resolved)))
+  })
+
+  it("reads hub ids in more stops as their stations", () => {
+    const resolved = resolveHubStations(
+      parseBoardConfig("#stop=940GZZLUOXC&a.more=HUBVIC,940GZZLUBST"),
+      hubs
+    )
+    assert.deepEqual(resolved.arrivals.moreStops, [
+      "940GZZLUVIC",
+      "940GZZLUBST",
+    ])
+  })
+
+  it("drops a repeat left by resolving", () => {
+    const resolved = resolveHubStations(
+      parseBoardConfig("#stop=HUBKGX&a.more=940GZZLUKSX,HUBVIC,940GZZLUVIC"),
+      hubs
+    )
+    assert.equal(resolved.stop, "940GZZLUKSX")
+    assert.deepEqual(resolved.arrivals.moreStops, ["940GZZLUVIC"])
+    assert.equal(
+      resolveHubStations(
+        parseBoardConfig("#stop=HUBKGX&a.more=940GZZLUKSX"),
+        hubs
+      ).arrivals.moreStops,
+      undefined
+    )
+  })
+
+  it("leaves an unknown hub id alone", () => {
+    const resolved = resolveHubStations(
+      parseBoardConfig("#stop=HUBXYZ&a.more=HUBVIC"),
+      hubs
+    )
+    assert.equal(resolved.stop, "HUBXYZ")
+    assert.deepEqual(resolved.arrivals.moreStops, ["940GZZLUVIC"])
+  })
+
+  it("returns the same object when there is nothing to resolve", () => {
+    const parsed = parseBoardConfig("#stop=940GZZLUOXC&a.more=940GZZLUBST")
+    assert.equal(resolveHubStations(parsed, hubs), parsed)
+    const empty = parseBoardConfig("")
+    assert.equal(resolveHubStations(empty, hubs), empty)
   })
 })
