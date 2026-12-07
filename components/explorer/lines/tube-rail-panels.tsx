@@ -1,7 +1,7 @@
 "use client"
 
 import { LineInspector } from "@/components/explorer/entity-inspector/line-inspector"
-import { getTubeRailLineDetailsPromise } from "@/components/explorer/tube-rail-detail-cache"
+import { getExplorerLineDetailsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import { useExplorerChromeState } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticLine } from "@/components/explorer/use-optimistic-selection"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
@@ -39,7 +39,7 @@ export const LinesTubeRailPanel = ({
   const currentDetails =
     initialPromise ??
     (selectedLine
-      ? getTubeRailLineDetailsPromise(selectedLine.id, direction)
+      ? getExplorerLineDetailsPromise("tube-rail", selectedLine.id, direction)
       : undefined)
 
   return (
