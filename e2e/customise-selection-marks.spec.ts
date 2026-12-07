@@ -44,20 +44,12 @@ test("Line status marks network selections", async ({ page }) => {
   await expect(row.locator("[data-add-mark]")).toBeVisible()
   await row.getByRole("button").click()
   await expect(page.locator(`[data-network-lines] [data-status-line="${id}"] [data-chosen-mark]`)).toBeVisible()
-  await page.getByRole("button", { name: /^Show all \d+$/ }).click()
   await expect(page.getByRole("list", { name: "Line status order" }).locator(`[data-search-id="${id}"]`)).toBeAttached()
 })
 
-test("Line status marks the selected station in search", async ({ page }) => {
+test("Line status has no station search (By station follows the board's stations)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await open(page, "Line status", "#p1=status&s.lines=victoria,northern")
-  const field = page.getByRole("combobox").last()
-  await field.fill("Oxford Circus")
-  const results = page.locator('[data-search-results="contained"] [role="option"]')
-  const candidate = results.filter({ has: page.locator("[data-add-mark]") }).first()
-  await expect(candidate).toBeVisible({ timeout: 30_000 })
-  const id = await candidate.getAttribute("data-search-id")
-  await candidate.click()
-  await field.fill("Oxford Circus")
-  await expect(page.locator(`[data-search-results="contained"] [role="option"][data-search-id="${id}"] [data-chosen-mark]`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator("[data-network-lines] [data-status-line]").first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator("[data-editor-sheet] [role=combobox]")).toHaveCount(0)
 })

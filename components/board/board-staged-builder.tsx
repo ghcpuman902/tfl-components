@@ -45,7 +45,6 @@ import {
   draftWithLayout,
   layoutForPickedModes,
   WALK_METERS,
-  followStationStatusLines,
   nearbyModesForLayout,
   panelHasTarget,
   panelShown,
@@ -54,13 +53,10 @@ import {
   setPanelColumn as layoutSetPanelColumn,
   setPanelHeight as layoutSetPanelHeight,
   setPanelOn as layoutSetPanelOn,
-  statusStationPending,
   toggleSoloPanel,
-  undoStationStatusLines,
   withStatusOrder,
   withoutLayoutSettings,
   applyLayoutToConfig,
-  type StatusOrderUndo,
 } from "@/lib/tfl/board-customise"
 import { readExposedHeroVariant } from "@/lib/landing/hero-client"
 import {
@@ -82,6 +78,7 @@ import {
   lookupBoardStationLines,
   type BoardStationLinesIndex,
 } from "@/lib/tfl/board-station-lines"
+import { boardStatusLineOrder, boardTrainsStationLines, stationStatusLines } from "@/lib/tfl/board-status-order"
 import {
   lookupBoardStationName,
   resolveBoardStopNameOverride,
@@ -189,7 +186,12 @@ const readDraft = (): BoardSetupDraft | null =>
 const extraStatusLineIdsForServing = (servingIds: readonly string[]) =>
   BOARD_STATUS_CORE_LINE_IDS.filter((id) => !servingIds.includes(id))
 
+/**
+ * Line status. By station (no own order): no `s.lines`, the board puts the
+ * lines at its Trains stations first. By line: the user's list as `s.lines`.
+ */
 const statusConfigFromDraft = (draft: BoardSetupDraft) => {
+  if (draft.statusOrder === null) return { lines: undefined, overview: undefined }
   const lines = statusLineOrderFromDraft(draft)
   return {
     lines: lines.length > 0 ? lines : undefined,
@@ -315,7 +317,6 @@ export const BoardStagedBuilder = ({
   const lastAnnounce = useRef("")
   const [nearbyFill] = useState(createNearbyFillTracker)
   const [nearbyDoneKey, setNearbyDoneKey] = useState<string | null>(null)
-  const [statusUndo, setStatusUndo] = useState<StatusOrderUndo | null>(null)
   const [editing, setEditing] = useState<BoardPanelKind | null>(null)
   const [busAdding, setBusAdding] = useState(false)
   // Routes of bus stops taken off in this visit; not stored.
@@ -767,7 +768,10 @@ export const BoardStagedBuilder = ({
     })
   }
 
-  const statusLines = statusLineOrderFromDraft(draft)
+  // By line: the user's list. By station: what the board shows, its Trains stations' lines first.
+  const statusLines = draft.statusOrder
+    ? statusLineOrderFromDraft(draft)
+    : boardStatusLineOrder(config, stationLines)
   const boardStation = searchStations.find(
     (point) =>
       point.id === config.stop ||
@@ -855,7 +859,6 @@ export const BoardStagedBuilder = ({
           },
           placeStation,
           pickStation: (stop) => {
-            setStatusUndo(null)
             pickStation(stop, true)
             // Clearing the field also reports a change ("" first); count real picks only.
             if (stop && stop !== draft.stopId) {
@@ -992,27 +995,23 @@ export const BoardStagedBuilder = ({
             if (reordered) customiseLog("customise_reorder_saved")
           },
           statusLines,
+          statusStationLines: stationStatusLines(boardTrainsStationLines(config, stationLines)),
+          // Any edit makes the list the user's own (By line).
           setStatusLines: (lineIds, how) => {
-            setStatusUndo(null)
             updateDraft((current) => withStatusOrder(current, lineIds))
             if (how === "drag" || how === "top") {
               customiseLog("customise_reorder_saved")
             }
           },
-          statusFollows: draft.statusOrder === null,
-          statusPending: statusStationPending(draft),
-          followStationLines: () => {
-            const { draft: next, undo } = followStationStatusLines(draft)
-            setStatusUndo(undo)
-            updateDraft(next)
-          },
-          undoStationLines: statusUndo
-            ? () => {
-                const undo = statusUndo
-                setStatusUndo(null)
-                updateDraft((current) => undoStationStatusLines(current, undo))
-              }
-            : null,
+          statusByStation: draft.statusOrder === null,
+          setStatusByStation: (byStation) =>
+            updateDraft((current) =>
+              byStation
+                ? { ...current, statusOrder: null, statusOrderStopId: null, statusOnlyThese: false }
+                : current.statusOrder
+                  ? current
+                  : withStatusOrder(current, statusLines)
+            ),
           statusOnlyThese: draft.statusOnlyThese,
           setStatusOnlyThese: (value) =>
             updateDraft((current) => ({ ...current, statusOnlyThese: value })),

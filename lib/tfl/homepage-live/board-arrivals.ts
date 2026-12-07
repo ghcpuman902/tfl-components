@@ -3,6 +3,7 @@ import type { RailArrivalsLine } from "@/lib/tfl/arrivals-prepare"
 import type { BusBoardRow } from "@/lib/tfl/homepage-live/bus-stop-arrivals"
 import { HOMEPAGE_LINE_IDS } from "@/lib/tfl/homepage-live/line-ids"
 import { stationHubCanonical } from "@/lib/tfl/vehicle-hop-graph"
+import { tidyTowards } from "@/lib/tfl/display-name"
 
 /**
  * Adapters from the homepage's shared data to the `RealtimePrediction[]` the
@@ -93,7 +94,7 @@ export const busArrivalsFromRows = ({
     }
     if (stopName) prediction.stationName = stopName
     if (stopLetter) prediction.platformName = stopLetter
-    if (row.towards) prediction.towards = row.towards
+    if (row.towards) prediction.towards = tidyTowards(row.towards)
     if (row.vehicleId) prediction.vehicleId = row.vehicleId
     return prediction as unknown as RealtimePrediction
   })

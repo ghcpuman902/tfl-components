@@ -441,20 +441,16 @@ export const previewFrameForProfile = (
 
 const IMPORTED_COMPLETED_STAGES: readonly BoardSetupStage[] = [1, 2, 3, 4]
 
-/** Map a live board URL into a completed Ready-stage draft. */
 /**
- * A link whose `s.lines` does not start with its `a.lines` (a status order set
- * in a Customise variant) keeps that order when the builder reopens it.
+ * Line status "By line": a link with `s.lines` keeps that list and order when
+ * the builder reopens it. No `s.lines` is "By station" (`null`).
  */
 const importedStatusOrder = (config: BoardConfig): string[] | null => {
   const lines = config.status.lines
-  if (!lines?.length) return null
-  const derived = [...new Set([...(config.arrivals.lineOrder ?? []), ...lines])]
-  const same =
-    derived.length === lines.length &&
-    derived.every((id, index) => id === lines[index])
-  return same ? null : [...lines]
+  return lines?.length ? [...new Set(lines)] : null
 }
+
+/** Map a live board URL into a completed Ready-stage draft. */
 
 export const draftFromBoardConfig = (
   config: BoardConfig,

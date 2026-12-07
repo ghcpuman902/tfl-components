@@ -312,4 +312,14 @@ describe("statusLineOrderFromDraft", () => {
     )
     assert.deepEqual(statusLineOrderFromDraft(draft), lines)
   })
+
+  it("opens any link with s.lines in By line, and one without in By station", () => {
+    // Even when s.lines starts with a.lines, the list is the user's own.
+    const byLine = draftFromBoardConfig(
+      parseBoardConfig("stop=940GZZLUOXC&a.lines=bakerloo,central&s.lines=bakerloo,central")
+    )
+    assert.deepEqual(byLine.statusOrder, ["bakerloo", "central"])
+    const byStation = draftFromBoardConfig(parseBoardConfig("stop=940GZZLUOXC&p1=rail,status"))
+    assert.equal(byStation.statusOrder, null)
+  })
 })

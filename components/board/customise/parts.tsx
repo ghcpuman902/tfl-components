@@ -13,14 +13,10 @@ import { LINE_ORDER } from "tfl-ts"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DOMAIN_TAB_LIST_CLASS, DOMAIN_TILE_TRIGGER_CLASS } from "@/components/ui/folder-tabs"
 import { BoardModeRoundel } from "@/components/board/board-mode-roundel"
 import type { CustomiseController } from "@/components/board/customise/types"
-import {
-  ARRIVALS_RHYTHM_VARS,
-  ARRIVALS_TILE_CLASS,
-} from "@/components/tfl/arrivals/arrivals-board-view"
-import { TfLRoundel } from "@/components/tfl/brand/tfl-roundel"
-import { StationNameTitle } from "@/components/tfl/station-name"
 import {
   CUSTOMISE_PANEL_LABEL,
   canHidePanel,
@@ -299,34 +295,74 @@ export const StatusDots = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const BOARD_TITLE =
-  "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
+/**
+ * Explore's domain tabs, one line high: 43 px tabs plus the strip's 1 px
+ * border keep the old 44 px switch height, so the list below never moves.
+ * A clear ::before covers the tab's own border and reaches over the
+ * strip's, so each tab still takes a 44 px tap.
+ */
+const STATUS_TAB = cn(
+  DOMAIN_TILE_TRIGGER_CLASS,
+  "h-[43px] min-h-[43px] flex-row items-center justify-center py-0 text-sm whitespace-nowrap sm:min-h-[43px] sm:flex-row sm:justify-center sm:py-0 sm:text-sm",
+  "before:absolute before:-inset-x-px before:-top-px before:-bottom-0.5 before:content-['']"
+)
 
-/** The Board's own station header: roundel and fitted name. */
-export const BoardStationHeader = ({ name, roundel }: { name: string; roundel: RoundelPreset }) => (
-  <div
-    style={ARRIVALS_RHYTHM_VARS}
-    className="@container/arrivals w-full min-w-0"
-  >
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-x-3 text-3xl",
-        ARRIVALS_TILE_CLASS
-      )}
-    >
-      <TfLRoundel
-        variant={roundel}
-        className="size-[var(--arrivals-row)] shrink-0"
-        aria-hidden
-      />
-      <p
-        className={cn(
-          "flex h-full min-w-0 flex-1 items-center text-3xl",
-          BOARD_TITLE
-        )}
+const STATUS_BY_STATION_HELP = "Shows the lines at the stations on your board."
+const STATUS_FOLLOWING = "Following your board's stations: their lines come first."
+
+/**
+ * Line status order: By station (the Trains stations' lines first, then the
+ * rest) or By line (the user's own list). Any edit to the list picks By line.
+ */
+export const StatusModeSwitch = ({ api }: { api: CustomiseController }) => (
+  <div className="space-y-1" data-status-mode>
+    {/* In the phone drawer the open tab takes the drawer's surface, as Explore's takes the page. */}
+    <div className="[--explorer-radius:calc(var(--radius)*1.8)] in-data-[slot=drawer-popup]:[--background:var(--popover)]">
+      <Tabs
+        value={api.statusByStation ? "station" : "line"}
+        onValueChange={(value) => api.setStatusByStation(value === "station")}
       >
-        <StationNameTitle name={name} />
-      </p>
+        <TabsList aria-label="Line status mode" className={cn(DOMAIN_TAB_LIST_CLASS, "grid-cols-2")}>
+          <TabsTrigger value="station" className={STATUS_TAB}>
+            By station
+          </TabsTrigger>
+          <TabsTrigger value="line" className={STATUS_TAB}>
+            By line
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+    </div>
+    {/*
+      One slot for both modes, so switching never moves the list below: both
+      layers share one grid cell and the hidden one keeps its height.
+    */}
+    <div data-status-follow className="grid">
+      <div
+        className={cn("space-y-1 [grid-area:1/1]", api.statusByStation && "invisible")}
+        inert={api.statusByStation}
+      >
+        <div className="flex min-h-11 items-center">
+          <button
+            type="button"
+            className={TEXT_LINK}
+            aria-describedby="customise-status-follow-help"
+            onClick={() => api.setStatusByStation(true)}
+          >
+            Follow my board&apos;s stations
+          </button>
+        </div>
+        <p id="customise-status-follow-help" className="text-sm text-muted-foreground">
+          {STATUS_BY_STATION_HELP}
+        </p>
+      </div>
+      <div
+        className={cn("[grid-area:1/1]", !api.statusByStation && "invisible")}
+        inert={!api.statusByStation}
+      >
+        <p className="flex min-h-11 items-center text-sm text-pretty text-muted-foreground">
+          {STATUS_FOLLOWING}
+        </p>
+      </div>
     </div>
   </div>
 )

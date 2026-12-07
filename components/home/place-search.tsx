@@ -104,7 +104,7 @@ import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { ChosenMark } from "@/components/board/customise/chosen-mark"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { cn } from "@/lib/utils"
-import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName, towardsText } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
@@ -299,7 +299,7 @@ export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false, 
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
     ? `${tidyDisplayName(row.name)}, station`
-    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, ${towardsText(row.towards)}` : ""}, bus stop`
 
 /**
  * A lit row runs edge to edge: the fill carries on over the list's side
@@ -1173,9 +1173,7 @@ export const PlaceSearch = ({
         ? station?.zone
           ? `Zone ${station.zone}`
           : ""
-        : row.towards
-          ? `towards ${row.towards}`
-          : ""
+        : towardsText(row.towards) ?? ""
     const isChosen =
       chosen.has(row.id) ||
       Boolean(

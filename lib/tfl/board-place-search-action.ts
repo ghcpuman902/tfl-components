@@ -19,6 +19,7 @@ import {
   riverPierToExplorerPoint,
 } from "@/lib/tfl/customise-editor-map"
 import { distanceMeters } from "@/lib/tfl/geo"
+import { towardsText } from "@/lib/tfl/display-name"
 
 export type BoardPlaceKind = "bus" | "river" | "cycle"
 
@@ -213,7 +214,7 @@ export async function getBoardPlaceLabel(
         id: stop.id,
         name: stop.name,
         stopLetter: stop.stopLetter,
-        context: stop.towards ? `towards ${stop.towards}` : undefined,
+        context: towardsText(stop.towards),
       },
     }
   } catch (err) {
@@ -388,7 +389,7 @@ export async function searchBoardPlaces(
           id: stop.id,
           name: stop.name,
           stopLetter: stop.stopLetter,
-          context: stop.towards ? `towards ${stop.towards}` : undefined,
+          context: towardsText(stop.towards),
         })),
       }
     }

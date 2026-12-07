@@ -7,6 +7,7 @@ import "maplibre-gl/dist/maplibre-gl.css"
 import { Loader2, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { towardsText } from "@/lib/tfl/display-name"
 import { useDocumentDark } from "@/hooks/use-document-dark"
 import {
   openFreeMapStyleUrl,
@@ -1071,7 +1072,7 @@ const createBusStopMarkerElement = (
     [
       point.name,
       letter ? `stop ${letter}` : null,
-      point.towards ? `towards ${point.towards}` : null,
+      towardsText(point.towards),
       marks.multi && selected ? "on the board" : null,
     ]
       .filter(Boolean)

@@ -44,7 +44,7 @@ import {
 } from "@/components/board/customise/use-editor-map-points"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
-import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName, towardsText } from "@/lib/tfl/display-name"
 import { useDualPathArrivals } from "@/hooks/use-dual-path-arrivals"
 import { busArrivalsRequest } from "@/lib/tfl/board-bus-stops"
 import {
@@ -453,7 +453,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
     id: point.id,
     name: busStopDisplayName(point.name),
     letter: point.stopLetter,
-    context: point.towards ? `towards ${point.towards}` : undefined,
+    context: towardsText(point.towards),
     routes: nearbyRoutes.get(point.id) ?? inViewRoutes.get(point.id) ?? [],
   })
   // A chosen stop the server has not answered for yet shows what the map and the nearby list know.
@@ -621,7 +621,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           id: hit.id,
           name: hit.name,
           letter: hit.stopLetter,
-          context: hit.towards ? `towards ${hit.towards}` : undefined,
+          context: towardsText(hit.towards),
           routes: hit.routes,
         })
         api.setBusStops([...ids, hit.id])
@@ -632,7 +632,7 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           if (hit.kind !== "bus" || added.has(hit.id)) continue
           seedBusStop({
             id: hit.id, name: hit.name, letter: hit.stopLetter,
-            context: hit.towards ? `towards ${hit.towards}` : undefined, routes: hit.routes,
+            context: towardsText(hit.towards), routes: hit.routes,
           })
           added.add(hit.id)
         }

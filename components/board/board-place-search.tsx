@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/input-group"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { getNearbyBusStops } from "@/lib/tfl/actions"
+import { towardsText } from "@/lib/tfl/display-name"
 import {
   getBoardPlaceLabel,
   getBoardRiverPiers,
@@ -255,7 +256,7 @@ export const BoardPlaceSearch = ({
         id: stop.id,
         name: stop.name,
         stopLetter: stop.stopLetter,
-        context: stop.towards ? `towards ${stop.towards}` : undefined,
+        context: towardsText(stop.towards),
       }))
       setPlaces(nearby)
       const nearest = nearby[0]

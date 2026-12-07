@@ -90,16 +90,19 @@ export type CustomiseController = {
   }
   setPanelHeight: (kind: BoardPanelKind, height: number) => void
   setRailLines: (lineIds: readonly string[]) => void
+  /** Line status in the order shown: By station, the Trains stations' lines first; By line, the user's. */
   statusLines: readonly string[]
-  /** How the status order changed; drag / move-to-top count as a reorder. */
+  /** By station: the lines at the board's Trains stations, shown first. */
+  statusStationLines: readonly string[]
+  /** How the status order changed; drag / move-to-top count as a reorder. Makes the list By line. */
   setStatusLines: (
     lineIds: readonly string[],
     how: "drag" | "top" | "add" | "remove"
   ) => void
-  statusFollows: boolean
-  statusPending: boolean
-  followStationLines: () => void
-  undoStationLines: (() => void) | null
+  /** By station (no `s.lines`) rather than By line (the user's own list). */
+  statusByStation: boolean
+  /** By station drops the user's list; By line starts from the lines shown now. */
+  setStatusByStation: (byStation: boolean) => void
   statusOnlyThese: boolean
   setStatusOnlyThese: (value: boolean) => void
   unattended: boolean

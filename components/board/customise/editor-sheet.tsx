@@ -142,9 +142,12 @@ export const SheetDone = ({ onClick }: { onClick: () => void }) => (
 export const AddStopsSheet = ({
   label,
   children,
+  showTrigger = true,
 }: {
   label: string
   children: ReactNode
+  /** False: nothing left to add, so no button; an open sheet stays open until Done. */
+  showTrigger?: boolean
 }) => {
   const [open, setOpen] = useState(false)
   useBackCloses(open, () => setOpen(false))
@@ -153,16 +156,18 @@ export const AddStopsSheet = ({
   )
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="lg"
-        className="min-h-11 w-full"
-        onClick={() => setOpen(true)}
-      >
-        <SearchIcon className="size-4" aria-hidden />
-        {label}
-      </Button>
+      {showTrigger ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="min-h-11 w-full"
+          onClick={() => setOpen(true)}
+        >
+          <SearchIcon className="size-4" aria-hidden />
+          {label}
+        </Button>
+      ) : null}
       <Drawer open={open} onOpenChange={closeTop} showSwipeHandle>
         <DrawerContent
           ref={setPopup}

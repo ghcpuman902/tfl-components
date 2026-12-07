@@ -1,7 +1,15 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { formatStationLabel } from "@/lib/tfl/station-typography"
-import { tidyDisplayName, withTidyNames, shortStationName, busStopDisplayName } from "@/lib/tfl/display-name"
+import {
+  busStopDisplayName,
+  shortStationName,
+  tidyDisplayName,
+  tidyTowards,
+  towardsText,
+  withTidyNames,
+  withTidyTowards,
+} from "@/lib/tfl/display-name"
 
 describe("tidyDisplayName", () => {
   it("drops the space before a comma in a dock name", () => {
@@ -58,6 +66,39 @@ describe("busStopDisplayName", () => {
   })
 })
 
+describe("tidyTowards", () => {
+  it("lowercases the standalone joining Or TfL capitalises", () => {
+    assert.equal(
+      tidyTowards("Baker Street Or Great Portand Street"),
+      "Baker Street or Great Portand Street"
+    )
+    assert.equal(tidyTowards("Archway Or Highgate Or Muswell Hill"), "Archway or Highgate or Muswell Hill")
+    assert.equal(tidyTowards("Euston  Or  Camden Town"), "Euston or Camden Town")
+  })
+  it("leaves names that start with Or, and text with no joining word", () => {
+    for (const text of ["Orpington", "Oran Road", "Or Street", "Bromley Or", "Moorgate", "Marble Arch"])
+      assert.equal(tidyTowards(text), text)
+    assert.equal(tidyTowards("Orchard Place Or Oran Road"), "Orchard Place or Oran Road")
+    assert.equal(tidyTowards("Victoria Or Pimlico Orbital"), "Victoria or Pimlico Orbital")
+  })
+  it("words the direction line, or nothing when TfL has none", () => {
+    assert.equal(towardsText("Baker Street Or Great Portand Street"), "towards Baker Street or Great Portand Street")
+    assert.equal(towardsText("Oxford Circus"), "towards Oxford Circus")
+    assert.equal(towardsText(undefined), undefined)
+    assert.equal(towardsText(""), undefined)
+    assert.equal(towardsText("   "), undefined)
+  })
+  it("tidies each arrival row's towards and keeps untouched rows as they are", () => {
+    const joined = { lineId: "18", towards: "Baker Street Or Great Portand Street" }
+    const plain = { lineId: "205", towards: "Euston" }
+    const none = { lineId: "27" }
+    const [a, b, c] = withTidyTowards([joined, plain, none])
+    assert.equal(a?.towards, "Baker Street or Great Portand Street")
+    assert.equal(a?.lineId, "18")
+    assert.equal(b, plain)
+    assert.equal(c, none)
+  })
+})
 
 describe("stop name fitting", () => {
   const measure = (text: string) => text.length

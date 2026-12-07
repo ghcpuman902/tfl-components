@@ -1,10 +1,10 @@
 "use client"
 
-import { PlusIcon, Undo2Icon } from "lucide-react"
+import { PlusIcon } from "lucide-react"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
   SQUARE_CHECK,
-  TEXT_LINK,
+  StatusModeSwitch,
   lineName,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
@@ -18,39 +18,14 @@ import {
 import { LINE_ORDER } from "tfl-ts"
 
 /**
- * Status priority, shared by every variant: drag or ⤒ to reorder (Q3),
- * "Use the lines at X" with Undo after a station change (Q4), "Add a line"
- * inside the group (Q5).
+ * Status priority, shared by every variant: By station or By line, drag or ⤒
+ * to reorder (Q3), "Add a line" inside the group (Q5).
  */
 export const StatusPriority = ({ api }: { api: CustomiseController }) => {
   const pool = LINE_ORDER.filter((id) => !api.statusLines.includes(id))
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {api.statusFollows
-          ? `Lines at ${api.stationName} first, then the rest.`
-          : "Your order first, then the rest."}
-      </p>
-      <div className="min-h-11">
-        {api.statusPending ? (
-          <button
-            type="button"
-            className={TEXT_LINK}
-            onClick={api.followStationLines}
-          >
-            Use the lines at {api.stationName}
-          </button>
-        ) : api.undoStationLines ? (
-          <button
-            type="button"
-            className={TEXT_LINK}
-            onClick={api.undoStationLines}
-          >
-            <Undo2Icon className="mr-1.5 size-4" aria-hidden />
-            Undo: back to your order
-          </button>
-        ) : null}
-      </div>
+      <StatusModeSwitch api={api} />
       <OrderedLineList
         label="Status priority"
         ids={api.statusLines}

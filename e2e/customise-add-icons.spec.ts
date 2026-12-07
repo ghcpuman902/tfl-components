@@ -6,7 +6,8 @@ const modes = [
   ["Buses", "#p1=bus", "Add stops"],
   ["Cycle hire", "#p1=cycle&c.docks=BikePoints_1", "Add docks"],
   ["River boats", "#p1=river", "Add piers"],
-  ["Line status", "#p1=status&s.lines=victoria,northern", "Add lines"],
+  // Only these two lines: the rest can be added (with every line showing there is no Add lines).
+  ["Line status", "#p1=status&s.lines=victoria,northern&s.overview=selection", "Add lines"],
 ] as const
 
 const openMode = async (page: Page, mode: string, hash: string) => {

@@ -98,7 +98,7 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
         </span>
       </span>
       {ids.length > 0 ? (
-        <span className="mb-1 flex flex-wrap gap-1">
+        <span className="flex flex-wrap gap-1">
           {ids.map((id) => (
             <LineBadge key={id} lineId={id} name={lineName(id)} />
           ))}
@@ -260,12 +260,12 @@ const BusesChips = ({ api }: { api: CustomiseController }) => {
         (routesOf(api.busStopRoutes, stop.id)?.includes(route) ?? true)
     )
   )
-  if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
+  if (!ready) return <span aria-hidden className="mt-1 block h-5" />
   if (shown.length === 0) return null
   return (
     <RouteChipColumn
       routes={shown.length > 6 ? [...shown.slice(0, 6), `+${shown.length - 6}`] : shown}
-      className="mt-1 mb-1 w-full justify-start"
+      className="mt-1 w-full justify-start"
     />
   )
 }
@@ -289,7 +289,7 @@ const RowSummary = ({
     return <RiverSummary api={api} />
   if (!off && kind === "status")
     return (
-      <span className="mt-1 mb-1 block">
+      <span className="block">
         <StatusDots lines={statusOnBoard(api)} />
       </span>
     )
@@ -350,7 +350,7 @@ const PartRow = ({
             >
               <PanelRoundel kind={kind} />
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">
+                <span data-part-title className="block text-sm font-medium">
                   {label}
                   {api.layout.solo === kind ? " · only this" : ""}
                 </span>
@@ -379,17 +379,18 @@ const PartRow = ({
               </>
             )}
           </div>
-          <div className="ml-6 min-w-0">
+          {/* The summary tucks up under the title's 48px tap target, so the title sits 4px above it and
+              the row keeps an even 14px above the title and below the summary. It lets taps through to
+              the title and pencil it overlaps; with no summary it collapses and the row stays 48px. */}
+          <div
+            data-part-summary
+            className="pointer-events-none ml-6 -mt-2.5 min-w-0 pb-3.5 empty:hidden"
+          >
             <RowSummary api={api} kind={kind} off={off} />
+            {!off && kind === "bus" && api.busStops.length > 0 ? (
+              <BusesChips api={api} />
+            ) : null}
           </div>
-          {!off && kind === "bus" && api.busStops.length > 0 ? (
-            <div className="flex min-w-0">
-              <span className="flex min-w-0 flex-1 gap-2">
-                <span className="size-4 shrink-0" aria-hidden />
-                <BusesChips api={api} />
-              </span>
-            </div>
-          ) : null}
         </div>
       </div>
     </li>

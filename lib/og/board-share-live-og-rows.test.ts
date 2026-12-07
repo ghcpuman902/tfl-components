@@ -167,6 +167,14 @@ describe("toBusLive (C)", () => {
     )
   })
 
+  it("reads TfL's joining ' Or ' as 'or' when a row falls back to towards", () => {
+    const c = toBusLive(
+      [arrival("18", 60, "", "RC", { towards: "Baker Street Or Great Portand Street" })],
+      { routes: [], fallbackName: "Paddington" }
+    )
+    assert.equal(c?.rows[0]?.destination, "Baker Street or Great Portand Street")
+  })
+
   it("filters to the Board's routes and skips arrow markers as letters", () => {
     const c = toBusLive(
       [arrival("10", 60, "Hammersmith", "->W", { stationName: "null" })],

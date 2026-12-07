@@ -3,7 +3,7 @@
  * they test without TfL or Next caches. `board-share-live-og.ts` wires them.
  */
 
-import { busStopDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyTowards } from "@/lib/tfl/display-name"
 import type { RealtimePrediction } from "tfl-ts"
 import { getStatusKind, getWorstCurrentStatus } from "tfl-ts"
 import { toOgLine, type BoardShareOgLine } from "@/lib/og/board-share-og"
@@ -85,7 +85,10 @@ export type BoardShareOgBus = {
 const STATION_SUFFIX_RE = / (?:Underground|DLR|Rail) Station$/
 
 export const arrivalDestination = (a: RealtimePrediction): string =>
-  (usableTflText(a.destinationName) ?? usableTflText(a.towards) ?? "").replace(
+  (
+    usableTflText(a.destinationName) ??
+    tidyTowards(usableTflText(a.towards) ?? "")
+  ).replace(
     STATION_SUFFIX_RE,
     ""
   )

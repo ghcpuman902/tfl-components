@@ -503,36 +503,11 @@ export const addLine = (list: readonly string[], lineId: string) => [
   lineId,
 ]
 
-/** Q4: the order is the user's and the station changed since it was made. */
-export const statusStationPending = (draft: BoardSetupDraft): boolean =>
-  draft.statusOrder !== null && draft.statusOrderStopId !== draft.stopId
-
-export type StatusOrderUndo = Pick<
-  BoardSetupDraft,
-  "statusOrder" | "statusOrderStopId"
->
-
-/** "Use the lines at X": follow the station again, keeping what Undo needs. */
-export const followStationStatusLines = (
-  draft: BoardSetupDraft
-): { draft: BoardSetupDraft; undo: StatusOrderUndo } => ({
-  draft: { ...draft, statusOrder: null, statusOrderStopId: null },
-  undo: {
-    statusOrder: draft.statusOrder,
-    statusOrderStopId: draft.statusOrderStopId,
-  },
-})
-
-export const undoStationStatusLines = (
-  draft: BoardSetupDraft,
-  undo: StatusOrderUndo
-): BoardSetupDraft => ({ ...draft, ...undo })
-
 /**
  * A station pick. The default panel replaces the status order (today's
- * behaviour); the variants keep the user's order (Q4) and offer "Use the lines
- * at X". Either way the nearby ids are cleared for a fresh lookup, except
- * bus stops and docks the user chose, which stay.
+ * behaviour); the variants keep the user's order (By line stays By line; By
+ * station follows the new station on its own). Either way the nearby ids are
+ * cleared for a fresh lookup, except bus stops and docks the user chose, which stay.
  */
 export const draftForStationPick = (
   current: BoardSetupDraft,

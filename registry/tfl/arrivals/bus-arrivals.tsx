@@ -17,6 +17,7 @@ import {
   type NearbyBusStop,
 } from "@/lib/tfl/actions"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
+import { towardsText } from "@/lib/tfl/display-name"
 import {
   isValidLatLon,
   TRAFALGAR_SQUARE,
@@ -424,7 +425,7 @@ export const BusArrivals = () => {
             {stops.map((stop) => {
               const isSelected = selectedStop?.id === stop.id
               const meta = [
-                stop.towards ? `towards ${stop.towards}` : null,
+                towardsText(stop.towards),
                 stop.distance !== undefined
                   ? `${formatDistance(stop.distance)} away`
                   : null,
@@ -437,7 +438,7 @@ export const BusArrivals = () => {
                     onClick={() => handleStopSelect(stop)}
                     onKeyDown={(e) => handleStopKeyDown(e, stop)}
                     aria-pressed={isSelected}
-                    aria-label={`Show arrivals for ${stop.name}${stop.stopLetter ? ` stop ${stop.stopLetter}` : ""}${stop.towards ? `, towards ${stop.towards}` : ""}`}
+                    aria-label={`Show arrivals for ${stop.name}${stop.stopLetter ? ` stop ${stop.stopLetter}` : ""}${stop.towards ? `, ${towardsText(stop.towards)}` : ""}`}
                     disabled={loadingArrivals}
                     className={cn(
                       "w-full border border-border p-3 text-left transition-colors",
@@ -475,7 +476,7 @@ export const BusArrivals = () => {
         <div className="border-t border-border pt-4">
           {selectedStop.towards ? (
             <p className="mb-3 text-xs text-muted-foreground">
-              towards {selectedStop.towards}
+              {towardsText(selectedStop.towards)}
             </p>
           ) : null}
           <BusArrivalsBoard

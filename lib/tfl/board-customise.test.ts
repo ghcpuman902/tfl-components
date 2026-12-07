@@ -6,7 +6,6 @@ import {
   canHidePanel,
   draftForStationPick,
   draftWithLayout,
-  followStationStatusLines,
   heightLabel,
   heightSteps,
   layoutForPickedModes,
@@ -25,10 +24,8 @@ import {
   setPanelHeight,
   setPanelOn,
   stepHeight,
-  statusStationPending,
   toggleSoloPanel,
   touchesLayoutSettings,
-  undoStationStatusLines,
   withStatusOrder,
   withoutLayoutSettings,
 } from "./board-customise"
@@ -318,7 +315,6 @@ describe("customise status priority", () => {
       "victoria",
       "bakerloo",
     ])
-    assert.equal(statusStationPending(edited), false)
   })
 
   it("list helpers keep one of each line", () => {
@@ -327,7 +323,7 @@ describe("customise status priority", () => {
     assert.deepEqual(addLine(["a", "b"], "a"), ["b", "a"])
   })
 
-  it("Q4: a variant station pick keeps my order and offers the station's lines, with Undo", () => {
+  it("a variant station pick keeps a By line list as it is", () => {
     const edited = withStatusOrder(atOxford, ["elizabeth", "central"])
     const picked = draftForStationPick(edited, {
       stopId: "940GZZLUKSX",
@@ -337,17 +333,7 @@ describe("customise status priority", () => {
       keepStatusOrder: true,
     })
     assert.deepEqual(statusLineOrderFromDraft(picked), ["elizabeth", "central"])
-    assert.equal(statusStationPending(picked), true)
     assert.equal(picked.busStopId, null)
-    const { draft: followed, undo } = followStationStatusLines(picked)
-    assert.deepEqual(statusLineOrderFromDraft(followed), [
-      "northern",
-      "piccadilly",
-      "elizabeth",
-    ])
-    assert.equal(statusStationPending(followed), false)
-    const undone = undoStationStatusLines(followed, undo)
-    assert.deepEqual(statusLineOrderFromDraft(undone), ["elizabeth", "central"])
   })
 
   it("bus stops the user chose survive a station pick; the nearest set does not", () => {

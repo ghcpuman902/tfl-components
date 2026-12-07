@@ -18,7 +18,7 @@ import { normalizeLineId } from "tfl-ts"
 import { busSkeletonGroupCount, readStoredBusStop, writeLiveBusGroupCount } from "@/lib/tfl/board-bus-stop-storage"
 import { readStoredRiverPierName, writeStoredRiverPierNames } from "@/lib/tfl/board-river-pier-storage"
 import { prepareBusArrivals } from "@/lib/tfl/arrivals-prepare"
-import { busStopDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyTowards } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
@@ -91,6 +91,7 @@ import {
   lookupSharedTrackLineIds,
   type BoardStationLinesIndex,
 } from "@/lib/tfl/board-station-lines"
+import { boardStatusLineOrder } from "@/lib/tfl/board-status-order"
 import {
   lookupBoardStationName,
   resolveBoardStopNameOverride,
@@ -1062,6 +1063,12 @@ export const BoardDisplay = ({
     }
   }, [boardReady, showBus, busArrivals.loading, busArrivals.fetchedAt, busError, busCards, busStopInfo])
 
+  // By line: the user's `s.lines`. By station (no `s.lines`): the lines at the Trains stations first.
+  const statusLineOrder = useMemo(
+    () => boardStatusLineOrder(config, stationLines),
+    [config, stationLines]
+  )
+
   const statusData = useMemo(() => {
     const lines = config.status.lines
     if (!lines?.length || config.status.overview !== "selection") {
@@ -1259,7 +1266,7 @@ export const BoardDisplay = ({
                   stopPointId={id}
                   stopLetter={info?.unknown ? undefined : info?.letter ?? stored?.letter}
                   groupCount={busSkeletonGroupCount(stored)}
-                  stopContext={info?.context?.replace(/\sOr\s/g, " or ") ?? null}
+                  stopContext={info?.context ? tidyTowards(info.context) : null}
                   headingLevel={2}
                   data={rows}
                   now={busArrivals.fetchedAt ?? undefined}
@@ -1402,7 +1409,7 @@ export const BoardDisplay = ({
           units={statusProps.tiles || 4}
           detailScope={statusProps.detailScope}
           detailLineIds={statusProps.detailLineIds}
-          lineOrder={config.status.lines}
+          lineOrder={statusLineOrder}
           dwellMs={statusProps.dwellMs}
           startDelayMs={1500}
           error={status.error}
@@ -1417,7 +1424,7 @@ export const BoardDisplay = ({
           tiles={statusProps.tiles}
           detailScope={statusProps.detailScope}
           detailLineIds={statusProps.detailLineIds}
-          lineOrder={config.status.lines}
+          lineOrder={statusLineOrder}
           dwellMs={statusProps.dwellMs}
           startDelayMs={1500}
           error={status.error}
@@ -1429,7 +1436,7 @@ export const BoardDisplay = ({
         data={statusData}
         now={status.fetchedAt ?? undefined}
         hideHeader
-        lineOrder={config.status.lines}
+        lineOrder={statusLineOrder}
         priorityLineIds={
           statusProps.detailScope === "network"
             ? statusProps.detailLineIds

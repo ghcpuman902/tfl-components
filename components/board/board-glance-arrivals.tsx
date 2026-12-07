@@ -48,6 +48,7 @@ import {
   writeGlancePin,
 } from "@/lib/tfl/board-glance-pin-storage"
 import { usableTflText } from "@/lib/tfl/bus-stop-letter"
+import { tidyTowards } from "@/lib/tfl/display-name"
 import { useFontsReady } from "@/lib/use-fonts-ready"
 import { getLineNameTiers, joinLineNames } from "@/lib/tfl/line-names"
 import { arrivalsHeadingLadder } from "@/lib/tfl/station-abbreviations"
@@ -225,7 +226,7 @@ const GlanceSlot = ({
   const arrival = first.arrival
   const identity = glanceIdentity(arrival)
   const rawDestination =
-    usableTflText(arrival.towards) ||
+    tidyTowards(usableTflText(arrival.towards) ?? "") ||
     usableTflText(arrival.destinationName) ||
     "Unknown"
   const destination = resolveArrivalsDestinationText({
