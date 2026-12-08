@@ -22,9 +22,14 @@ const USAGE_SNIPPET = `<LiveBusVehicles
   busPositionSource="auto"
 />`
 
-const DATA_SNIPPET = `const activities = await fetchBodsVehicleActivities({
+const DATA_SNIPPET = `import { BodsProvider } from "tfl-ts/providers/bods"
+
+const bods = new BodsProvider({ apiKey: process.env.BODS_API_KEY })
+const result = await bods.vehiclePositions({
+  mode: "bus",
   boundingBox: [-0.18, 51.48, -0.10, 51.56],
-})`
+})
+if (result.ok) console.log(result.data) // one fix per bus`
 
 export default function LiveBusVehiclesPage() {
   const entry = getDocsEntry("live-bus-vehicles")
@@ -79,15 +84,19 @@ export default function LiveBusVehiclesPage() {
             >
               Bus Open Data Service
             </a>
-            , set <code className="text-xs">BODS_API_KEY</code>, and poll
-            SIRI-VM. Auto uses GPS when the key is present, and falls back to
+            , set <code className="text-xs">BODS_API_KEY</code>, and read it
+            with the tfl-ts provider. Auto uses GPS when the key is present, and falls back to
             arrival countdowns when it is not.
           </p>
           <SyntaxHighlightedCode
             code={DATA_SNIPPET}
             language="ts"
-            peekLines={3}
+            peekLines={8}
           />
+          <p className="max-w-prose text-muted-foreground">
+            <code className="text-xs">fetchBodsVehicleActivities</code> still
+            works, and now reads through the same provider.
+          </p>
         </section>
 
         <section className="space-y-3" aria-labelledby="render-heading">
