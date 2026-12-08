@@ -7,7 +7,6 @@ import {
   TflApiKeyHelpLink,
 } from "@/components/tfl-api-key-field"
 import { BrowserWindow } from "@/components/docs/browser-window"
-import { HomeContent } from "@/components/landing/home-content"
 import { DocsVisitBeacon } from "@/components/docs/docs-visit-beacon"
 import { DocsPageHeader } from "@/components/docs/docs-page-header"
 import { DocsReadableWidth } from "@/components/docs/docs-readable-width"
@@ -418,11 +417,6 @@ export default function DocsGetStartedPage() {
           </section>
         </article>
       </DocsReadableWidth>
-      {/* The showcase that used to be the homepage; `/` is now search plus the live Board. Uncounted: the hero test has ended. */}
-      {/* `docs-showcase` fits the scene's full-bleed stage to this column (app/globals.css). */}
-      <section aria-label="Showcase" className="docs-showcase min-w-0 pt-16">
-        <HomeContent hero={{ variant: "a", counted: false }} />
-      </section>
     </>
   )
 }

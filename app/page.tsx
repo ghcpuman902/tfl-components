@@ -56,7 +56,7 @@ const HomeFallback = () => (
 
 /**
  * The product is the homepage: search a station or bus stop, see its live
- * Board below. The showcase that used to live here is on `/docs`.
+ * Board below.
  * `?replay=kx&t=300` shows a recorded frame instead of the network, for tests
  * and screenshots.
  */
