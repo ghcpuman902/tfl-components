@@ -1,4 +1,5 @@
-import { XMLParser } from "fast-xml-parser"
+import { BodsProvider, parseBodsXml } from "tfl-ts/providers/bods"
+import type { VehicleFix } from "tfl-ts/providers"
 import type { BusRouteGeometry } from "@/lib/tfl/bus-geography-types"
 import type { VehiclePosition } from "@/lib/tfl/map-vehicles"
 
@@ -126,78 +127,47 @@ export const bodsActivitiesToVehicles = (
   return out
 }
 
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null
-    ? (value as Record<string, unknown>)
-    : null
-
-const textOf = (value: unknown): string => {
-  if (typeof value === "string") return value
-  if (typeof value === "number") return String(value)
-  const record = asRecord(value)
-  if (record && typeof record["#text"] === "string") return record["#text"]
-  return ""
-}
-
-const asList = (value: unknown): unknown[] => {
-  if (value == null) return []
-  return Array.isArray(value) ? value : [value]
-}
-
-const parseActivity = (raw: unknown): BodsVehicleActivity | null => {
-  const activity = asRecord(raw)
-  if (!activity) return null
-  const journey = asRecord(activity.MonitoredVehicleJourney)
-  if (!journey) return null
-  const location = asRecord(journey.VehicleLocation)
-  const latitude = Number(textOf(location?.Latitude))
-  const longitude = Number(textOf(location?.Longitude))
-  const vehicleRef = textOf(journey.VehicleRef).trim()
-  const lineRef = textOf(journey.LineRef).trim()
-  const publishedLineName = textOf(journey.PublishedLineName).trim() || lineRef
-  if (
-    !vehicleRef ||
-    !Number.isFinite(latitude) ||
-    !Number.isFinite(longitude)
-  ) {
-    return null
-  }
-  const bearingRaw = textOf(journey.Bearing)
-  const bearing = bearingRaw ? Number(bearingRaw) : undefined
-  return {
-    vehicleRef,
-    lineRef,
-    publishedLineName,
-    destinationName: textOf(journey.DestinationName).trim(),
-    recordedAtTime: textOf(activity.RecordedAtTime),
-    latitude,
-    longitude,
-    bearing: Number.isFinite(bearing) ? bearing : undefined,
-  }
-}
+const toActivity = (fix: VehicleFix): BodsVehicleActivity => ({
+  vehicleRef: fix.vehicleId,
+  lineRef: fix.lineId,
+  publishedLineName: fix.lineId,
+  destinationName: fix.destinationName ?? "",
+  recordedAtTime: new Date(fix.recordedAt).toISOString(),
+  latitude: fix.lat,
+  longitude: fix.lon,
+  bearing: fix.bearingDeg,
+})
 
 /**
  * Parse a SIRI-VM document. Accepts the usual BODS wrapping
  * (`Siri > ServiceDelivery > VehicleMonitoringDelivery > VehicleActivity`).
  */
-export const parseSiriVm = (xml: string): BodsVehicleActivity[] => {
-  const parser = new XMLParser({
-    ignoreAttributes: false,
-    removeNSPrefix: true,
-  })
-  const doc = asRecord(parser.parse(xml))
-  const siri = asRecord(doc?.Siri) ?? doc
-  const delivery = asRecord(siri?.ServiceDelivery)
-  const monitoring = asList(delivery?.VehicleMonitoringDelivery)
-  const out: BodsVehicleActivity[] = []
-  for (const block of monitoring) {
-    const record = asRecord(block)
-    for (const activity of asList(record?.VehicleActivity)) {
-      const parsed = parseActivity(activity)
-      if (parsed) out.push(parsed)
-    }
+export const parseSiriVm = (xml: string): BodsVehicleActivity[] =>
+  parseBodsXml(xml).map(toActivity)
+
+const providers = new Map<string, Map<string, BodsProvider>>()
+
+const getProvider = (key: string, operatorRef: string): BodsProvider => {
+  let byOperator = providers.get(key)
+  if (!byOperator) {
+    byOperator = new Map()
+    providers.set(key, byOperator)
   }
-  return out
+  let provider = byOperator.get(operatorRef)
+  if (!provider) {
+    provider = new BodsProvider({
+      apiKey: key,
+      staleAfterMs: Number.POSITIVE_INFINITY,
+      fetch: (input, init) => {
+        const url = new URL(input.toString())
+        if (operatorRef) url.searchParams.set("operatorRef", operatorRef)
+        else url.searchParams.delete("operatorRef")
+        return fetch(url, { ...init, cache: "no-store" })
+      },
+    })
+    byOperator.set(operatorRef, provider)
+  }
+  return provider
 }
 
 export const fetchBodsVehicleActivities = async ({
@@ -213,12 +183,10 @@ export const fetchBodsVehicleActivities = async ({
   if (!key) {
     throw new Error("Missing BODS_API_KEY.")
   }
-  const response = await fetch(
-    buildBodsDatafeedUrl({ apiKey: key, boundingBox, operatorRef }),
-    { cache: "no-store" }
-  )
-  if (!response.ok) {
-    throw new Error(`BODS datafeed failed (${response.status}).`)
-  }
-  return parseSiriVm(await response.text())
+  const result = await getProvider(key, operatorRef).vehiclePositions({
+    mode: "bus",
+    boundingBox: boundingBox ? [...boundingBox] : undefined,
+  })
+  if (!result.ok) throw new Error(`BODS datafeed failed (${result.issue.kind}).`)
+  return result.data.map(toActivity)
 }
