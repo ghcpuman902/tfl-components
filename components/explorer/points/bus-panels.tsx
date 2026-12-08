@@ -9,6 +9,7 @@ import {
   useExplorerChromeState,
 } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticPoint } from "@/components/explorer/use-optimistic-selection"
+import { getExplorerArrivalsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
   buildExplorerHref,
@@ -50,13 +51,21 @@ export const PointsBusFind = ({
 }: PointsBusFindProps) => {
   const state = useExplorerChromeState(pathState)
   const initialPoints = useMemo(() => stops.map(toPoint), [stops])
-  const { selected, detailsPending, handleSelectPoint } = useOptimisticPoint(
+  const { selected, handleSelectPoint } = useOptimisticPoint(
     initialPoints,
     state
   )
   const selectedInSeed =
     selected != null &&
     initialPoints.some((point) => pointMatchesId(point, selected.id))
+  const initialId = initialPoints.find((point) =>
+    pointMatchesId(point, pathState.id ?? initialPoints[0]?.id ?? "")
+  )?.id
+  const arrivalsPromise =
+    selectedInSeed && selected
+      ? ((selected.id === initialId ? cachedArrivalsPromise : undefined) ??
+        getExplorerArrivalsPromise("bus", selected.id))
+      : undefined
 
   return (
     <ExplorerSplit
@@ -76,10 +85,8 @@ export const PointsBusFind = ({
         selected ? (
           <PointInspectorDeferred
             point={selected}
-            cachedArrivalsPromise={
-              selectedInSeed ? cachedArrivalsPromise : undefined
-            }
-            detailsPending={detailsPending || !selectedInSeed}
+            cachedArrivalsPromise={arrivalsPromise}
+            detailsPending={!selectedInSeed}
           />
         ) : null
       }

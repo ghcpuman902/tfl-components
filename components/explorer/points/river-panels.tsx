@@ -9,6 +9,7 @@ import {
   useExplorerChromeState,
 } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticPoint } from "@/components/explorer/use-optimistic-selection"
+import { getExplorerArrivalsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import {
   buildExplorerHref,
@@ -43,11 +44,15 @@ export const PointsRiverFind = ({
 }: PointsRiverFindProps) => {
   const state = useExplorerChromeState(pathState)
   const initialPoints = useMemo(() => piers.map(toPoint), [piers])
-  const { selected, detailsPending, handleSelectPoint } = useOptimisticPoint(
+  const { selected, handleSelectPoint } = useOptimisticPoint(
     initialPoints,
     state,
     firstOrMatchingPoint
   )
+  const initialId = firstOrMatchingPoint(initialPoints, pathState.id)?.id
+  const arrivalsPromise =
+    (selected?.id === initialId ? cachedArrivalsPromise : undefined) ??
+    (selected ? getExplorerArrivalsPromise("river", selected.id) : undefined)
 
   return (
     <ExplorerSplit
@@ -67,8 +72,7 @@ export const PointsRiverFind = ({
         selected ? (
           <PointInspectorDeferred
             point={selected}
-            cachedArrivalsPromise={cachedArrivalsPromise}
-            detailsPending={detailsPending}
+            cachedArrivalsPromise={arrivalsPromise}
           />
         ) : null
       }

@@ -129,5 +129,68 @@ for (const { width, colorScheme } of [
         inspector(page).getByRole("heading", { level: 2 }).first()
       ).toHaveText(name!)
     })
+
+    for (const domain of ["bus", "river", "cycle"] as const) {
+      test(`${domain} point selections preserve the finder and history`, async ({
+        page,
+      }) => {
+        await page.goto(`/docs/explorer/points/${domain}`)
+        const list = page.getByRole("listbox", { name: "Point results" })
+        const tabs = page.getByRole("tablist", { name: "Explorer kind" })
+        const domains = page.getByRole("tablist", { name: "Explorer domain" })
+        const input = page.locator("article input:not([type=hidden])").first()
+        const options = list.getByRole("option")
+        await expect(options.nth(1)).toBeVisible()
+        for (const node of [list, tabs, domains, input]) await tag(node)
+        const firstId = await options.nth(0).locator("code").first().innerText()
+        const secondId = await options
+          .nth(1)
+          .locator("code")
+          .first()
+          .innerText()
+        await options.nth(0).click()
+        await options.nth(1).click()
+        await expect(page).toHaveURL(
+          new RegExp(`/points/${domain}/${secondId}(?:[/?#]|$)`)
+        )
+        await page.goBack()
+        await expect(page).toHaveURL(
+          new RegExp(`/points/${domain}/${firstId}(?:[/?#]|$)`)
+        )
+        await page.goForward()
+        await expect(page).toHaveURL(
+          new RegExp(`/points/${domain}/${secondId}(?:[/?#]|$)`)
+        )
+        for (const node of [list, tabs, domains, input])
+          await expectTagged(node)
+      })
+    }
+
+    for (const domain of ["bus", "river"] as const) {
+      test(`${domain} line selection and direction preserve the finder`, async ({
+        page,
+      }) => {
+        await page.goto(`/docs/explorer/lines/${domain}`)
+        const list = page.getByRole("list", {
+          name: domain === "bus" ? "Bus routes" : "River bus routes",
+        })
+        const tabs = page.getByRole("tablist", { name: "Explorer kind" })
+        const domains = page.getByRole("tablist", { name: "Explorer domain" })
+        const input = page.getByRole("textbox").first()
+        await expect(list.getByRole("button").nth(1)).toBeVisible()
+        for (const node of [list, tabs, domains, input]) await tag(node)
+        await list.getByRole("button").nth(1).click()
+        await expect(async () => {
+          await inspector(page)
+            .getByRole("link", { name: "outbound" })
+            .click({ timeout: 2_000 })
+          await expect(page).toHaveURL(/\/outbound(?:[?#]|$)/, {
+            timeout: 2_000,
+          })
+        }).toPass({ timeout: 15_000 })
+        for (const node of [list, tabs, domains, input])
+          await expectTagged(node)
+      })
+    }
   })
 }

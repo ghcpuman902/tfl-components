@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
 import { pushExplorerHref } from "@/components/explorer/use-explorer-chrome"
 import {
   buildExplorerHref,
@@ -25,7 +24,6 @@ export const useOptimisticLine = (
   lines: readonly ExplorerLineSummary[],
   state: ExplorerState
 ) => {
-  const router = useRouter()
   const [optimisticId, setOptimisticId] = useState<string | null>(null)
   const [optimisticDir, setOptimisticDir] = useState<ExplorerDirection | null>(
     null
@@ -57,8 +55,7 @@ export const useOptimisticLine = (
       { id: lineId, dir: direction, q: undefined },
       state
     )
-    if (state.domain === "tube-rail") pushExplorerHref(href)
-    else router.push(href, { scroll: false })
+    pushExplorerHref(href)
   }
 
   const handleDirectionChange = (nextDir: ExplorerDirection) => {
@@ -87,17 +84,18 @@ export const useOptimisticPoint = (
     id?: string
   ) => ExplorerPoint | undefined = firstOrMatching
 ) => {
-  const router = useRouter()
   const [selected, setSelected] = useState<ExplorerPoint | null>(() => {
     if (state.id) return findPointById(points, state.id) ?? null
     return resolveFromList(points) ?? null
   })
   const [seenUrlId, setSeenUrlId] = useState(state.id)
+  const [visitedPoints] = useState(() => new Map<string, ExplorerPoint>())
 
   if (state.id !== seenUrlId) {
     setSeenUrlId(state.id)
     const match = state.id
-      ? findPointById(points, state.id)
+      ? (findPointById(points, state.id) ??
+        findPointById([...visitedPoints.values()], state.id))
       : resolveFromList(points)
     if (match && selected?.id !== match.id) {
       setSelected(match)
@@ -109,19 +107,13 @@ export const useOptimisticPoint = (
     selected != null && urlId != null && !pointMatchesId(selected, urlId)
 
   const handleSelectPoint = (point: ExplorerPoint, q?: string) => {
+    visitedPoints.set(point.id, point)
     setSelected(point)
     const nextQ = (q ?? state.q)?.trim() || undefined
     const href = buildExplorerHref(
       { id: point.id, view: state.view, q: nextQ },
       state
     )
-    const inSeed = points.some((item) => pointMatchesId(item, point.id))
-    if (inSeed && state.domain !== "tube-rail") {
-      router.push(href, { scroll: false })
-      return
-    }
-    // Search / locate hits are not in the featured seed. `router.push`
-    // remounts the finder onto Trafalgar Square; keep results via pushState.
     pushExplorerHref(href)
   }
 

@@ -2,7 +2,7 @@
 
 Selection in `/docs/explorer` must **paint identity immediately** from data already on the client (cached directory, search hit, featured seed). Route sequences, arrivals, status, and occupancy that need a server round-trip **stream in** behind a close `<Suspense>` via `use(promise)`.
 
-Hierarchy is the path (`/docs/explorer/lines/tube-rail/victoria/outbound`). `view` and `q` stay as query chrome (`history.pushState`, no RSC). Kind and domain tabs use `router.push`. Tube & rail selection and direction use shallow `pushState` and load details through validated server actions; other domains retain their existing navigation.
+Hierarchy is the path (`/docs/explorer/lines/tube-rail/victoria/outbound`). `view` and `q` stay as query chrome (`history.pushState`, no RSC). Kind and domain tabs use `router.push`. Selection and direction use shallow `pushState` and load directory details through validated server actions.
 
 This is a Cache Components pattern: the list + Identity are the static/cached shell; Preview / Relationships / Normalised that depend on `id` (and `dir`) are dynamic slots.
 
@@ -88,5 +88,5 @@ pushExplorerHref(href); // Tube & rail
 | Seed arrivals promise | `getExplorerCachedArrivals` |
 | Line inspector | `components/explorer/entity-inspector/line-inspector.tsx` |
 | Point inspector | `PointInspectorDeferred` in `point-inspector.tsx` |
-| Page wiring | `app/docs/explorer/[[...segments]]/page.tsx`; Tube & rail panels use server-action promises for shallow selections |
+| Page wiring | `app/docs/explorer/[[...segments]]/page.tsx`; panels use server-action promises for shallow selections |
 | Explorer chrome | `app/docs/explorer/layout.tsx` |

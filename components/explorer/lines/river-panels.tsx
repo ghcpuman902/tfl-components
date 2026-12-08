@@ -18,6 +18,7 @@ import {
 } from "@/components/explorer/explorer-split"
 import { useExplorerChromeState } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticLine } from "@/components/explorer/use-optimistic-selection"
+import { getExplorerLineDetailsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import {
   InputGroup,
@@ -78,13 +79,18 @@ export const LinesRiverPanel = ({
   const listPaneRef = useRef<HTMLDivElement>(null)
   const selectedChipRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState(state.q ?? "")
-  const {
-    selectedLine,
-    direction,
-    detailsPending,
-    handleSelectLine,
-    handleDirectionChange,
-  } = useOptimisticLine(lines, state)
+  const { selectedLine, direction, handleSelectLine, handleDirectionChange } =
+    useOptimisticLine(lines, state)
+  const initialId =
+    lines.find((line) => line.id.toLowerCase() === pathState.id?.toLowerCase())
+      ?.id ?? lines[0]?.id
+  const currentDetails =
+    (selectedLine?.id === initialId && direction === pathState.dir
+      ? detailsPromise
+      : undefined) ??
+    (selectedLine
+      ? getExplorerLineDetailsPromise("river", selectedLine.id, direction)
+      : undefined)
   const visibleLines = useMemo(
     () => filterRiverLines(lines, query),
     [lines, query]
@@ -194,8 +200,8 @@ export const LinesRiverPanel = ({
             line={selectedLine}
             direction={direction}
             domain="river"
-            detailsPromise={detailsPromise}
-            detailsPending={detailsPending}
+            detailsPromise={currentDetails}
+            shallowDirection
             onDirectionChange={handleDirectionChange}
           />
         ) : null

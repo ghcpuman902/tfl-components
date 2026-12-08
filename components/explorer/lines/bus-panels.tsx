@@ -18,6 +18,7 @@ import {
 } from "@/components/explorer/explorer-split"
 import { useExplorerChromeState } from "@/components/explorer/use-explorer-chrome"
 import { useOptimisticLine } from "@/components/explorer/use-optimistic-selection"
+import { getExplorerLineDetailsPromise } from "@/components/explorer/tube-rail-detail-cache"
 import { BusNumberChip } from "@/components/tfl/arrivals/bus-number-chip"
 import {
   InputGroup,
@@ -78,13 +79,18 @@ export const LinesBusPanel = ({
   const listPaneRef = useRef<HTMLDivElement>(null)
   const selectedChipRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState(state.q ?? "")
-  const {
-    selectedLine,
-    direction,
-    detailsPending,
-    handleSelectLine,
-    handleDirectionChange,
-  } = useOptimisticLine(lines, state)
+  const { selectedLine, direction, handleSelectLine, handleDirectionChange } =
+    useOptimisticLine(lines, state)
+  const initialId =
+    lines.find((line) => line.id.toLowerCase() === pathState.id?.toLowerCase())
+      ?.id ?? lines[0]?.id
+  const currentDetails =
+    (selectedLine?.id === initialId && direction === pathState.dir
+      ? detailsPromise
+      : undefined) ??
+    (selectedLine
+      ? getExplorerLineDetailsPromise("bus", selectedLine.id, direction)
+      : undefined)
   const visibleLines = useMemo(
     () => filterBusLines(lines, query),
     [lines, query]
@@ -194,8 +200,8 @@ export const LinesBusPanel = ({
             line={selectedLine}
             direction={direction}
             domain="bus"
-            detailsPromise={detailsPromise}
-            detailsPending={detailsPending}
+            detailsPromise={currentDetails}
+            shallowDirection
             onDirectionChange={handleDirectionChange}
           />
         ) : null

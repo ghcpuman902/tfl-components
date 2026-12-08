@@ -56,6 +56,8 @@ type PointInspectorProps = {
   cycleDock?: CycleHireDock | null
   /** Site-cached arrivals for a catalog / featured stop. */
   cachedArrivals?: ExplorerCachedArrivals | null
+  /** Site-cached arrivals are still streaming — Preview holds its loading board. */
+  cachedArrivalsPending?: boolean
 }
 
 type PointInspectorDeferredProps = Omit<
@@ -178,8 +180,42 @@ const PointInspectorFromPromise = ({
 > & {
   cachedArrivalsPromise: Promise<ExplorerCachedArrivals | null>
 }) => {
-  const cachedArrivals = use(cachedArrivalsPromise)
+  const cachedArrivals = use(settleCachedArrivals(cachedArrivalsPromise))
   return <PointInspector {...props} cachedArrivals={cachedArrivals} />
+}
+
+/** Seed arrivals that never answer count as missing, so Preview can decide. */
+const CACHED_ARRIVALS_TIMEOUT_MS = 10_000
+
+const settledCachedArrivals = new WeakMap<
+  Promise<ExplorerCachedArrivals | null>,
+  Promise<ExplorerCachedArrivals | null>
+>()
+
+/**
+ * One stable promise per seed promise: a rejection or a timeout settles to
+ * `null` (no seed) instead of throwing past the inspector.
+ */
+const settleCachedArrivals = (
+  promise: Promise<ExplorerCachedArrivals | null>
+): Promise<ExplorerCachedArrivals | null> => {
+  const known = settledCachedArrivals.get(promise)
+  if (known) return known
+  const settled = new Promise<ExplorerCachedArrivals | null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), CACHED_ARRIVALS_TIMEOUT_MS)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      () => {
+        clearTimeout(timer)
+        resolve(null)
+      }
+    )
+  })
+  settledCachedArrivals.set(promise, settled)
+  return settled
 }
 
 /** Point inspector that streams seed arrivals without blocking identity. */
@@ -192,8 +228,13 @@ export const PointInspectorDeferred = ({
     return <PointInspector {...props} />
   }
 
+  // Keyed per point: a new boundary paints the next identity at once, and
+  // its fallback holds the arrivals loading board — never the key prompt.
   return (
-    <Suspense fallback={<PointInspector {...props} />}>
+    <Suspense
+      key={props.point.id}
+      fallback={<PointInspector {...props} cachedArrivalsPending />}
+    >
       <PointInspectorFromPromise
         {...props}
         cachedArrivalsPromise={cachedArrivalsPromise}
@@ -222,6 +263,7 @@ const PointInspectorLive = ({
   point,
   cycleDock,
   cachedArrivals = null,
+  cachedArrivalsPending = false,
 }: PointInspectorProps) => {
   const { ready, hydrated, loading, error, runKeyed, openDialog } =
     useExplorerKeyedQuery()
@@ -657,19 +699,29 @@ const PointInspectorLive = ({
     return Object.keys(map).length > 0 ? map : undefined
   })()
 
-  const arrivalsBoard = displayArrivals ? (
+  // Waiting on arrivals with nothing to show yet: the board's own loading
+  // state, so Preview keeps its loaded footprint.
+  const arrivalsLoading =
+    displayArrivals == null &&
+    !error &&
+    (ready || (!seedArrivals && cachedArrivalsPending))
+  const boardArrivals = displayArrivals ?? (arrivalsLoading ? [] : null)
+
+  const arrivalsBoard = boardArrivals ? (
     isRiver ? (
       <RiverBusArrivalsBoard
-        data={displayArrivals}
+        data={boardArrivals}
         disruptions={riverStopDisruptions}
+        loading={arrivalsLoading}
         stopName={point.name}
         headingLevel={2}
         maxRows={8}
       />
     ) : isBus ? (
       <BusArrivalsBoard
-        data={displayArrivals}
+        data={boardArrivals}
         disruptions={busStopDisruptions}
+        loading={arrivalsLoading}
         stopName={point.name}
         stopLetter={resolvedStopLetter ?? undefined}
         headingLevel={2}
@@ -677,7 +729,8 @@ const PointInspectorLive = ({
       />
     ) : (
       <RailArrivalsBoard
-        data={displayArrivals}
+        data={boardArrivals}
+        loading={arrivalsLoading}
         now={arrivalsFetchedAt ?? undefined}
         stopName={point.name}
         lines={relationshipLineIds.map((lineId) => ({
@@ -747,6 +800,14 @@ const PointInspectorLive = ({
               hideHeader
             />
           ) : null}
+          <DataSourceLabel source="cached" />
+        </div>
+      )
+    }
+    if (arrivalsLoading && arrivalsBoard) {
+      return (
+        <div className="space-y-3">
+          {arrivalsBoard}
           <DataSourceLabel source="cached" />
         </div>
       )

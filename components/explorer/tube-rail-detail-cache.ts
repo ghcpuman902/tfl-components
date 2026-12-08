@@ -36,13 +36,16 @@ function cached<T>(
   return promise
 }
 
-export const getTubeRailArrivalsPromise = (id: string) =>
-  cached(arrivals, id, () => loadExplorerArrivals(id))
+export const getExplorerArrivalsPromise = (
+  domain: "tube-rail" | "bus" | "river",
+  id: string
+) => cached(arrivals, `${domain}/${id}`, () => loadExplorerArrivals(domain, id))
 
-export const getTubeRailLineDetailsPromise = (
+export const getExplorerLineDetailsPromise = (
+  domain: "tube-rail" | "bus" | "river",
   id: string,
   direction: ExplorerDirection
 ) =>
-  cached(lines, `${id}/${direction}`, () =>
-    loadExplorerLineDetails(id, direction)
+  cached(lines, `${domain}/${id}/${direction}`, () =>
+    loadExplorerLineDetails(domain, id, direction)
   )
