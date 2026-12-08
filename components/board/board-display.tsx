@@ -1570,7 +1570,13 @@ export const BoardDisplay = ({
   }
 
   return (
-    <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
+    // The element that goes fullscreen is drawn over the browser's own black
+    // backdrop and has no background, so give it the page's theme background.
+    <div
+      ref={boardRootRef}
+      className={`${shellClass} [&:fullscreen]:bg-background [&:-webkit-full-screen]:bg-background`}
+      style={boardShellStyle}
+    >
       {isPreview ? null : (
         <Toaster
           id={DEPLOY_SKEW_TOASTER_ID}
