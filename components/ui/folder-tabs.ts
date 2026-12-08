@@ -1,4 +1,4 @@
-/** Explore's folder-style domain tabs; Line status reuses them for By station / By line. */
+/** Explore's folder-style domain tabs; Line status reuses them for My stations / All lines. */
 export const DOMAIN_TAB_LIST_CLASS =
   "grid h-auto w-full gap-0 rounded-(--explorer-radius) border-b border-border bg-muted p-0 shadow-none group-data-horizontal/tabs:h-auto"
 

@@ -13,6 +13,15 @@ import {
 } from "./board-url-state"
 
 describe("parseBoardConfig", () => {
+  it("round trips the status list and ignores unknown values", () => {
+    for (const list of ["stations", "all"]) {
+      const config = parseBoardConfig(`s.list=${list}`)
+      assert.equal(config.status.list, list)
+      assert.equal(parseBoardConfig(buildBoardHref(config).split("#")[1]).status.list, list)
+    }
+    assert.equal(parseBoardConfig("s.list=other").status.list, undefined)
+    assert.equal(parseBoardConfig("").status.list, undefined)
+  })
   it("returns defaults for empty input", () => {
     assert.deepEqual(parseBoardConfig(""), {
       ...DEFAULT_BOARD_CONFIG,

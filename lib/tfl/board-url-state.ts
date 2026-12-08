@@ -22,6 +22,7 @@ import {
   parseOptionalString,
   parseRowsItem,
   parseStatusOverview,
+  parseStatusList,
   parseStatusSurface,
   parseView,
   serializeArrivalsLines,
@@ -32,6 +33,7 @@ import {
   type BoardCycleSurface,
   type BoardSettingId,
   type BoardStatusOverview,
+  type BoardStatusList,
   type BoardStatusSurface,
   type BoardView,
 } from "@/lib/tfl/board-settings"
@@ -119,6 +121,7 @@ export type BoardStatusConfig = {
   tiles?: number
   lines?: readonly string[]
   overview?: BoardStatusOverview
+  list?: BoardStatusList
   dwell?: number
 }
 
@@ -245,6 +248,8 @@ export const parseBoardConfig = (
   if (statusLines !== undefined) status.lines = statusLines
   const overview = parseStatusOverview(params.get("s.overview") ?? "")
   if (overview !== undefined) status.overview = overview
+  const statusList = parseStatusList(params.get("s.list") ?? "")
+  if (statusList !== undefined) status.list = statusList
   const dwell = parseDwellSeconds(params.get("s.dwell") ?? "")
   if (dwell !== undefined) status.dwell = dwell
 
@@ -299,6 +304,7 @@ const KNOWN_HASH_PARAMS = new Set<string>([
   BOARD_SETTINGS.statusTiles.param,
   BOARD_SETTINGS.statusLines.param,
   BOARD_SETTINGS.statusOverview.param,
+  BOARD_SETTINGS.statusList.param,
   BOARD_SETTINGS.statusDwell.param,
   "mode",
   "fit",
@@ -623,6 +629,12 @@ export const describeBoardHrefSegments = (
         BOARD_SETTINGS.statusLines.param,
         statusLinesSerialized
       ),
+    })
+  }
+  if (merged.status.list !== undefined) {
+    segments.push({
+      setting: "statusList",
+      text: encodeSegment(BOARD_SETTINGS.statusList.param, merged.status.list),
     })
   }
   if (

@@ -91,7 +91,7 @@ import {
   lookupSharedTrackLineIds,
   type BoardStationLinesIndex,
 } from "@/lib/tfl/board-station-lines"
-import { boardStatusLineOrder } from "@/lib/tfl/board-status-order"
+import { boardStatusDetailLineIds, boardStatusLineOrder } from "@/lib/tfl/board-status-order"
 import {
   lookupBoardStationName,
   resolveBoardStopNameOverride,
@@ -858,11 +858,9 @@ export const BoardDisplay = ({
   )
   const statusProps = useMemo(
     () =>
-      resolveStatusProps(
-        config,
-        servingLines?.map((line) => line.lineId)
-      ),
-    [config, servingLines]
+      ({ ...resolveStatusProps(config, servingLines?.map((line) => line.lineId)),
+        detailLineIds: boardStatusDetailLineIds(config, stationLines, servingLines?.map((line) => line.lineId)) }),
+    [config, stationLines, servingLines]
   )
   // Square wall displays page overflow instead of scrolling or swiping.
   const panelBehaviour = isGlance ? "unattended" : config.behaviour
@@ -1063,22 +1061,21 @@ export const BoardDisplay = ({
     }
   }, [boardReady, showBus, busArrivals.loading, busArrivals.fetchedAt, busError, busCards, busStopInfo])
 
-  // By line: the user's `s.lines`. By station (no `s.lines`): the lines at the Trains stations first.
+  // The shared URL determines the order on every display.
   const statusLineOrder = useMemo(
     () => boardStatusLineOrder(config, stationLines),
     [config, stationLines]
   )
 
   const statusData = useMemo(() => {
-    const lines = config.status.lines
-    if (!lines?.length || config.status.overview !== "selection") {
+    if (!statusLineOrder.length || config.status.overview !== "selection") {
       return status.data
     }
-    const keep = new Set(lines.map((id) => normalizeLineId(id)))
+    const keep = new Set(statusLineOrder.map((id) => normalizeLineId(id)))
     return status.data.filter((line) =>
       keep.has(normalizeLineId(line.id ?? ""))
     )
-  }, [status.data, config.status.lines, config.status.overview])
+  }, [status.data, statusLineOrder, config.status.overview])
 
   const twoColumns = !isGlance && slots.p1.length > 0 && slots.p2.length > 0
 

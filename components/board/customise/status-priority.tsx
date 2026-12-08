@@ -3,40 +3,41 @@
 import { PlusIcon } from "lucide-react"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
-  SQUARE_CHECK,
   StatusModeSwitch,
   lineName,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
-  addLine,
   moveLineToTop,
   placeLine,
-  removeLine,
 } from "@/lib/tfl/board-customise"
 import { LINE_ORDER } from "tfl-ts"
 
 /**
- * Status priority, shared by every variant: By station or By line, drag or ⤒
+ * Status priority, shared by every variant: My stations or All lines, drag or ⤒
  * to reorder (Q3), "Add a line" inside the group (Q5).
  */
 export const StatusPriority = ({ api }: { api: CustomiseController }) => {
-  const pool = LINE_ORDER.filter((id) => !api.statusLines.includes(id))
+  const lines = api.statusTab === "stations" ? api.myStationsLines : api.allLines
+  const pool = LINE_ORDER.filter((id) => !lines.includes(id))
+  const reorder = api.statusTab === "stations" ? api.setMyStationsOrder : api.setAllLinesOrder
+  const remove = api.statusTab === "stations" ? api.removeMyStationsLine : api.removeAllLinesLine
+  const add = api.statusTab === "stations" ? api.addMyStationsLine : api.showAllLinesLine
   return (
     <div className="space-y-2">
       <StatusModeSwitch api={api} />
       <OrderedLineList
         label="Status priority"
-        ids={api.statusLines}
+        ids={lines}
         onPlace={(lineId, index) =>
-          api.setStatusLines(placeLine(api.statusLines, lineId, index), "drag")
+          reorder(placeLine(lines, lineId, index))
         }
         onTop={(lineId) =>
-          api.setStatusLines(moveLineToTop(api.statusLines, lineId), "top")
+          reorder(moveLineToTop(lines, lineId))
         }
         onRemove={(lineId) =>
-          api.setStatusLines(removeLine(api.statusLines, lineId), "remove")
+          lines.length > 1 && remove(lineId)
         }
       />
       {pool.length > 0 ? (
@@ -56,7 +57,7 @@ export const StatusPriority = ({ api }: { api: CustomiseController }) => {
                   aria-label={`Add ${lineName(id)}`}
                   className="inline-flex min-h-11 items-center"
                   onClick={() =>
-                    api.setStatusLines(addLine(api.statusLines, id), "add")
+                    add(id)
                   }
                 >
                   <LineBadge
@@ -70,15 +71,6 @@ export const StatusPriority = ({ api }: { api: CustomiseController }) => {
           </ul>
         </details>
       ) : null}
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          className={SQUARE_CHECK}
-          checked={api.statusOnlyThese}
-          onChange={(event) => api.setStatusOnlyThese(event.target.checked)}
-        />
-        Leave out the rest of the network
-      </label>
     </div>
   )
 }

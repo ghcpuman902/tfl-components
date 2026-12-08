@@ -47,7 +47,7 @@ test("Line status marks network selections", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Line status order" }).locator(`[data-search-id="${id}"]`)).toBeAttached()
 })
 
-test("Line status has no station search (By station follows the board's stations)", async ({ page }) => {
+test("Line status has no station search (My stations follows the board's stations)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await open(page, "Line status", "#p1=status&s.lines=victoria,northern")
   await expect(page.locator("[data-network-lines] [data-status-line]").first()).toBeVisible({ timeout: 30_000 })

@@ -26,6 +26,7 @@ export type BoardView = "glance"
 export type BoardCycleSurface = "map" | "display"
 export type BoardStatusSurface = "display" | "strip"
 export type BoardStatusOverview = "network" | "selection" | "none"
+export type BoardStatusList = "stations" | "all"
 
 export type BoardSettingOption = {
   value: string
@@ -164,6 +165,9 @@ export const parseStatusOverview = (
     ? (trimmed as BoardStatusOverview)
     : undefined
 }
+
+export const parseStatusList = (raw: string): BoardStatusList | undefined =>
+  raw === "stations" || raw === "all" ? raw : undefined
 
 export const parseBooleanFlag = (raw: string): boolean | undefined => {
   const trimmed = raw.trim().toLowerCase()
@@ -689,6 +693,26 @@ export const BOARD_SETTINGS = {
       control: "text",
     },
   } satisfies ListSetting<readonly string[]>,
+
+  statusList: {
+    kind: "scalar",
+    param: "s.list",
+    scope: "status",
+    defaultValue: undefined as BoardStatusList | undefined,
+    parse: parseStatusList,
+    serialize: (value: BoardStatusList | undefined) => value ?? "",
+    isDefault: (value: BoardStatusList | undefined) => value === undefined,
+    url: true,
+    form: false,
+    ui: {
+      label: "Status list",
+      control: "select",
+      options: [
+        { value: "stations", label: "My stations" },
+        { value: "all", label: "All lines" },
+      ],
+    },
+  } satisfies ScalarSetting<BoardStatusList | undefined>,
 
   statusOverview: {
     kind: "scalar",

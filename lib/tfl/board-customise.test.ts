@@ -13,7 +13,6 @@ import {
   layoutSections,
   layoutSettingsAsOverrides,
   panelSummaryText,
-  moveLineToTop,
   nearbyModesForLayout,
   onBoardPanels,
   placeLine,
@@ -26,14 +25,12 @@ import {
   stepHeight,
   toggleSoloPanel,
   touchesLayoutSettings,
-  withStatusOrder,
   withoutLayoutSettings,
 } from "./board-customise"
 import {
   createBoardSetupDraft,
   draftFromBoardConfig,
   parseBoardSetupDraft,
-  statusLineOrderFromDraft,
 } from "./board-setup-state"
 import {
   DEFAULT_BOARD_CONFIG,
@@ -298,41 +295,28 @@ describe("customise status priority", () => {
     statusLineIds: ["elizabeth"],
   }
 
-  it("follows the station until the user edits it", () => {
-    assert.deepEqual(statusLineOrderFromDraft(atOxford), [
-      "central",
-      "victoria",
-      "bakerloo",
-      "elizabeth",
-    ])
-    const edited = withStatusOrder(
-      atOxford,
-      moveLineToTop(statusLineOrderFromDraft(atOxford), "elizabeth")
-    )
-    assert.deepEqual(statusLineOrderFromDraft(edited), [
-      "elizabeth",
-      "central",
-      "victoria",
-      "bakerloo",
-    ])
-  })
-
   it("list helpers keep one of each line", () => {
     assert.deepEqual(placeLine(["a", "b", "c"], "a", 2), ["b", "c", "a"])
     assert.deepEqual(placeLine(["a", "b", "c"], "c", 0), ["c", "a", "b"])
     assert.deepEqual(addLine(["a", "b"], "a"), ["b", "a"])
   })
 
-  it("a variant station pick keeps a By line list as it is", () => {
-    const edited = withStatusOrder(atOxford, ["elizabeth", "central"])
+  it("preserves both status lists when picking a station", () => {
+    const edited = {
+      ...atOxford,
+      statusTab: "all" as const,
+      statusStations: { added: ["district"], removed: ["central"], order: ["district", "victoria"] },
+      statusAllLines: ["elizabeth", "central"],
+    }
     const picked = draftForStationPick(edited, {
       stopId: "940GZZLUKSX",
       stopName: "King's Cross St. Pancras",
       lineIds: ["northern", "piccadilly"],
       extraStatusLineIds: ["elizabeth"],
-      keepStatusOrder: true,
     })
-    assert.deepEqual(statusLineOrderFromDraft(picked), ["elizabeth", "central"])
+    assert.equal(picked.statusTab, "all")
+    assert.deepEqual(picked.statusStations, edited.statusStations)
+    assert.deepEqual(picked.statusAllLines, edited.statusAllLines)
     assert.equal(picked.busStopId, null)
   })
 
@@ -342,25 +326,11 @@ describe("customise status priority", () => {
       stopName: null,
       lineIds: ["northern"],
       extraStatusLineIds: [],
-      keepStatusOrder: true,
     }
     const nearest = { ...atOxford, busStopId: "490G1,490G2" }
     assert.equal(draftForStationPick(nearest, pick).busStopId, null)
     const custom = { ...nearest, busStopsCustom: true }
     assert.equal(draftForStationPick(custom, pick).busStopId, "490G1,490G2")
-  })
-
-  it("the default panel's pick still replaces the order", () => {
-    const edited = withStatusOrder(atOxford, ["elizabeth", "central"])
-    const picked = draftForStationPick(edited, {
-      stopId: "940GZZLUKSX",
-      stopName: null,
-      lineIds: ["northern"],
-      extraStatusLineIds: [],
-      keepStatusOrder: false,
-    })
-    assert.equal(picked.statusOrder, null)
-    assert.deepEqual(statusLineOrderFromDraft(picked), ["northern"])
   })
 })
 
@@ -368,16 +338,14 @@ describe("customise shared state", () => {
   it("draft fields survive storage", () => {
     const layout = toggleSoloPanel(layoutFromConfig(base), "status")
     const draft = {
-      ...withStatusOrder(
-        { ...createBoardSetupDraft("d"), stopId: "940GZZLUOXC" },
-        ["victoria", "central"]
-      ),
+      ...createBoardSetupDraft("d"),
+      stopId: "940GZZLUOXC",
+      statusAllLines: ["victoria", "central"],
       layout,
     }
     const parsed = parseBoardSetupDraft(JSON.parse(JSON.stringify(draft)))
     assert.deepEqual(parsed?.layout, layout)
-    assert.deepEqual(parsed?.statusOrder, ["victoria", "central"])
-    assert.equal(parsed?.statusOrderStopId, "940GZZLUOXC")
+    assert.deepEqual(parsed?.statusAllLines, ["victoria", "central"])
   })
 
   it("a link made in one variant reads back as the same board", () => {
@@ -401,7 +369,7 @@ describe("customise shared state", () => {
     assert.deepEqual(applyLayoutToConfig(parsed, read).slots, parsed.slots)
     // The custom status order is imported as the user's order.
     const draft = draftFromBoardConfig(parsed, { id: "d", screenProfile: null })
-    assert.deepEqual(statusLineOrderFromDraft(draft), [
+    assert.deepEqual(draft.statusAllLines?.slice(0, 3), [
       "victoria",
       "central",
       "bakerloo",

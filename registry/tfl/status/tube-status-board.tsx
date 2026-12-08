@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode } from "react"
 import { LINE_ORDER } from "tfl-ts"
 import { ExternalLink, Package } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { goodServiceCountLabel } from "@/lib/tfl/status-board"
 import { CHIP_CAP_TEXT_BOX_CLASS } from "@/components/tfl/arrivals/chip-text"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { StatusDisruptionBlock } from "@/components/tfl/status/status-disruption-copy"
@@ -491,7 +492,7 @@ export const TubeStatusBoard = ({
             title="Good Service"
             accessibleName={
               !compact && disruptions.length > 0
-                ? `Good Service (${goodService.length} lines)`
+                ? `Good Service (${goodServiceCountLabel(goodService.length)})`
                 : undefined
             }
             trailing={
@@ -502,7 +503,7 @@ export const TubeStatusBoard = ({
                     CHIP_CAP_TEXT_BOX_CLASS
                   )}
                 >
-                  ({goodService.length} lines)
+                  ({goodServiceCountLabel(goodService.length)})
                 </span>
               ) : null
             }

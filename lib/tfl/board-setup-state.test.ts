@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
+import { LINE_ORDER } from "tfl-ts"
 import {
   boardSetupDraftToV2,
   completeBoardStage,
@@ -12,9 +13,9 @@ import {
   parseBoardSetupDraft,
   previewFrameForProfile,
   readStoredBoardSetupDraft,
-  statusLineOrderFromDraft,
 } from "./board-setup-state"
 import { parseBoardConfig } from "./board-url-state"
+import { getBoardStationLinesIndex } from "./board-station-lines"
 
 describe("board setup draft", () => {
   it("starts on screen selection and records the first meaningful action once", () => {
@@ -55,7 +56,7 @@ describe("board setup draft", () => {
     })
     assert.equal(parsed?.stage, 3)
     assert.deepEqual(parsed?.lineIds, ["victoria"])
-    assert.equal(parsed?.statusOnlyThese, false)
+    assert.equal(parsed?.statusTab, "all")
   })
 
   describe("returning visitor with an older Tower Hill draft", () => {
@@ -91,8 +92,8 @@ describe("board setup draft", () => {
       assert.equal(parsed.stage, 5)
       assert.equal(parsed.screenProfile, null)
       assert.equal(parsed.busStopId, null)
-      assert.equal(parsed.statusOnlyThese, false)
-      assert.equal(parsed.statusOrder, null)
+      assert.equal(parsed.statusTab, "all")
+      assert.equal(parsed.statusAllLines, null)
       assert.equal(parsed.layout, null)
     })
 
@@ -148,9 +149,9 @@ describe("board setup draft", () => {
       statusOnlyThese: true,
       statusLineIds: ["victoria"],
     })
-    assert.equal(parsed?.statusOnlyThese, true)
+    assert.equal(parsed?.statusTab, "stations")
     assert.deepEqual(parsed?.statusLineIds, ["victoria"])
-    assert.equal(createBoardSetupDraft().statusOnlyThese, false)
+    assert.equal(createBoardSetupDraft().statusTab, "stations")
   })
 
   it("keeps nearby stop and dock ids from a stored draft", () => {
@@ -230,17 +231,17 @@ describe("board setup draft", () => {
     assert.equal(draft.continueWithoutStop, true)
     assert.equal(draft.stopId, null)
     assert.deepEqual(draft.statusLineIds, ["victoria", "northern"])
-    assert.equal(draft.statusOnlyThese, false)
+    assert.equal(draft.statusTab, "all")
     assert.equal(draft.keyMode, "skipped")
     assert.deepEqual(draft.nearbyModes, [])
   })
 
-  it("maps selection overview to only-these-lines", () => {
+  it("imports a legacy selection list", () => {
     const config = parseBoardConfig(
       "#p1=status&p2=&s.lines=victoria&s.overview=selection"
     )
     const draft = draftFromBoardConfig(config, { id: "watchlist" })
-    assert.equal(draft.statusOnlyThese, true)
+    assert.equal(draft.statusTab, "all")
     assert.deepEqual(draft.statusLineIds, ["victoria"])
   })
 })
@@ -292,34 +293,42 @@ describe("stored draft versions", () => {
   })
 })
 
-describe("statusLineOrderFromDraft", () => {
-  it("keeps the order the user set, not the network order", () => {
-    assert.deepEqual(
-      statusLineOrderFromDraft({
-        lineIds: ["bakerloo", "central", "victoria"],
-        statusLineIds: ["northern", "circle", "central"],
-      }),
-      ["bakerloo", "central", "victoria", "northern", "circle"]
-    )
+describe("status list migrations", () => {
+  it("migrates stored orders and old selection drafts", () => {
+    const base = { id: "draft", stage: 3 }
+    const ordered = parseBoardSetupDraft({ ...base, statusOrder: ["victoria", "central"] })
+    assert.equal(ordered?.statusTab, "all")
+    assert.deepEqual(ordered?.statusAllLines, ["victoria", "central"])
+    assert.ok(ordered)
+    assert.equal("statusOrder" in ordered, false)
+    assert.equal("statusOnlyThese" in ordered, false)
+    assert.equal("statusOrderStopId" in ordered, false)
+    assert.equal(parseBoardSetupDraft({ ...base, statusOnlyThese: true })?.statusTab, "stations")
+    assert.equal(parseBoardSetupDraft({ ...base, statusOnlyThese: false })?.statusTab, "all")
   })
 
-  it("keeps a board link's order when the builder reopens it", () => {
-    const lines = ["bakerloo", "central", "victoria", "northern", "circle"]
-    const draft = draftFromBoardConfig(
-      parseBoardConfig(
-        `stop=940GZZLUOXC&a.lines=bakerloo,central,victoria&s.lines=${lines.join(",")}`
-      )
-    )
-    assert.deepEqual(statusLineOrderFromDraft(draft), lines)
+  it("derives changes for an imported stations list", () => {
+    const config = parseBoardConfig("stop=940GZZLUOXC&p1=rail,status&a.lines=central,victoria&s.list=stations&s.lines=victoria,district")
+    const draft = draftFromBoardConfig(config, { stationLines: getBoardStationLinesIndex() })
+    assert.equal(draft.statusTab, "stations")
+    assert.deepEqual(draft.statusStations, { added: ["district"], removed: ["central"], order: ["victoria", "district"] })
+    const unchanged = draftFromBoardConfig(parseBoardConfig("stop=940GZZLUOXC&p1=rail,status&a.lines=central,victoria&s.list=stations&s.lines=central,victoria"), { stationLines: getBoardStationLinesIndex() })
+    assert.equal(unchanged.statusStations.order, null)
   })
 
-  it("opens any link with s.lines in By line, and one without in By station", () => {
-    // Even when s.lines starts with a.lines, the list is the user's own.
-    const byLine = draftFromBoardConfig(
-      parseBoardConfig("stop=940GZZLUOXC&a.lines=bakerloo,central&s.lines=bakerloo,central")
-    )
-    assert.deepEqual(byLine.statusOrder, ["bakerloo", "central"])
-    const byStation = draftFromBoardConfig(parseBoardConfig("stop=940GZZLUOXC&p1=rail,status"))
-    assert.equal(byStation.statusOrder, null)
+  it("imports explicit and legacy lists", () => {
+    const explicit = draftFromBoardConfig(parseBoardConfig("s.list=all&s.lines=victoria,central"))
+    assert.equal(explicit.statusTab, "all")
+    assert.deepEqual(explicit.statusAllLines, ["victoria", "central"])
+    const legacy = draftFromBoardConfig(parseBoardConfig("s.lines=victoria,central"))
+    assert.deepEqual(legacy.statusAllLines, ["victoria", "central", ...LINE_ORDER.filter((id) => id !== "victoria" && id !== "central")])
+    const selection = draftFromBoardConfig(parseBoardConfig("s.lines=victoria,central&s.overview=selection"))
+    assert.deepEqual(selection.statusAllLines, ["victoria", "central"])
+    const stationDefault = draftFromBoardConfig(parseBoardConfig("s.overview=selection"))
+    assert.equal(stationDefault.statusTab, "stations")
+    assert.deepEqual(stationDefault.statusStations, { added: [], removed: [], order: null })
+    const allDefault = draftFromBoardConfig(parseBoardConfig(""))
+    assert.equal(allDefault.statusTab, "all")
+    assert.equal(allDefault.statusAllLines, null)
   })
 })

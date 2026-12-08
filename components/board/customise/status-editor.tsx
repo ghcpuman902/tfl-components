@@ -22,7 +22,6 @@ import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
   ChosenMark,
   SectionHeading,
-  StatusDots,
   StatusModeSwitch,
   lineName,
   statusOnBoard,
@@ -30,10 +29,8 @@ import {
 import type { CustomiseController } from "@/components/board/customise/types"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
-  addLine,
   moveLineToTop,
   placeLine,
-  removeLine,
 } from "@/lib/tfl/board-customise"
 import {
   ROW_HOVER,
@@ -100,14 +97,18 @@ const NetworkLineRow = ({
   </li>
 )
 
+/** A small note after a row's chip ("added", "at station"). */
+const RowPill = ({ children }: { children: string }) => (
+  <span className="shrink-0 whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+    {children}
+  </span>
+)
+
 /**
- * Line status: By station or By line at the top, then the order and Hidden;
- * discovery is the whole-network map with every line listed. All lines stay
- * in colour; hovering a line draws it on top. Adding, removing, reordering or
- * hiding a line makes the list the user's own (By line).
+ * Line status tabs each have their own ordered list. Discovery shows the
+ * whole network; hovering a line draws it on top of the map.
  */
 export const StatusEditor = ({ api }: { api: CustomiseController }) => {
-  const [showOtherLines, setShowOtherLines] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
   const mapSlot = useEditorMapSlot()
@@ -122,21 +123,20 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   // Wide: the map's open part is what the line list's panel leaves (at most half).
   const fitPadding = useDiscoveryFitPadding(true) ?? NARROW_PADDING
   const routeLines = useStatusRouteLines(segments, on.join(","), hoveredId, dark)
-  const stationCount = api.statusStationLines.filter((id) => chosen.has(id)).length
-  const hasOtherLines = api.statusByStation && stationCount > 0 && stationCount < on.length
-  const shown = hasOtherLines && !showOtherLines ? on.slice(0, stationCount) : on
-  const hidden = api.statusOnlyThese
-    ? LINE_ORDER.filter((id) => !api.statusLines.includes(id))
-    : []
+  const shown = on
+  const hidden = api.statusTab === "all" ? api.allLinesHidden : []
+  const atDefault = api.statusTab === "stations" ? api.myStationsAtDefault : api.allLinesAtDefault
   const hide = (id: string) => {
-    api.setStatusLines(removeLine(on, id), "remove")
-    if (!api.statusOnlyThese) api.setStatusOnlyThese(true)
+    if (api.statusTab === "stations") api.removeMyStationsLine(id)
+    else api.removeAllLinesLine(id)
   }
   const show = (id: string) => {
-    const next = addLine(api.statusLines, id)
-    api.setStatusLines(next, "add")
-    if (LINE_ORDER.every((line) => next.includes(line)))
-      api.setStatusOnlyThese(false)
+    if (api.statusTab === "stations") api.addMyStationsLine(id)
+    else api.showAllLinesLine(id)
+  }
+  const reorder = (ids: readonly string[]) => {
+    if (api.statusTab === "stations") api.setMyStationsOrder(ids)
+    else api.setAllLinesOrder(ids)
   }
   // The board always reports at least one line, as the Hidden zone does.
   const toggle = (id: string) => {
@@ -152,9 +152,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       data-network-lines
       className={
         discoverySheet
-          ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+          ? cn("min-h-0 flex-1 basis-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
           : discoveryWide
-            ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            ? cn("min-h-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
             : "space-y-1"
       }
     >
@@ -207,51 +207,52 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       {discoverySheet ? null : editorMap}
       {discoveryWide || discoverySheet ? null : networkList}
       <section aria-labelledby="customise-status-on" className="space-y-1">
-        <div className="flex items-center justify-between gap-3">
-          <SectionHeading id="customise-status-on">On the board</SectionHeading>
-          <span className="pt-2">
-            <StatusDots lines={on} />
-          </span>
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <div className="flex min-h-11 items-center">
+            <SectionHeading id="customise-status-on">On the board</SectionHeading>
+          </div>
+          <button
+            type="button"
+            disabled={atDefault}
+            onClick={api.statusTab === "stations" ? api.resetMyStations : api.resetAllLines}
+            className={cn("flex min-h-11 items-center text-sm underline underline-offset-4", atDefault ? "cursor-default text-muted-foreground/60 no-underline" : "text-foreground")}
+          >
+            Reset to default
+          </button>
         </div>
         <OrderedLineList
           label="Line status order"
           ids={shown}
           flush
+          item={(id) => ({
+            name: lineName(id),
+            body: (
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <LineBadge lineId={id} name={lineName(id)} className="shrink-0" />
+                {api.statusTab === "stations" && api.myStationsAdded.includes(id) ? (
+                  <RowPill>added</RowPill>
+                ) : null}
+                {api.statusTab === "all" && api.statusStationLines.includes(id) ? (
+                  <RowPill>at station</RowPill>
+                ) : null}
+              </span>
+            ),
+          })}
+          rowAtStation={(id) => api.statusTab === "all" && api.statusStationLines.includes(id)}
+          rowClassName={(id) => api.statusTab === "all" && api.statusStationLines.includes(id) ? "bg-foreground/[0.06]" : undefined}
           onPlace={(id, index) =>
-            api.setStatusLines(placeLine(on, id, index), "drag")
+            reorder(placeLine(on, id, index))
           }
-          onTop={(id) => api.setStatusLines(moveLineToTop(on, id), "top")}
-          // Same path and one-line floor as Hidden: removing picks By line.
+          onTop={(id) => reorder(moveLineToTop(on, id))}
           menuRemove={{ onRemove: hide, canRemove: () => on.length > 1 }}
           footer={
-            hasOtherLines || discoverySheet ? (
-              <>
-                {hasOtherLines ? (
-                  <p className="flex min-h-11 items-center justify-between text-sm text-muted-foreground">
-                    <span>
-                      {showOtherLines
-                        ? `${on.length} lines`
-                        : `${on.length - stationCount} more lines`}
-                    </span>
-                    <button
-                      type="button"
-                      className="min-h-11 text-foreground underline underline-offset-4"
-                      aria-expanded={showOtherLines}
-                      onClick={() => setShowOtherLines((value) => !value)}
-                    >
-                      {showOtherLines ? "Hide other lines" : "Show other lines"}
-                    </button>
-                  </p>
-                ) : null}
-                {discoverySheet ? (
-                  <div className={canAdd ? "pt-2" : undefined}>
-                    <AddStopsSheet label="Add lines" showTrigger={canAdd}>
-                      <div className="shrink-0">{editorMap}</div>
-                      {networkList}
-                    </AddStopsSheet>
-                  </div>
-                ) : null}
-              </>
+            discoverySheet ? (
+              <div className={canAdd ? "pt-2" : undefined}>
+                <AddStopsSheet label="Add lines" showTrigger={canAdd}>
+                  <div className="shrink-0">{editorMap}</div>
+                  {networkList}
+                </AddStopsSheet>
+              </div>
             ) : null
           }
           hidden={{

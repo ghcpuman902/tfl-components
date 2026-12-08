@@ -80,6 +80,7 @@ const V1_TOKENS = [
   "%27s",
   "+Road",
   "+Circus",
+  "&s.list=",
 ] as const
 
 const SORTED_TOKENS = V1_TOKENS.map((text, index) => ({

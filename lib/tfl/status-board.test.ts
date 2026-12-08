@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { goodServiceCountLabel } from "@/lib/tfl/status-board"
 import { describe, it } from "node:test"
 import {
   partitionStatusBoardLines,
@@ -336,5 +337,13 @@ describe("statusSeverityShort", () => {
     for (const [full, { short }] of Object.entries(STATUS_SEVERITY_SHORT)) {
       assert.ok(short.length < full.length, full)
     }
+  })
+})
+
+describe("goodServiceCountLabel", () => {
+  it("uses the singular only for one line", () => {
+    assert.equal(goodServiceCountLabel(1), "1 line")
+    assert.equal(goodServiceCountLabel(0), "0 lines")
+    assert.equal(goodServiceCountLabel(2), "2 lines")
   })
 })

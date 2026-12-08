@@ -111,7 +111,10 @@ export const CustomiseShell = ({
         }}
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 md:overflow-visible",
-          inSheet ? "px-0" : "px-4 md:px-0"
+          // In a sheet the scroller is as wide as its content, so it would
+          // clip Line status focus rings at the sides; -mx-1 px-1 gives them
+          // room without moving or resizing anything.
+          inSheet ? (editing === "status" ? "-mx-1 px-1" : "px-0") : "px-4 md:px-0"
         )}
       >
         <div className={cn("mx-auto space-y-5", inSheet ? "max-w-none" : "max-w-md")}>{children}</div>

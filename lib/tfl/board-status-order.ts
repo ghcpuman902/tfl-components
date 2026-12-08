@@ -1,5 +1,5 @@
 /**
- * Line status "By station": the lines at the board's Trains stations first,
+ * Line status "My stations": the lines at the board's Trains stations first,
  * then the rest of the network. Pure, so the board and Customise agree.
  */
 
@@ -11,7 +11,62 @@ import {
 } from "@/lib/tfl/board-station-lines"
 import type { BoardConfig } from "@/lib/tfl/board-url-state"
 
-/** By station's first part: each station's lines, de-duplicated, that the status feed reports. */
+export type MyStationsState = {
+  added: readonly string[]
+  removed: readonly string[]
+  order: readonly string[] | null
+}
+
+export const myStationsList = (
+  stationLines: readonly string[],
+  state: MyStationsState
+): string[] => {
+  const base = (stationLines.length ? stationLines : LINE_ORDER).filter(
+    (id) => !state.removed.includes(id)
+  )
+  const available = [...new Set([...base, ...state.added])]
+  const ordered = (state.order ?? []).filter((id) => available.includes(id))
+  return [...new Set([...ordered, ...available])]
+}
+
+export const allLinesList = (
+  saved: readonly string[] | null,
+  defaultOrder: readonly string[]
+): string[] => [...(saved ?? defaultOrder)]
+
+export const isMyStationsDefault = (
+  stationLines: readonly string[],
+  state: MyStationsState
+): boolean => {
+  const actual = myStationsList(stationLines, state)
+  const defaults = stationLines.length ? stationLines : LINE_ORDER
+  return actual.length === defaults.length && actual.every((id, i) => id === defaults[i])
+}
+
+export const addMyStationsLine = (state: MyStationsState, id: string): MyStationsState => ({
+  ...state,
+  added: [...new Set([...state.added, id])],
+  removed: state.removed.filter((line) => line !== id),
+})
+
+export const removeMyStationsLine = (
+  state: MyStationsState,
+  id: string,
+  stationLines: readonly string[]
+): MyStationsState => ({
+  added: state.added.filter((line) => line !== id),
+  removed: (stationLines.length ? stationLines : LINE_ORDER).includes(id)
+    ? [...new Set([...state.removed, id])]
+    : state.removed,
+  order: state.order?.filter((line) => line !== id) ?? null,
+})
+
+export const reorderMyStationsLines = (state: MyStationsState, order: readonly string[]): MyStationsState => ({
+  ...state,
+  order: [...order],
+})
+
+/** My stations' first part: each station's lines, de-duplicated, that the status feed reports. */
 export const stationStatusLines = (
   stationLines: readonly (readonly string[])[],
   order: readonly string[] = LINE_ORDER
@@ -55,13 +110,44 @@ export const boardTrainsStationLines = (
 }
 
 /**
- * The status order the board shows: the user's own (`s.lines`, "By line"),
- * else the lines at its Trains stations first ("By station").
+ * The status order the board shows: the user's own (`s.lines`),
+ * else its Trains stations first, or only those lines when selection is enabled.
  */
 export const boardStatusLineOrder = (
   config: Pick<BoardConfig, "stop" | "slots" | "arrivals" | "status">,
   index: BoardStationLinesIndex
-): readonly string[] =>
-  config.status.lines?.length
-    ? config.status.lines
-    : stationStatusOrder(boardTrainsStationLines(config, index))
+): readonly string[] => {
+  if (config.status.lines?.length) return config.status.lines
+  const stationLines = boardTrainsStationLines(config, index)
+  const only = stationStatusLines(stationLines)
+  return config.status.overview === "selection" && only.length > 0
+    ? only
+    : stationStatusOrder(stationLines)
+}
+
+export const boardStatusDetailLineIds = (
+  config: Pick<BoardConfig, "stop" | "slots" | "arrivals" | "status">,
+  index: BoardStationLinesIndex,
+  servingLineIds?: readonly string[]
+): readonly string[] | undefined => {
+  if (config.status.lines?.length) return config.status.lines
+  if (config.status.overview === "selection") {
+    const stations = stationStatusLines(boardTrainsStationLines(config, index))
+    if (stations.length) return stations
+  }
+  return servingLineIds?.length ? servingLineIds : undefined
+}
+
+/** The URL contains the active list so that shared boards render the same lines. */
+export const statusConfigFromLists = (
+  tab: "stations" | "all",
+  stations: MyStationsState,
+  all: readonly string[] | null,
+  stationLines: readonly (readonly string[])[]
+): BoardConfig["status"] => ({
+  lines: tab === "stations"
+    ? myStationsList(stationStatusLines(stationLines), stations)
+    : allLinesList(all, stationStatusOrder(stationLines)),
+  overview: "selection",
+  list: tab,
+})

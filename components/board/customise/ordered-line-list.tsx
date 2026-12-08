@@ -70,6 +70,8 @@ export const OrderedLineList = ({
   footer,
   flush = false,
   align = "center",
+  rowClassName,
+  rowAtStation,
 }: {
   label: string
   ids: readonly string[]
@@ -85,6 +87,8 @@ export const OrderedLineList = ({
   flush?: boolean
   /** `top`: rows whose body can wrap keep every part on the first line, with a tighter left side. */
   align?: "center" | "top"
+  rowClassName?: (id: string) => string | undefined
+  rowAtStation?: (id: string) => boolean
 }) => {
   const top = align === "top"
   const zoneRef = useRef<HTMLDivElement | null>(null)
@@ -113,6 +117,7 @@ export const OrderedLineList = ({
             <li
               key={id}
               data-search-id={id}
+              data-at-station={rowAtStation?.(id) || undefined}
               ref={row(id)}
               {...press(id)}
               className={cn(
@@ -120,7 +125,8 @@ export const OrderedLineList = ({
                 top ? "items-start" : "items-center",
                 PRESS_SURFACE,
                 ids.length > 1 && WHOLE_ROW_SURFACE,
-                motion.className
+                motion.className,
+                rowClassName?.(id)
               )}
               style={motion.style}
             >
@@ -129,7 +135,10 @@ export const OrderedLineList = ({
                 {...grip(id)}
                 className={cn(
                   flush && "pointer-coarse:w-0",
-                  top && "items-start [&>button]:h-11"
+                  top && "items-start [&>button]:h-11",
+                  // On touch the focused grip sits over the row number:
+                  // ring only, no fill, so the number stays readable.
+                  "pointer-coarse:[&>button]:bg-transparent"
                 )}
               />
               {/* Always two digits wide, so names never move when the count passes 9. */}

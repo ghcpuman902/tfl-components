@@ -9,7 +9,6 @@ import {
   MinusIcon,
   PlusIcon,
 } from "lucide-react"
-import { LINE_ORDER } from "tfl-ts"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -77,8 +76,8 @@ export const panelSummary = (
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
     ).map(lineName),
-    firstStatusLineName: api.statusLines[0]
-      ? lineName(api.statusLines[0])
+    firstStatusLineName: statusOnBoard(api)[0]
+      ? lineName(statusOnBoard(api)[0])
       : null,
     hiddenRow: options.hiddenRow,
   })
@@ -266,14 +265,9 @@ export const PanelTargetNote = ({
   )
 }
 
-/** Lines the status part reports, in board order: yours, then the rest unless left out. */
+/** Lines the active status tab puts on the board. */
 export const statusOnBoard = (api: CustomiseController): readonly string[] =>
-  api.statusOnlyThese
-    ? api.statusLines
-    : [
-        ...api.statusLines,
-        ...LINE_ORDER.filter((id) => !api.statusLines.includes(id)),
-      ]
+  api.statusTab === "stations" ? api.myStationsLines : api.allLines
 
 /** One tiny round dot per line in its colour, two rows (the only round shape). */
 export const StatusDots = ({ lines }: { lines: readonly string[] }) => (
@@ -307,62 +301,25 @@ const STATUS_TAB = cn(
   "before:absolute before:-inset-x-px before:-top-px before:-bottom-0.5 before:content-['']"
 )
 
-const STATUS_BY_STATION_HELP = "Shows the lines at the stations on your board."
-const STATUS_FOLLOWING = "Following your board's stations: their lines come first."
-
-/**
- * Line status order: By station (the Trains stations' lines first, then the
- * rest) or By line (the user's own list). Any edit to the list picks By line.
- */
 export const StatusModeSwitch = ({ api }: { api: CustomiseController }) => (
   <div className="space-y-1" data-status-mode>
-    {/* In the phone drawer the open tab takes the drawer's surface, as Explore's takes the page. */}
     <div className="[--explorer-radius:calc(var(--radius)*1.8)] in-data-[slot=drawer-popup]:[--background:var(--popover)]">
-      <Tabs
-        value={api.statusByStation ? "station" : "line"}
-        onValueChange={(value) => api.setStatusByStation(value === "station")}
-      >
+      <Tabs value={api.statusTab} onValueChange={(value) => {
+        if (value === "stations" || value === "all") api.setStatusTab(value)
+      }}>
         <TabsList aria-label="Line status mode" className={cn(DOMAIN_TAB_LIST_CLASS, "grid-cols-2")}>
-          <TabsTrigger value="station" className={STATUS_TAB}>
-            By station
-          </TabsTrigger>
-          <TabsTrigger value="line" className={STATUS_TAB}>
-            By line
-          </TabsTrigger>
+          <TabsTrigger value="stations" className={STATUS_TAB}>My stations</TabsTrigger>
+          <TabsTrigger value="all" className={STATUS_TAB}>All lines</TabsTrigger>
         </TabsList>
       </Tabs>
     </div>
-    {/*
-      One slot for both modes, so switching never moves the list below: both
-      layers share one grid cell and the hidden one keeps its height.
-    */}
     <div data-status-follow className="grid">
-      <div
-        className={cn("space-y-1 [grid-area:1/1]", api.statusByStation && "invisible")}
-        inert={api.statusByStation}
-      >
-        <div className="flex min-h-11 items-center">
-          <button
-            type="button"
-            className={TEXT_LINK}
-            aria-describedby="customise-status-follow-help"
-            onClick={() => api.setStatusByStation(true)}
-          >
-            Follow my board&apos;s stations
-          </button>
-        </div>
-        <p id="customise-status-follow-help" className="text-sm text-muted-foreground">
-          {STATUS_BY_STATION_HELP}
-        </p>
-      </div>
-      <div
-        className={cn("[grid-area:1/1]", !api.statusByStation && "invisible")}
-        inert={!api.statusByStation}
-      >
-        <p className="flex min-h-11 items-center text-sm text-pretty text-muted-foreground">
-          {STATUS_FOLLOWING}
-        </p>
-      </div>
+      <p className={cn("text-sm text-muted-foreground [grid-area:1/1]", api.statusTab !== "stations" && "invisible")} inert={api.statusTab !== "stations"}>
+        {api.statusStationLines.length ? "Your stations' lines, plus any you add." : "No stations on the board, so every line shows."}
+      </p>
+      <p className={cn("text-sm text-muted-foreground [grid-area:1/1]", api.statusTab !== "all" && "invisible")} inert={api.statusTab !== "all"}>
+        Every line, in your order. Saved in this browser.
+      </p>
     </div>
   </div>
 )

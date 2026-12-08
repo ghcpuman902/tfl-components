@@ -3,6 +3,9 @@
  * Analytics must never receive keys, coordinates, or raw searches.
  */
 
+import { LINE_ORDER } from "tfl-ts"
+import { boardTrainsStationLines, stationStatusLines } from "@/lib/tfl/board-status-order"
+import type { BoardStationLinesIndex } from "@/lib/tfl/board-station-lines"
 import {
   BOARD_PANEL_KINDS,
   boardSlotsInclude,
@@ -54,20 +57,14 @@ export type BoardSetupDraft = {
   cycleDockIds: readonly string[]
   /** The user chose these docks (or the link set them): a station pick keeps them. */
   cycleDocksCustom: boolean
+  statusTab: "stations" | "all"
+  statusStations: { added: readonly string[]; removed: readonly string[]; order: readonly string[] | null }
+  statusAllLines: readonly string[] | null
   statusLineIds: readonly string[]
-  /** When true, status shows only the priority set (`s.overview=selection`). */
-  statusOnlyThese: boolean
   keyMode: BoardSetupKeyMode | null
   setupStarted: boolean
   completedStages: readonly BoardSetupStage[]
   setupCompleted: boolean
-  /**
-   * Status priority set in a Customise variant, in the user's order. `null`
-   * follows the station (`lineIds` then `statusLineIds`).
-   */
-  statusOrder: readonly string[] | null
-  /** Station the custom `statusOrder` was made under. */
-  statusOrderStopId: string | null
   /** Panel layout set in a Customise variant; `null` keeps the builder's default panels. */
   layout: BoardCustomiseLayout | null
 }
@@ -126,14 +123,14 @@ export const createBoardSetupDraft = (id = "pending"): BoardSetupDraft => ({
   riverStopId: null,
   cycleDockIds: [],
   cycleDocksCustom: false,
+  statusTab: "stations",
+  statusStations: { added: [], removed: [], order: null },
+  statusAllLines: null,
   statusLineIds: [],
-  statusOnlyThese: false,
   keyMode: null,
   setupStarted: false,
   completedStages: [],
   setupCompleted: false,
-  statusOrder: null,
-  statusOrderStopId: null,
   layout: null,
 })
 
@@ -320,38 +317,31 @@ export const parseBoardSetupDraft = (value: unknown): BoardSetupDraft | null => 
       ? value.cycleDockIds.filter((item): item is string => typeof item === "string")
       : [],
     cycleDocksCustom: value.cycleDocksCustom === true,
+    statusTab: value.statusTab === "stations" || value.statusTab === "all"
+      ? value.statusTab
+      : Array.isArray(value.statusOrder) || value.statusOnlyThese !== true ? "all" : "stations",
+    statusStations: isRecord(value.statusStations)
+      ? {
+          added: stringList(value.statusStations.added),
+          removed: stringList(value.statusStations.removed),
+          order: Array.isArray(value.statusStations.order) ? stringList(value.statusStations.order) : null,
+        }
+      : { added: [], removed: [], order: null },
+    statusAllLines: Array.isArray(value.statusAllLines)
+      ? stringList(value.statusAllLines)
+      : Array.isArray(value.statusOrder) && value.statusTab === undefined ? stringList(value.statusOrder) : null,
     statusLineIds: Array.isArray(value.statusLineIds)
       ? value.statusLineIds.filter(
           (item): item is string => typeof item === "string"
         )
       : [],
-    statusOnlyThese: value.statusOnlyThese === true,
     keyMode: isKeyMode(value.keyMode) ? value.keyMode : null,
     setupStarted: value.setupStarted === true,
     completedStages,
     setupCompleted: value.setupCompleted === true,
-    statusOrder: Array.isArray(value.statusOrder)
-      ? stringList(value.statusOrder)
-      : null,
-    statusOrderStopId:
-      typeof value.statusOrderStopId === "string"
-        ? value.statusOrderStopId
-        : null,
     layout: parseBoardCustomiseLayout(value.layout),
   }
 }
-
-/**
- * `s.lines`: the status priority the user set in a Customise variant, else the
- * lines at this stop then the extra lines, each in the order the user set.
- */
-export const statusLineOrderFromDraft = (
-  draft: Pick<BoardSetupDraft, "lineIds" | "statusLineIds"> &
-    Partial<Pick<BoardSetupDraft, "statusOrder">>
-): readonly string[] =>
-  draft.statusOrder
-    ? [...new Set(draft.statusOrder)]
-    : [...new Set([...draft.lineIds, ...draft.statusLineIds])]
 
 /** First Continue or a change from the recommended screen starts setup. */
 export const markBoardSetupStarted = (draft: BoardSetupDraft): BoardSetupDraft => {
@@ -442,8 +432,7 @@ export const previewFrameForProfile = (
 const IMPORTED_COMPLETED_STAGES: readonly BoardSetupStage[] = [1, 2, 3, 4]
 
 /**
- * Line status "By line": a link with `s.lines` keeps that list and order when
- * the builder reopens it. No `s.lines` is "By station" (`null`).
+ * Read a link's explicit status lines in their original order.
  */
 const importedStatusOrder = (config: BoardConfig): string[] | null => {
   const lines = config.status.lines
@@ -454,7 +443,7 @@ const importedStatusOrder = (config: BoardConfig): string[] | null => {
 
 export const draftFromBoardConfig = (
   config: BoardConfig,
-  options?: { id?: string; screenProfile?: BoardScreenProfile | null }
+  options?: { id?: string; screenProfile?: BoardScreenProfile | null; stationLines?: BoardStationLinesIndex }
 ): BoardSetupDraft => {
   const slots = resolveBoardSlots(config.slots.p1, config.slots.p2)
   const hasRail = boardSlotsInclude(slots, "rail")
@@ -471,6 +460,20 @@ export const draftFromBoardConfig = (
   if (hasBus) nearbyModes.push("bus")
   if (hasRiver) nearbyModes.push("river")
   if (hasCycle) nearbyModes.push("cycle")
+
+  const lines = importedStatusOrder(config)
+  const stations = options?.stationLines
+    ? stationStatusLines(boardTrainsStationLines(config, options.stationLines))
+    : []
+  const defaults = stations.length ? stations : LINE_ORDER
+  const statusTab = config.status.list ?? (lines || config.status.overview !== "selection" ? "all" : "stations")
+  const importedAll = statusTab === "all" && lines
+    ? config.status.list === undefined && config.status.overview !== "selection"
+      ? [...lines, ...LINE_ORDER.filter((id) => !lines.includes(id))]
+      : lines
+    : null
+  const stationSelection = statusTab === "stations" && lines ? lines : null
+  const sameAsDefault = stationSelection?.length === defaults.length && stationSelection.every((id, i) => id === defaults[i])
 
   return {
     id: options?.id ?? "pending",
@@ -489,21 +492,23 @@ export const draftFromBoardConfig = (
     riverStopId: config.river.stop?.trim() || null,
     cycleDockIds: [...(config.cycle.docks ?? [])],
     cycleDocksCustom: (config.cycle.docks ?? []).length > 0,
+    statusTab,
+    statusStations: stationSelection
+      ? { added: stationSelection.filter((id) => !defaults.includes(id)), removed: defaults.filter((id) => !stationSelection.includes(id)), order: sameAsDefault ? null : stationSelection }
+      : { added: [], removed: [], order: null },
+    statusAllLines: importedAll,
     statusLineIds: [...(config.status.lines ?? [])],
-    statusOnlyThese: config.status.overview === "selection",
     keyMode: config.key?.trim() ? "shared" : "skipped",
     setupStarted: true,
     completedStages: IMPORTED_COMPLETED_STAGES,
     setupCompleted: true,
-    statusOrder: importedStatusOrder(config),
-    statusOrderStopId: importedStatusOrder(config) ? stopId : null,
     layout: null,
   }
 }
 
 /**
  * URL settings the draft does not own (rows, tiles, behaviour, slots, key).
- * Status overview is owned by `statusOnlyThese` on the draft.
+ * The active status list determines the status overview.
  * `mergeBoardConfig(configFromDraft(draft), leftover)` should match the live board.
  */
 export const leftoverBoardConfig = (
