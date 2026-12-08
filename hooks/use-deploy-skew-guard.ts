@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import {
   DEPLOY_SKEW_LONG_HIDDEN_MS,
   DEPLOY_SKEW_RELOADS_STORAGE_KEY,
-  DEPLOY_SKEW_TOAST_AFTER_MS,
+  DEPLOY_SKEW_DATA_STOPPED_MS,
   DEPLOY_SKEW_VERSION_CHECK_MS,
   DEPLOY_SKEW_VISIBLE_SPREAD_MS,
   DEPLOY_VERSION_PATH,
@@ -19,13 +19,18 @@ import {
 /**
  * One guard per page, kept outside React so it survives an error boundary
  * replacing the Board. A stale tab reloads at once while hidden; while visible
- * it waits a random 0–30 s spread and for no open dialog, focused field or
- * fullscreen, and shows a Reload toast once it has been stale for a minute.
+ * it waits a random 0–30 s spread and for no open dialog or focused field. A
+ * fullscreen board whose data still flows waits until it is hidden; one whose
+ * data stopped for 2 minutes reloads anyway. After the reload cap, a toast.
  */
 const guard = {
   installed: false,
   reloading: false,
   staleSince: null as number | null,
+  dead: false,
+  probing: false,
+  lastAnswerAt: null as number | null,
+  watchdog: undefined as ReturnType<typeof setInterval> | undefined,
   reloadAt: 0,
   forId: undefined as string | undefined,
   hiddenAt: null as number | null,
@@ -78,7 +83,10 @@ export const DEPLOY_SKEW_TOASTER_ID = "board-fullscreen"
 const showReloadToast = () => {
   if (guard.toastShown) return
   guard.toastShown = true
-  toast.info("A newer version of this page is ready.", {
+  const message = guard.dead
+    ? "This board has stopped updating."
+    : "A newer version of this page is ready."
+  toast.info(message, {
     id: "deploy-skew",
     toasterId: isFullscreen() ? DEPLOY_SKEW_TOASTER_ID : undefined,
     duration: Number.POSITIVE_INFINITY,
@@ -111,16 +119,16 @@ const tick = () => {
     reloadNow()
     return
   }
-  const now = Date.now()
-  if (now >= guard.reloadAt && !isFullscreen() && !isBusy()) {
-    reloadNow()
-    return
-  }
-  if (now - guard.staleSince > DEPLOY_SKEW_TOAST_AFTER_MS) showReloadToast()
+  if (Date.now() < guard.reloadAt || isBusy()) return
+  if (guard.dead || !isFullscreen()) reloadNow()
 }
 
 const markStale = (immediate = false) => {
-  if (guard.staleSince !== null) return
+  if (guard.staleSince !== null) {
+    if (immediate) guard.reloadAt = Date.now()
+    tick()
+    return
+  }
   const now = Date.now()
   guard.staleSince = now
   guard.reloadAt = immediate
@@ -161,6 +169,8 @@ const onVisibility = () => {
   }
   const hiddenFor = guard.hiddenAt === null ? 0 : Date.now() - guard.hiddenAt
   guard.hiddenAt = null
+  // Polls pause while hidden: give them a fresh window to answer.
+  if (guard.lastAnswerAt !== null) guard.lastAnswerAt = Date.now()
   if (hiddenFor > DEPLOY_SKEW_LONG_HIDDEN_MS) markStale(true)
   else void checkVersion()
 }
@@ -175,6 +185,37 @@ const install = () => {
   document.addEventListener("visibilitychange", onVisibility)
   window.addEventListener("unhandledrejection", onRejection)
   if (document.visibilityState === "hidden") guard.hiddenAt = Date.now()
+}
+
+const watchData = async () => {
+  if (
+    guard.probing ||
+    guard.lastAnswerAt === null ||
+    document.visibilityState !== "visible" ||
+    Date.now() - guard.lastAnswerAt <= DEPLOY_SKEW_DATA_STOPPED_MS
+  ) {
+    return
+  }
+  // Reload only when the site answers; offline, a reload would strand the tab on an error page.
+  guard.probing = true
+  const reachable = await fetch(DEPLOY_VERSION_PATH, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(5_000),
+  }).then(
+    (response) => response.ok,
+    () => false
+  )
+  guard.probing = false
+  if (!reachable) return
+  guard.dead = true
+  markStale(true)
+}
+
+/** Call when a live source answered (data, quota or an upstream error): the board is not dead. */
+export const noteBoardAnswer = () => {
+  install()
+  guard.lastAnswerAt = Date.now()
+  guard.watchdog ??= setInterval(watchData, 5_000)
 }
 
 /** Call from a `catch`: true when the error proves this tab is on an older deploy. */

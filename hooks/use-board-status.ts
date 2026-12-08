@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react"
 import { sortLinesBySeverityAndOrder } from "tfl-ts"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
-import { getCachedLineStatusesAction } from "@/lib/tfl/cached-status-action"
-import { noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { getBoardApi } from "@/lib/tfl/board-api-client"
+import { noteBoardAnswer, noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
 import { expectRows } from "@/lib/tfl/deploy-skew"
 import { shouldPausePollingForVisibility } from "@/lib/tfl/dual-path-arrivals"
 import type { StatusLine } from "@/lib/tfl/status-types"
@@ -84,6 +84,7 @@ export const useBoardStatus = ({
 
     const applySuccess = (rows: StatusLine[], stamp: number) => {
       if (cancelled) return
+      noteBoardAnswer()
       setRateLimited(false)
       setError(null)
       setData(rows)
@@ -102,6 +103,7 @@ export const useBoardStatus = ({
 
     const applyRateLimit = () => {
       if (cancelled) return
+      noteBoardAnswer()
       setRateLimited(true)
       setError(BOARD_RATE_LIMIT_INLINE)
       setData([])
@@ -120,9 +122,14 @@ export const useBoardStatus = ({
     const runSiteLoad = async () => {
       if (cancelled || paused) return
       try {
-        const payload = await getCachedLineStatusesAction()
+        const payload = await getBoardApi<
+          | { ok: true; data: StatusLine[]; fetchedAt: number; rateLimited: boolean }
+          | { ok: false; error: string }
+        >("status")
         if (cancelled || paused) return
-        if (payload.rateLimited) applyRateLimit()
+        noteBoardAnswer()
+        if (!payload.ok) applyFailure(payload.error)
+        else if (payload.rateLimited) applyRateLimit()
         else applySuccess(expectRows(payload.data), payload.fetchedAt)
       } catch (caught) {
         noteDeploySkew(caught)

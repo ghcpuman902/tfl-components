@@ -4,7 +4,8 @@ import { expect, test, type Page } from "@playwright/test"
 // moment, at most two per 10 minutes, then a Reload toast.
 
 const HASH = "#stop=940GZZLUOXC&p1=rail&p2=status"
-const CYCLE_HASH = "#stop=940GZZLUOXC&p2=cycle&c.docks=BikePoints_1"
+const CYCLE_HASH = "#stop=940GZZLUOXC&p1=rail&p2=cycle&c.docks=BikePoints_1"
+const BOARD_API = "**/api/board/v1/**"
 const TOAST = "A newer version of this page is ready."
 const MARKER = { key: "tfl-board-glance-pin.v1", value: '{"v":1,"probe":true}' }
 
@@ -38,17 +39,25 @@ const setup = async (page: Page, random?: number) => {
   return loads
 }
 
-/** Server actions answer as a newer deploy does when it no longer has them. */
-const failActions = (page: Page, path: string) =>
-  page.route(`**${path}`, (route) =>
-    route.request().method() === "POST" && route.request().headers()["next-action"]
-      ? route.fulfill({
-          status: 409,
-          headers: { "x-nextjs-action-not-found": "1", "content-type": "text/plain" },
-          body: "Server Action unavailable.",
-        })
-      : route.fallback()
+/** The Board routes answer as a newer deploy would if it had dropped them. */
+const dropRoutes = (page: Page) =>
+  page.route(BOARD_API, (route) =>
+    route.fulfill({ status: 404, contentType: "text/html", body: "<h1>404</h1>" })
   )
+
+const fullscreen = async (page: Page) => {
+  await page.getByRole("button", { name: "Full screen" }).click()
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true)
+}
+
+/** Board route answers with data, counted from now. */
+const countAnswers = (page: Page) => {
+  let answers = 0
+  page.on("response", (response) => {
+    if (response.url().includes("/api/board/v1/") && response.ok()) answers++
+  })
+  return () => answers
+}
 
 const setHidden = (page: Page, hidden: boolean) =>
   page.evaluate((value) => {
@@ -96,23 +105,23 @@ test.describe("Board after a deploy", () => {
   test.describe.configure({ timeout: 120_000 })
   test.use({ viewport: { width: 1280, height: 900 } })
 
-  test("a failed action while hidden reloads once and keeps the hash and storage", async ({ page }) => {
+  test("a dropped route while hidden reloads once and keeps the hash and storage", async ({ page }) => {
     const loads = await setup(page, 0.999)
     await page.goto(`/board/view${HASH}`)
     await boardReady(page)
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), MARKER)
     const hash = await page.evaluate(() => location.hash)
-    await failActions(page, "/board/view")
+    await dropRoutes(page)
     await page.getByRole("button", { name: "Refresh" }).click()
     await expect(page.getByText("Failed to load arrivals.")).toBeVisible()
-    await page.unroute("**/board/view")
+    await page.unroute(BOARD_API)
     expect(loads).toHaveLength(1)
     await setHidden(page, true)
     await expect.poll(() => loads.length).toBe(2)
     await boardReady(page)
     expect(await page.evaluate(() => location.hash)).toBe(hash)
     expect(await page.evaluate((key) => localStorage.getItem(key), MARKER.key)).toBe(MARKER.value)
-    await expectSettledCls(page, "hidden-409")
+    await expectSettledCls(page, "hidden-dropped-route")
     expect(loads).toHaveLength(2)
   })
 
@@ -122,11 +131,11 @@ test.describe("Board after a deploy", () => {
     await boardReady(page)
     await page.getByRole("button", { name: "Share" }).click()
     await expect(page.getByRole("dialog")).toBeVisible()
-    await failActions(page, "/board/view")
+    await dropRoutes(page)
     await expect(page.getByText("Failed to load arrivals.")).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(3_000)
     expect(loads).toHaveLength(1)
-    await page.unroute("**/board/view")
+    await page.unroute(BOARD_API)
     await page.keyboard.press("Escape")
     await expect.poll(() => loads.length).toBe(2)
     await boardReady(page)
@@ -173,34 +182,58 @@ test.describe("Board after a deploy", () => {
 
   test("a deploy that keeps failing stops at two reloads and shows the toast", async ({ page }) => {
     const loads = await setup(page, 0)
-    await failActions(page, "/board/view")
+    await dropRoutes(page)
     await page.goto(`/board/view${HASH}`)
     await expect(page.getByText(TOAST)).toBeVisible({ timeout: 60_000 })
     expect(loads).toHaveLength(3)
     await page.waitForTimeout(5_000)
     expect(loads).toHaveLength(3)
     await expect(page.getByRole("button", { name: "Reload" })).toBeVisible()
-    await expectSettledCls(page, "permanent-409")
+    await expectSettledCls(page, "permanent-skew")
   })
 
-  test("a visible fullscreen board retries quietly and shows the toast after a minute", async ({ page }) => {
+  test("a visible fullscreen board keeps its live data across a deploy, then reloads once hidden", async ({ page }) => {
     test.setTimeout(150_000)
+    const loads = await setup(page, 0)
+    let id = "dpl_a"
+    await page.route("**/api/version", (route) => route.fulfill({ json: { id } }))
+    await page.goto(`/board/view${HASH}`)
+    await boardReady(page)
+    await fullscreen(page)
+    const answers = countAnswers(page)
+    id = "dpl_b"
+    // The version check runs on a timer; this event runs it now.
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    await page.waitForTimeout(75_000)
+    expect(loads).toHaveLength(1)
+    await expect(page.getByText(TOAST)).toHaveCount(0)
+    await expect(page.getByText("Failed to load arrivals.")).toHaveCount(0)
+    expect(answers()).toBeGreaterThanOrEqual(3)
+    await boardReady(page)
+    await expectSettledCls(page, "fullscreen-live-across-deploy")
+    await setHidden(page, true)
+    await expect.poll(() => loads.length).toBe(2)
+  })
+
+  test("a visible fullscreen board whose data stopped for two minutes reloads once", async ({ page }) => {
+    test.setTimeout(240_000)
     const loads = await setup(page, 0)
     await page.goto(`/board/view${HASH}`)
     await boardReady(page)
-    await page.getByRole("button", { name: "Full screen" }).click()
-    await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true)
-    await failActions(page, "/board/view")
+    await fullscreen(page)
+    let stopped = true
+    page.on("request", (request) => {
+      if (request.isNavigationRequest()) stopped = false
+    })
+    await page.route(BOARD_API, (route) => (stopped ? route.abort() : route.fallback()))
+    const stoppedAt = Date.now()
     await expect(page.getByText("Failed to load arrivals.")).toBeVisible({ timeout: 30_000 })
-    const staleAt = Date.now()
-    await page.waitForTimeout(40_000)
+    await expect.poll(() => loads.length, { timeout: 180_000, intervals: [1_000] }).toBe(2)
+    expect(Date.now() - stoppedAt).toBeGreaterThan(120_000)
+    await boardReady(page)
     await expect(page.getByText(TOAST)).toHaveCount(0)
-    await expect(page.getByText(TOAST)).toBeVisible({ timeout: 30_000 })
-    expect(Date.now() - staleAt).toBeGreaterThan(60_000)
-    expect(loads).toHaveLength(1)
-    await expectSettledCls(page, "fullscreen-toast")
-    await setHidden(page, true)
-    await expect.poll(() => loads.length).toBe(2)
+    await expectSettledCls(page, "fullscreen-data-stopped")
+    expect(loads).toHaveLength(2)
   })
 
   test("a tab hidden for days reloads when it is seen again", async ({ page }) => {
@@ -220,7 +253,8 @@ test.describe("Board after a deploy", () => {
   })
 
   test("a chunk from the old deploy that fails to load reloads once", async ({ page }) => {
-    const loads = await setup(page, 0)
+    // Unpinned: the map draws no tiles when Math.random is a constant.
+    const loads = await setup(page)
     await page.goto(`/board/view${HASH}`)
     await boardReady(page)
     let armed = true
@@ -233,9 +267,17 @@ test.describe("Board after a deploy", () => {
     await page.evaluate((hash) => {
       location.hash = hash
     }, CYCLE_HASH)
-    await expect.poll(() => loads.length, { timeout: 30_000 }).toBe(2)
-    await expect(page.locator('[data-slot="cycle-hire-docks"], main').first()).toBeVisible()
+    const docks = page.waitForResponse(
+      (response) => response.url().includes("/api/board/v1/docks") && response.ok(),
+      { timeout: 60_000 }
+    )
+    await expect.poll(() => loads.length, { timeout: 45_000 }).toBe(2)
+    await boardReady(page)
+    await docks
+    await expect(page.getByRole("region", { name: /Cycle hire map/ })).toBeVisible()
     await expectSettledCls(page, "chunk")
+    // Let the map paint its tiles for the closing still.
+    await page.waitForTimeout(3_000)
     expect(loads).toHaveLength(2)
   })
 })

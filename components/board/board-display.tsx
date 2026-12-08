@@ -417,6 +417,9 @@ const applyStopName = (
   return { ...dropUnknownStations(parsed, stationNames), stopName }
 }
 
+/** Clear of a TV's overscan and a phone's home bar. */
+const TOAST_OFFSET = { bottom: "calc(env(safe-area-inset-bottom, 0px) + 2rem)" }
+
 export const BoardDisplay = ({
   stationLines,
   stationNames,
@@ -1568,7 +1571,14 @@ export const BoardDisplay = ({
 
   return (
     <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
-      {isPreview ? null : <Toaster id={DEPLOY_SKEW_TOASTER_ID} containerAriaLabel="Board notifications" />}
+      {isPreview ? null : (
+        <Toaster
+          id={DEPLOY_SKEW_TOASTER_ID}
+          containerAriaLabel="Board notifications"
+          offset={TOAST_OFFSET}
+          mobileOffset={TOAST_OFFSET}
+        />
+      )}
       {isPreview ? null : <h1 className="sr-only">Live board</h1>}
       {topCardParts ? (
         <BoardSharedStrip
