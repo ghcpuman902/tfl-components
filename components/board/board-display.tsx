@@ -111,6 +111,11 @@ import { useUserTflCredentials } from "@/components/user-tfl-credentials-provide
 import { useBoardFullscreen } from "@/hooks/use-board-fullscreen"
 import { useBoardHomeScreen } from "@/hooks/use-board-home-screen"
 import { useBoardWakeLock } from "@/hooks/use-board-wake-lock"
+import {
+  DEPLOY_SKEW_TOASTER_ID,
+  useDeploySkewGuard,
+} from "@/hooks/use-deploy-skew-guard"
+import { Toaster } from "@/components/ui/sonner"
 import { useBusLayout } from "@/components/board/use-bus-layout"
 import { boardGlanceGutterCss } from "@/lib/tfl/board-layout"
 import { OXFORD_CIRCUS_ARRIVALS } from "@/lib/tfl/fixtures/arrivals-boards"
@@ -420,6 +425,7 @@ export const BoardDisplay = ({
   previewConfig,
 }: BoardDisplayProps) => {
   const isPreview = previewConfig !== undefined
+  useDeploySkewGuard(!isPreview)
   const { config: hashConfig, ready } = useBoardConfigFromHash(
     stationNames,
     hubStationIds,
@@ -1562,6 +1568,7 @@ export const BoardDisplay = ({
 
   return (
     <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
+      {isPreview ? null : <Toaster id={DEPLOY_SKEW_TOASTER_ID} containerAriaLabel="Board notifications" />}
       {isPreview ? null : <h1 className="sr-only">Live board</h1>}
       {topCardParts ? (
         <BoardSharedStrip

@@ -5,6 +5,8 @@ import { sortLinesBySeverityAndOrder } from "tfl-ts"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
 import { getCachedLineStatusesAction } from "@/lib/tfl/cached-status-action"
+import { noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { expectRows } from "@/lib/tfl/deploy-skew"
 import { shouldPausePollingForVisibility } from "@/lib/tfl/dual-path-arrivals"
 import type { StatusLine } from "@/lib/tfl/status-types"
 import { translateTflClientError } from "@/lib/tfl/tfl-error-translation"
@@ -121,8 +123,9 @@ export const useBoardStatus = ({
         const payload = await getCachedLineStatusesAction()
         if (cancelled || paused) return
         if (payload.rateLimited) applyRateLimit()
-        else applySuccess(payload.data, payload.fetchedAt)
-      } catch {
+        else applySuccess(expectRows(payload.data), payload.fetchedAt)
+      } catch (caught) {
+        noteDeploySkew(caught)
         applyFailure("Failed to load line status.")
       }
       if (!cancelled && !paused) scheduleSitePoll()
@@ -143,6 +146,7 @@ export const useBoardStatus = ({
         )
         applySuccess(rows, stamp)
       } catch (caught) {
+        noteDeploySkew(caught)
         const translated = translateTflClientError(caught, [trimmed])
         if (translated.kind === "rate-limited") applyRateLimit()
         else applyFailure(translated.message)

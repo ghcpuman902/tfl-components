@@ -19,6 +19,8 @@ import {
   getStopArrivalsAction,
 } from "@/lib/tfl/live-arrivals-action"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
+import { noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { expectRows } from "@/lib/tfl/deploy-skew"
 
 /** Each stop from its own cache entry; one stop failing does not blank the rest. */
 const getBoardStopsArrivals = async (stopIds: readonly string[]) => {
@@ -272,7 +274,7 @@ export const useDualPathArrivals = ({
           }
         } else if (
           !arrivalsBelongToStops(
-            "arrivals" in result ? result.arrivals : result.data,
+            expectRows("arrivals" in result ? result.arrivals : result.data),
             idsForThisPoll
           )
         ) {
@@ -288,7 +290,8 @@ export const useDualPathArrivals = ({
           if (cancelled || paused) return
           applySuccess(tagged)
         }
-      } catch {
+      } catch (caught) {
+        noteDeploySkew(caught)
         applyFailure("Failed to load arrivals.")
       }
       if (!cancelled && !paused) scheduleSitePoll()
@@ -340,6 +343,7 @@ export const useDualPathArrivals = ({
         )
       } catch (caught) {
         if (cancelled) return
+        noteDeploySkew(caught)
         const appKeyForRedact = resolveUserKey() ?? ""
         const translated = translateTflClientError(caught, [appKeyForRedact])
         if (translated.kind === "rate-limited") {

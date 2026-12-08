@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { getBikePointsAction } from "@/lib/tfl/board-bike-points-action"
 import { getBoardBikePointsAction } from "@/lib/tfl/board-live-action"
+import { noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { expectRows } from "@/lib/tfl/deploy-skew"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
@@ -118,7 +120,7 @@ export const useDualPathBikePoints = ({
           if (cancelled || paused) return
           if (result.ok) {
             setRateLimited(false)
-            setData("docks" in result ? result.docks : result.data)
+            setData(expectRows("docks" in result ? result.docks : result.data))
             setFetchError(null)
             setFetchedAt(Date.now())
           } else if ("kind" in result && result.kind === "rate-limited") {
@@ -136,6 +138,7 @@ export const useDualPathBikePoints = ({
         }
       } catch (err) {
         if (cancelled) return
+        noteDeploySkew(err)
         const translated = translateTflClientError(err)
         if (translated.kind === "rate-limited") {
           setRateLimited(true)
