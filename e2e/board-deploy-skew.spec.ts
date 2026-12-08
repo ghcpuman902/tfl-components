@@ -215,6 +215,37 @@ test.describe("Board after a deploy", () => {
     await expect.poll(() => loads.length).toBe(2)
   })
 
+  test("a Home Screen board keeps its live data across a deploy, then reloads once hidden", async ({ page }) => {
+    const loads = await setup(page, 0)
+    await page.addInitScript(() => {
+      const matchMedia = window.matchMedia.bind(window)
+      // Playwright cannot emulate display-mode; report standalone as a Home Screen app does.
+      window.matchMedia = (query) =>
+        new Proxy(matchMedia(query), {
+          get: (list, key) => {
+            if (key === "matches" && query.includes("display-mode: standalone")) return true
+            const value = Reflect.get(list, key, list)
+            return typeof value === "function" ? value.bind(list) : value
+          },
+        })
+    })
+    let id = "dpl_a"
+    await page.route("**/api/version", (route) => route.fulfill({ json: { id } }))
+    await page.goto(`/board/view${HASH}`)
+    await boardReady(page)
+    const answers = countAnswers(page)
+    id = "dpl_b"
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    await page.waitForTimeout(45_000)
+    expect(loads).toHaveLength(1)
+    await expect(page.getByText(TOAST)).toHaveCount(0)
+    expect(answers()).toBeGreaterThanOrEqual(2)
+    await boardReady(page)
+    await expectSettledCls(page, "home-screen-live-across-deploy")
+    await setHidden(page, true)
+    await expect.poll(() => loads.length).toBe(2)
+  })
+
   test("a visible fullscreen board whose data stopped for two minutes reloads once", async ({ page }) => {
     test.setTimeout(240_000)
     const loads = await setup(page, 0)

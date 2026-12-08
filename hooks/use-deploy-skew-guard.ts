@@ -20,8 +20,9 @@ import {
  * One guard per page, kept outside React so it survives an error boundary
  * replacing the Board. A stale tab reloads at once while hidden; while visible
  * it waits a random 0–30 s spread and for no open dialog or focused field. A
- * fullscreen board whose data still flows waits until it is hidden; one whose
- * data stopped for 2 minutes reloads anyway. After the reload cap, a toast.
+ * fullscreen, Home Screen or kiosk board whose data still flows waits until it
+ * is hidden; one whose data stopped for 2 minutes reloads anyway. After the
+ * reload cap, a toast.
  */
 const guard = {
   installed: false,
@@ -66,6 +67,12 @@ const isFullscreen = () =>
       (document as Document & { webkitFullscreenElement?: Element | null })
         .webkitFullscreenElement
   )
+
+/** Home Screen apps and kiosk browsers are walls too, without the Fullscreen API. */
+const isWallDisplay = () =>
+  isFullscreen() ||
+  window.matchMedia("(display-mode: fullscreen), (display-mode: standalone)")
+    .matches
 
 const isBusy = () => {
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return true
@@ -120,7 +127,7 @@ const tick = () => {
     return
   }
   if (Date.now() < guard.reloadAt || isBusy()) return
-  if (guard.dead || !isFullscreen()) reloadNow()
+  if (guard.dead || !isWallDisplay()) reloadNow()
 }
 
 const markStale = (immediate = false) => {
