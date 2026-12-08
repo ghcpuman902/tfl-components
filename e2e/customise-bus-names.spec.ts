@@ -12,6 +12,8 @@ test.describe("Buses stop names", () => {
   test.use({ viewport: { width: 1440, height: 900 } })
 
   test("every listed stop shows a whole, tidy name, and a chosen stop is never a blank row", async ({ page }) => {
+    // Its own waits add up to more than the default 30s while the board cold-loads.
+    test.setTimeout(120_000)
     await openBuses(page)
     const config = page.locator("[data-editor-config] section[aria-labelledby=customise-bus-stops] li")
     await expect(config.first()).toBeVisible({ timeout: 30_000 })

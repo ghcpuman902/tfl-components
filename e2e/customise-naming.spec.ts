@@ -23,22 +23,37 @@ const checkNames = (names: string[]) => {
   expect(names[1]).toBe(names[2])
 }
 
+/**
+ * A fitted name first paints in full, then shortens once its box and fonts are
+ * measured ("Oxford Circus Station / Regent Street" → "Oxford Circus Stn /
+ * Regent St"). Read the names once RC and RG, the two Regent Street stops,
+ * have both settled on the same text; a lasting mismatch still fails.
+ */
+const settledNames = async (names: Locator[]) => {
+  let painted: string[] = []
+  await expect.poll(async () => {
+    painted = await Promise.all(names.map(paintedName))
+    return painted[1] === painted[2]
+  }, { timeout: 30_000 }).toBe(true)
+  return painted
+}
+
 for (const width of [390, 1440]) {
   test(`Oxford Circus names agree across Customise and board at ${width}px`, async ({ page }) => {
+    test.setTimeout(120_000)
     await page.setViewportSize({ width, height: 900 })
     await fixtureOxfordNames(page)
     await page.goto(`/board${hash}`)
     const editor = page.getByRole("button", { name: /^(Edit )?Buses$/ }).first()
     await revealEditor(page, editor)
     const part = page.locator('[data-panel="bus"]')
-    const summary = await Promise.all(stops.map(async ({ letter }) => {
-      const row = part.locator(`[aria-label$=", stop ${letter}"]`)
-      return paintedName(row.locator('[aria-hidden="true"]').first())
-    }))
+    const summary = await settledNames(stops.map(({ letter }) =>
+      part.locator(`[aria-label$=", stop ${letter}"]`).locator('[aria-hidden="true"]').first()
+    ))
     checkNames(summary)
     await editor.click()
-    const configured = await Promise.all(stops.map(({ id }) =>
-      paintedName(page.locator(`[data-editor-sheet] [data-search-id="${id}"] [data-search-row-name]`).first())
+    const configured = await settledNames(stops.map(({ id }) =>
+      page.locator(`[data-editor-sheet] [data-search-id="${id}"] [data-search-row-name]`).first()
     ))
     checkNames(configured)
 
@@ -90,8 +105,8 @@ for (const width of [390, 1440]) {
     }
 
     await page.goto(`/board/view${hash}`)
-    const cards = await Promise.all(stops.map(({ id }) =>
-      paintedName(page.locator(`[data-bus-stop-card="${id}"]`).getByRole("heading").first())
+    const cards = await settledNames(stops.map(({ id }) =>
+      page.locator(`[data-bus-stop-card="${id}"]`).getByRole("heading").first()
     ))
     checkNames(cards)
   })
