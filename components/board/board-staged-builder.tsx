@@ -140,6 +140,7 @@ import {
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
 import type { ExplorerTubeRailPoint } from "@/lib/tfl/explorer/common"
 import { cn } from "@/lib/utils"
+import { useDeploySkewGuard } from "@/hooks/use-deploy-skew-guard"
 import {
   boardStationIds,
   draftWithStationPlaced,
@@ -285,6 +286,7 @@ export const BoardStagedBuilder = ({
   analyticsContext = defaultAnalyticsContext("room"),
 }: BoardStagedBuilderProps) => {
   const track = useLandingTrack(analyticsContext)
+  useDeploySkewGuard()
   const [draft, setDraft] = useState<BoardSetupDraft>(createBoardSetupDraft)
   const [ready, setReady] = useState(false)
   const [locateBusy, setLocateBusy] = useState(false)

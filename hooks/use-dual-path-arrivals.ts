@@ -10,22 +10,29 @@ import {
 } from "@/lib/tfl/dual-path-arrivals"
 import { mergeArrivalsByTime } from "@/lib/tfl/board-bus-stops"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
-import { getBoardStopArrivalsAction } from "@/lib/tfl/board-live-action"
+import type { BoardLiveResult } from "@/lib/tfl/board-api"
+import { getBoardApi } from "@/lib/tfl/board-api-client"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
 import { withTidyTowards } from "@/lib/tfl/display-name"
 import { translateTflClientError } from "@/lib/tfl/tfl-error-translation"
 import {
   getLineArrivalsAction,
   getStopArrivalsAction,
+  type GetLineArrivalsResult,
 } from "@/lib/tfl/live-arrivals-action"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
+import { noteBoardAnswer, noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { expectRows } from "@/lib/tfl/deploy-skew"
+
+const getBoardStopArrivals = (stopId: string) =>
+  getBoardApi<BoardLiveResult<RealtimePrediction[]>>("arrivals", { stop: stopId })
 
 /** Each stop from its own cache entry; one stop failing does not blank the rest. */
 const getBoardStopsArrivals = async (stopIds: readonly string[]) => {
-  const results = await Promise.all(
-    stopIds.map((id) => getBoardStopArrivalsAction(id))
+  const results = await Promise.all(stopIds.map(getBoardStopArrivals))
+  const read = results.flatMap((result) =>
+    result.ok ? [expectRows(result.data)] : []
   )
-  const read = results.flatMap((result) => (result.ok ? [result.data] : []))
   const failed = results.find((result) => !result.ok)
   if (read.length === 0 && failed) return failed
   return { ok: true as const, data: mergeArrivalsByTime(read) }
@@ -202,6 +209,7 @@ export const useDualPathArrivals = ({
 
     const applySuccess = (raw: RealtimePrediction[]) => {
       if (cancelled) return
+      noteBoardAnswer()
       // TfL's "Baker Street Or Great Portland Street" reads "or" on every row.
       const arrivals = withTidyTowards(raw)
       setPollError(null)
@@ -214,6 +222,7 @@ export const useDualPathArrivals = ({
 
     const applyRateLimit = () => {
       if (cancelled) return
+      noteBoardAnswer()
       setRateLimited(true)
       setPollError(BOARD_RATE_LIMIT_INLINE)
       setData([])
@@ -261,9 +270,10 @@ export const useDualPathArrivals = ({
           siteScope === "board" && siteEachStop && idsForThisPoll.length > 1
             ? await getBoardStopsArrivals(idsForThisPoll)
             : siteScope === "board"
-              ? await getBoardStopArrivalsAction(stopForThisPoll)
+              ? await getBoardStopArrivals(stopForThisPoll)
               : await getStopArrivalsAction(stopForThisPoll)
         if (cancelled || paused) return
+        noteBoardAnswer()
         if (!result.ok) {
           if ("kind" in result && result.kind === "rate-limited") {
             applyRateLimit()
@@ -272,7 +282,7 @@ export const useDualPathArrivals = ({
           }
         } else if (
           !arrivalsBelongToStops(
-            "arrivals" in result ? result.arrivals : result.data,
+            expectRows("arrivals" in result ? result.arrivals : result.data),
             idsForThisPoll
           )
         ) {
@@ -282,13 +292,19 @@ export const useDualPathArrivals = ({
         } else {
           const rows = "arrivals" in result ? result.arrivals : result.data
           const tagged = await tagStopArrivals(rows, async () => {
-            const lineResult = await getLineArrivalsAction(lineIdsForThisPoll)
+            const lineResult =
+              siteScope === "board"
+                ? await getBoardApi<GetLineArrivalsResult>("line-arrivals", {
+                    lines: lineIdsForThisPoll.join(","),
+                  })
+                : await getLineArrivalsAction(lineIdsForThisPoll)
             return lineResult.ok ? lineResult.arrivals : null
           })
           if (cancelled || paused) return
           applySuccess(tagged)
         }
-      } catch {
+      } catch (caught) {
+        noteDeploySkew(caught)
         applyFailure("Failed to load arrivals.")
       }
       if (!cancelled && !paused) scheduleSitePoll()
@@ -340,6 +356,7 @@ export const useDualPathArrivals = ({
         )
       } catch (caught) {
         if (cancelled) return
+        noteDeploySkew(caught)
         const appKeyForRedact = resolveUserKey() ?? ""
         const translated = translateTflClientError(caught, [appKeyForRedact])
         if (translated.kind === "rate-limited") {

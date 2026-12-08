@@ -111,6 +111,11 @@ import { useUserTflCredentials } from "@/components/user-tfl-credentials-provide
 import { useBoardFullscreen } from "@/hooks/use-board-fullscreen"
 import { useBoardHomeScreen } from "@/hooks/use-board-home-screen"
 import { useBoardWakeLock } from "@/hooks/use-board-wake-lock"
+import {
+  DEPLOY_SKEW_TOASTER_ID,
+  useDeploySkewGuard,
+} from "@/hooks/use-deploy-skew-guard"
+import { Toaster } from "@/components/ui/sonner"
 import { useBusLayout } from "@/components/board/use-bus-layout"
 import { boardGlanceGutterCss } from "@/lib/tfl/board-layout"
 import { OXFORD_CIRCUS_ARRIVALS } from "@/lib/tfl/fixtures/arrivals-boards"
@@ -412,6 +417,9 @@ const applyStopName = (
   return { ...dropUnknownStations(parsed, stationNames), stopName }
 }
 
+/** Clear of a TV's overscan and a phone's home bar. */
+const TOAST_OFFSET = { bottom: "calc(env(safe-area-inset-bottom, 0px) + 2rem)" }
+
 export const BoardDisplay = ({
   stationLines,
   stationNames,
@@ -420,6 +428,7 @@ export const BoardDisplay = ({
   previewConfig,
 }: BoardDisplayProps) => {
   const isPreview = previewConfig !== undefined
+  useDeploySkewGuard(!isPreview)
   const { config: hashConfig, ready } = useBoardConfigFromHash(
     stationNames,
     hubStationIds,
@@ -1562,6 +1571,14 @@ export const BoardDisplay = ({
 
   return (
     <div ref={boardRootRef} className={shellClass} style={boardShellStyle}>
+      {isPreview ? null : (
+        <Toaster
+          id={DEPLOY_SKEW_TOASTER_ID}
+          containerAriaLabel="Board notifications"
+          offset={TOAST_OFFSET}
+          mobileOffset={TOAST_OFFSET}
+        />
+      )}
       {isPreview ? null : <h1 className="sr-only">Live board</h1>}
       {topCardParts ? (
         <BoardSharedStrip

@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { useUserTflCredentials } from "@/components/user-tfl-credentials-provider"
 import { getBikePointsAction } from "@/lib/tfl/board-bike-points-action"
-import { getBoardBikePointsAction } from "@/lib/tfl/board-live-action"
+import type { BoardLiveResult } from "@/lib/tfl/board-api"
+import { getBoardApi } from "@/lib/tfl/board-api-client"
+import { noteBoardAnswer, noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
+import { expectRows } from "@/lib/tfl/deploy-skew"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
 import { formatBikePointId } from "@/lib/tfl/board-panels"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
@@ -105,6 +108,7 @@ export const useDualPathBikePoints = ({
             ids.map((id) => client.bikePoint.getById(id))
           )
           if (cancelled || paused) return
+          noteBoardAnswer()
           setRateLimited(false)
           setData(docks)
           setFetchError(null)
@@ -113,12 +117,15 @@ export const useDualPathBikePoints = ({
         } else {
           const result =
             siteScope === "board"
-              ? await getBoardBikePointsAction(ids)
+              ? await getBoardApi<BoardLiveResult<CycleHireDock[]>>("docks", {
+                  ids: ids.join(","),
+                })
               : await getBikePointsAction(ids)
           if (cancelled || paused) return
+          noteBoardAnswer()
           if (result.ok) {
             setRateLimited(false)
-            setData("docks" in result ? result.docks : result.data)
+            setData(expectRows("docks" in result ? result.docks : result.data))
             setFetchError(null)
             setFetchedAt(Date.now())
           } else if ("kind" in result && result.kind === "rate-limited") {
@@ -136,6 +143,7 @@ export const useDualPathBikePoints = ({
         }
       } catch (err) {
         if (cancelled) return
+        noteDeploySkew(err)
         const translated = translateTflClientError(err)
         if (translated.kind === "rate-limited") {
           setRateLimited(true)

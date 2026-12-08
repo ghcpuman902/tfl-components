@@ -1,5 +1,3 @@
-"use server"
-
 import type { RealtimePrediction } from "tfl-ts"
 import { isBoardBikePointId, isBoardStopId, BOARD_LIVE_DOCK_LIMIT } from "@/lib/tfl/board-live-ids"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
@@ -7,12 +5,7 @@ import { formatBikePointId } from "@/lib/tfl/board-panels"
 import { getCachedStopArrivalsState } from "@/lib/tfl/cached-stop-arrivals"
 import { getCachedBikePointsState } from "@/lib/tfl/cycle-hire-data"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
-
-export type BoardLiveFailureKind = "rate-limited" | "rejected" | "failed"
-
-export type BoardLiveResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; kind: BoardLiveFailureKind; error: string }
+import type { BoardLiveResult } from "@/lib/tfl/board-api"
 
 const rateLimited = <T>(): BoardLiveResult<T> => ({
   ok: false,
@@ -27,10 +20,10 @@ const unavailable = <T>(): BoardLiveResult<T> => ({
 })
 
 /**
- * Hosted Board arrivals. Uses the project key inside the shared cache.
- * Callers never supply a credential.
+ * Hosted Board arrivals for `/api/board/v1`. Uses the project key inside the
+ * shared cache. Callers never supply a credential.
  */
-export async function getBoardStopArrivalsAction(
+export async function getBoardStopArrivals(
   stopPointId: string
 ): Promise<BoardLiveResult<RealtimePrediction[]>> {
   const trimmed = stopPointId.trim()
@@ -51,7 +44,7 @@ export async function getBoardStopArrivalsAction(
  * Hosted Board cycle docks. Same project-key cache as other site fetches,
  * without the docs-demo dock allowlist.
  */
-export async function getBoardBikePointsAction(
+export async function getBoardBikePoints(
   bikePointIds: readonly string[]
 ): Promise<BoardLiveResult<CycleHireDock[]>> {
   const allowed = [
