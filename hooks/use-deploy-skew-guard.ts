@@ -218,17 +218,16 @@ const watchData = async () => {
   markStale(true)
 }
 
-/** Call when a live source answered (data, quota or an upstream error): the board is not dead. */
+/** Call when a live source answered (data, quota or an upstream error). Board pages only: inert until useDeploySkewGuard runs. */
 export const noteBoardAnswer = () => {
-  install()
+  if (!guard.installed) return
   guard.lastAnswerAt = Date.now()
   guard.watchdog ??= setInterval(watchData, 5_000)
 }
 
-/** Call from a `catch`: true when the error proves this tab is on an older deploy. */
+/** Call from a `catch`: true when the error proves this Board tab is on an older deploy. */
 export const noteDeploySkew = (error: unknown): boolean => {
-  if (!isDeploySkewError(error)) return false
-  install()
+  if (!guard.installed || !isDeploySkewError(error)) return false
   markStale()
   return true
 }

@@ -3,7 +3,6 @@
 import Link from "next/link"
 import { useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { noteDeploySkew } from "@/hooks/use-deploy-skew-guard"
 
 type ErrorPageProps = {
   error: Error & { digest?: string }
@@ -12,7 +11,7 @@ type ErrorPageProps = {
 
 export default function ErrorPage({ error, reset }: ErrorPageProps) {
   useEffect(() => {
-    if (!noteDeploySkew(error)) console.error(error)
+    console.error(error)
   }, [error])
 
   return (

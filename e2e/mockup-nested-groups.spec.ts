@@ -21,9 +21,12 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole("list", { name: `${second} ${kind}` }).locator("li[data-search-id]")).toHaveCount(3)
       await page.getByRole("button", { name: `${line} at ${first} options` }).click()
       await page.getByRole("menuitem", { name: "Move down" }).click()
+      // A closing menu stays mounted for its exit animation; wait until it is gone.
+      await expect(page.getByRole("menu")).toHaveCount(0)
       await expect(list.locator("li").first()).toHaveAttribute("data-search-id", next)
       await page.getByRole("button", { name: `${second} options`, exact: true }).click()
       await page.getByRole("menuitem", { name: "Move to top" }).click()
+      await expect(page.getByRole("menu")).toHaveCount(0)
       const groups = page.getByRole("list", { name: `${mode} groups, in board order` })
       await expect(groups.locator(":scope > li").first()).toContainText(second)
       await page.getByRole("button", { name: `Take ${line} at ${first} out` }).click()
