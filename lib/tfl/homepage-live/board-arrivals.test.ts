@@ -116,6 +116,22 @@ describe("bus rows as Board predictions", () => {
     assert.ok(html.includes("Bow Church"))
     assert.ok(html.includes("Oxford Circus"))
   })
+
+  it("reads TfL's joining ' Or ' in towards as 'or' on a row", () => {
+    const towards = "Baker Street Or Great Portand Street"
+    const [p] = busArrivalsFromRows({
+      rows: [{ route: "18", destination: "Euston", etaSec: 60, vehicleId: "C", towards }],
+      stopId: "490000173RC",
+      at: AT,
+    })
+    assert.equal(p?.towards, "Baker Street or Great Portand Street")
+
+    const html = renderToStaticMarkup(
+      createElement(BusArrivalsBoard, { data: [p as RealtimePrediction], stopName: "Paddington", groupBy: "route" })
+    )
+    assert.ok(html.includes("Baker Street or Great Portand Street"))
+    assert.ok(!html.includes(" Or "))
+  })
 })
 
 describe("King's Cross from the recorded network poll, on the live RailArrivalsBoard", () => {

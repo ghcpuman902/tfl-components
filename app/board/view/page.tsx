@@ -4,6 +4,8 @@ import { Suspense } from "react"
 import { BoardDisplay } from "@/components/board/board-display"
 import { getBoardArrivalsStopIdsIndex } from "@/lib/tfl/board-arrivals-stop-ids"
 import { getBoardStationLinesIndex } from "@/lib/tfl/board-station-lines"
+import { getExplorerTubeRailPoints } from "@/lib/tfl/explorer/points-tube-rail"
+import { buildHubStationIds } from "@/lib/tfl/homepage-live/hub-stations"
 import {
   getBoardStationNamesIndex,
   lookupBoardStationName,
@@ -64,6 +66,7 @@ export default function BoardViewPage() {
         stationLines={stationLines}
         stationNames={stationNames}
         arrivalsStopIds={arrivalsStopIds}
+        hubStationIds={buildHubStationIds(getExplorerTubeRailPoints())}
       />
       <DynamicMarker />
     </>

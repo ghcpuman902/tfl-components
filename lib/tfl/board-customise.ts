@@ -12,7 +12,6 @@ import type {
   BoardPanelColumn,
   BoardSetupDraft,
 } from "@/lib/tfl/board-setup-state"
-import { statusLineOrderFromDraft } from "@/lib/tfl/board-setup-state"
 import type { BoardConfig } from "@/lib/tfl/board-url-state"
 
 /** Rows in the Customise list, before the user moves anything. */
@@ -469,19 +468,6 @@ export const layoutSections = (layout: BoardCustomiseLayout) => ({
 
 /* ---------- status priority (Q3, Q4, Q5) ---------- */
 
-export const statusPriority = (draft: BoardSetupDraft): readonly string[] =>
-  statusLineOrderFromDraft(draft)
-
-/** The user edited the order: keep it, and remember the station it was made under. */
-export const withStatusOrder = (
-  draft: BoardSetupDraft,
-  order: readonly string[]
-): BoardSetupDraft => ({
-  ...draft,
-  statusOrder: [...new Set(order)],
-  statusOrderStopId: draft.stopId,
-})
-
 export const placeLine = (
   list: readonly string[],
   lineId: string,
@@ -503,37 +489,7 @@ export const addLine = (list: readonly string[], lineId: string) => [
   lineId,
 ]
 
-/** Q4: the order is the user's and the station changed since it was made. */
-export const statusStationPending = (draft: BoardSetupDraft): boolean =>
-  draft.statusOrder !== null && draft.statusOrderStopId !== draft.stopId
-
-export type StatusOrderUndo = Pick<
-  BoardSetupDraft,
-  "statusOrder" | "statusOrderStopId"
->
-
-/** "Use the lines at X": follow the station again, keeping what Undo needs. */
-export const followStationStatusLines = (
-  draft: BoardSetupDraft
-): { draft: BoardSetupDraft; undo: StatusOrderUndo } => ({
-  draft: { ...draft, statusOrder: null, statusOrderStopId: null },
-  undo: {
-    statusOrder: draft.statusOrder,
-    statusOrderStopId: draft.statusOrderStopId,
-  },
-})
-
-export const undoStationStatusLines = (
-  draft: BoardSetupDraft,
-  undo: StatusOrderUndo
-): BoardSetupDraft => ({ ...draft, ...undo })
-
-/**
- * A station pick. The default panel replaces the status order (today's
- * behaviour); the variants keep the user's order (Q4) and offer "Use the lines
- * at X". Either way the nearby ids are cleared for a fresh lookup, except
- * bus stops and docks the user chose, which stay.
- */
+/** A station pick preserves status lists and user-selected stops and docks. */
 export const draftForStationPick = (
   current: BoardSetupDraft,
   pick: {
@@ -541,7 +497,6 @@ export const draftForStationPick = (
     stopName: string | null
     lineIds: readonly string[]
     extraStatusLineIds: readonly string[]
-    keepStatusOrder: boolean
   }
 ): BoardSetupDraft => ({
   ...current,
@@ -554,8 +509,6 @@ export const draftForStationPick = (
   busStopId: current.busStopsCustom ? current.busStopId : null,
   riverStopId: null,
   cycleDockIds: current.cycleDocksCustom ? current.cycleDockIds : [],
-  statusOrder: pick.keepStatusOrder ? current.statusOrder : null,
-  statusOrderStopId: pick.keepStatusOrder ? current.statusOrderStopId : null,
 })
 
 /**

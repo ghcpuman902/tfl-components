@@ -187,3 +187,6 @@ export const STATUS_SEVERITY_SHORT: Readonly<
 /** The short form of a status label, or `undefined` when it has none. */
 export const statusSeverityShort = (label: string) =>
   STATUS_SEVERITY_SHORT[label.trim()]
+
+export const goodServiceCountLabel = (count: number): string =>
+  `${count} ${count === 1 ? "line" : "lines"}`

@@ -9,17 +9,13 @@ import {
   MinusIcon,
   PlusIcon,
 } from "lucide-react"
-import { LINE_ORDER } from "tfl-ts"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DOMAIN_TAB_LIST_CLASS, DOMAIN_TILE_TRIGGER_CLASS } from "@/components/ui/folder-tabs"
 import { BoardModeRoundel } from "@/components/board/board-mode-roundel"
 import type { CustomiseController } from "@/components/board/customise/types"
-import {
-  ARRIVALS_RHYTHM_VARS,
-  ARRIVALS_TILE_CLASS,
-} from "@/components/tfl/arrivals/arrivals-board-view"
-import { TfLRoundel } from "@/components/tfl/brand/tfl-roundel"
-import { StationNameTitle } from "@/components/tfl/station-name"
 import {
   CUSTOMISE_PANEL_LABEL,
   canHidePanel,
@@ -80,8 +76,8 @@ export const panelSummary = (
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
     ).map(lineName),
-    firstStatusLineName: api.statusLines[0]
-      ? lineName(api.statusLines[0])
+    firstStatusLineName: statusOnBoard(api)[0]
+      ? lineName(statusOnBoard(api)[0])
       : null,
     hiddenRow: options.hiddenRow,
   })
@@ -132,7 +128,10 @@ export const PanelMenu = ({ api, kind, takeOff = false, move }: {
   const itemClass = "min-h-11 cursor-pointer data-highlighted:bg-accent"
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={`${label} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger render={<DropdownMenuTrigger aria-label={`${label} options`} className={ICON_BUTTON} />}><EllipsisIcon className="size-5" aria-hidden /></TooltipTrigger>
+        <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">{label} options</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" aria-label={`${label} options`} className="w-64">
         {move ? <MoveItems {...move} /> : null}
         <DropdownMenuItem className={itemClass} onClick={() => api.toggleSolo(kind)}>{solo ? "Show everything again" : "Only show this"}</DropdownMenuItem>
@@ -266,14 +265,9 @@ export const PanelTargetNote = ({
   )
 }
 
-/** Lines the status part reports, in board order: yours, then the rest unless left out. */
+/** Lines the active status tab puts on the board. */
 export const statusOnBoard = (api: CustomiseController): readonly string[] =>
-  api.statusOnlyThese
-    ? api.statusLines
-    : [
-        ...api.statusLines,
-        ...LINE_ORDER.filter((id) => !api.statusLines.includes(id)),
-      ]
+  api.statusTab === "stations" ? api.myStationsLines : api.allLines
 
 /** One tiny round dot per line in its colour, two rows (the only round shape). */
 export const StatusDots = ({ lines }: { lines: readonly string[] }) => (
@@ -295,33 +289,36 @@ export const StatusDots = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const BOARD_TITLE =
-  "tfl-title [font-synthesis:none] [font-weight:var(--tfl-title-weight,400)] [letter-spacing:var(--tfl-title-tracking,0)]"
+/**
+ * Explore's domain tabs, one line high: 43 px tabs plus the strip's 1 px
+ * border keep the old 44 px switch height, so the list below never moves.
+ * A clear ::before covers the tab's own border and reaches over the
+ * strip's, so each tab still takes a 44 px tap.
+ */
+const STATUS_TAB = cn(
+  DOMAIN_TILE_TRIGGER_CLASS,
+  "h-[43px] min-h-[43px] flex-row items-center justify-center py-0 text-sm whitespace-nowrap sm:min-h-[43px] sm:flex-row sm:justify-center sm:py-0 sm:text-sm",
+  "before:absolute before:-inset-x-px before:-top-px before:-bottom-0.5 before:content-['']"
+)
 
-/** The Board's own station header: roundel and fitted name. */
-export const BoardStationHeader = ({ name }: { name: string }) => (
-  <div
-    style={ARRIVALS_RHYTHM_VARS}
-    className="@container/arrivals w-full min-w-0"
-  >
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-x-3 text-3xl",
-        ARRIVALS_TILE_CLASS
-      )}
-    >
-      <TfLRoundel
-        variant="underground"
-        className="size-[var(--arrivals-row)] shrink-0"
-        aria-hidden
-      />
-      <p
-        className={cn(
-          "flex h-full min-w-0 flex-1 items-center text-3xl",
-          BOARD_TITLE
-        )}
-      >
-        <StationNameTitle name={name} />
+export const StatusModeSwitch = ({ api }: { api: CustomiseController }) => (
+  <div className="space-y-1" data-status-mode>
+    <div className="[--explorer-radius:calc(var(--radius)*1.8)] in-data-[slot=drawer-popup]:[--background:var(--popover)]">
+      <Tabs value={api.statusTab} onValueChange={(value) => {
+        if (value === "stations" || value === "all") api.setStatusTab(value)
+      }}>
+        <TabsList aria-label="Line status mode" className={cn(DOMAIN_TAB_LIST_CLASS, "grid-cols-2")}>
+          <TabsTrigger value="stations" className={STATUS_TAB}>My stations</TabsTrigger>
+          <TabsTrigger value="all" className={STATUS_TAB}>All lines</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    </div>
+    <div data-status-follow className="grid">
+      <p className={cn("text-sm text-muted-foreground [grid-area:1/1]", api.statusTab !== "stations" && "invisible")} inert={api.statusTab !== "stations"}>
+        {api.statusStationLines.length ? "Your stations' lines, plus any you add." : "No stations on the board, so every line shows."}
+      </p>
+      <p className={cn("text-sm text-muted-foreground [grid-area:1/1]", api.statusTab !== "all" && "invisible")} inert={api.statusTab !== "all"}>
+        Every line, in your order. Saved in this browser.
       </p>
     </div>
   </div>

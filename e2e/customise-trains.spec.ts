@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
+import { revealEditor } from "./support/customise"
 
 const scrollers = (page: Page, selector: string) =>
   page.evaluate((sel) => {
@@ -16,12 +17,7 @@ const scrollers = (page: Page, selector: string) =>
 const openTrains = async (page: Page, url = "/board") => {
   await page.goto(url)
   const editor = page.getByRole("button", { name: /^(Edit )?Trains$/ }).first()
-  await expect(async () => {
-    if (!(await editor.isVisible())) {
-      await page.getByRole("button", { name: "Customise", exact: true }).click()
-    }
-    await expect(editor).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
+  await revealEditor(page, editor)
   await editor.click()
 }
 

@@ -78,6 +78,7 @@ export const EditorSearch = ({
   placeholder,
   chosenIds,
   onSelect = () => undefined,
+  onSelectRange,
   onSelectDock,
   restingValue,
   onLocate,
@@ -91,6 +92,7 @@ export const EditorSearch = ({
   placeholder: string
   chosenIds?: readonly string[]
   onSelect?: (hit: PlaceHit) => void
+  onSelectRange?: (hits: PlaceHit[]) => void
   onSelectDock?: (dock: ExplorerPoint) => void
   restingValue?: string
   onLocate?: (at: { lat: number; lon: number }) => void
@@ -115,6 +117,7 @@ export const EditorSearch = ({
     placeholder={placeholder}
     chosenIds={chosenIds}
     onSelect={onSelect}
+    onSelectRange={onSelectRange}
     onSelectDock={onSelectDock}
     restingValue={restingValue}
     onLocate={onLocate}
@@ -382,7 +385,7 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
         </p>
       ) : (
         <p data-cycle-empty className="text-sm text-pretty text-muted-foreground">
-          No dock yet. Search above, or use the + beside a dock, to add one.
+          No docks yet. Search, or tap a dock on the map to add it.
         </p>
       )}
       {panelShown(api.layout, "cycle") ? (
@@ -454,6 +457,7 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
     <span className={cn("flex min-w-0 flex-1", card ? "pb-1" : "min-h-14 py-2")}>
       <SearchRowBody
         name={tidyDisplayName(pier?.name ?? "")}
+        searchId={pier?.id}
         detail={pier ? riverPierDirection(pier.id) : undefined}
         marks={pier ? <SearchResultRoutes routes={filterRiverBusLineIds(pier.lineIds)} /> : null}
       />

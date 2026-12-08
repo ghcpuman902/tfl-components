@@ -1,5 +1,7 @@
 "use client"
 
+import { railRoundelPreset } from "@/lib/tfl/roundel-presets"
+
 import {
   useCallback,
   useEffect,
@@ -13,7 +15,10 @@ import {
 } from "react"
 import dynamic from "next/dynamic"
 import { normalizeLineId } from "tfl-ts"
-import { busStopDisplayName } from "@/lib/tfl/display-name"
+import { busSkeletonGroupCount, readStoredBusStop, writeLiveBusGroupCount } from "@/lib/tfl/board-bus-stop-storage"
+import { readStoredRiverPierName, writeStoredRiverPierNames } from "@/lib/tfl/board-river-pier-storage"
+import { prepareBusArrivals } from "@/lib/tfl/arrivals-prepare"
+import { busStopDisplayName, tidyTowards } from "@/lib/tfl/display-name"
 import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { useRiverMapPiers } from "@/components/board/customise/use-editor-map-points"
 import { ARRIVALS_RHYTHM_VARS } from "@/components/tfl/arrivals/arrivals-board-view"
@@ -86,6 +91,7 @@ import {
   lookupSharedTrackLineIds,
   type BoardStationLinesIndex,
 } from "@/lib/tfl/board-station-lines"
+import { boardStatusDetailLineIds, boardStatusLineOrder } from "@/lib/tfl/board-status-order"
 import {
   lookupBoardStationName,
   resolveBoardStopNameOverride,
@@ -144,9 +150,14 @@ import {
   normalizeBoardHash,
   parseBoardConfig,
   dropUnknownStations,
+  resolveHubStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { withTidyNames } from "@/lib/tfl/display-name"
+
+const subscribeStorageReady = () => () => {}
+const storageReadyClient = () => true
+const storageReadyServer = () => false
 
 const readBoardPanelHeights = (): BoardPanelHeights => {
   try {
@@ -289,8 +300,11 @@ const getEmbedded = () =>
   new URLSearchParams(window.location.search).get("embed") === "1"
 const getServerEmbedded = () => false
 
+const NO_HUBS: Readonly<Record<string, string>> = {}
+
 const useBoardConfigFromHash = (
   stationNames: BoardStationNamesIndex,
+  hubStationIds: Readonly<Record<string, string>>,
   enabled: boolean
 ): { config: BoardConfig; ready: boolean } => {
   const hash = useSyncExternalStore(
@@ -305,11 +319,14 @@ const useBoardConfigFromHash = (
   )
 
   const config = useMemo((): BoardConfig => {
-    const parsed = dropUnknownStations(parseBoardConfig(hash), stationNames)
+    const parsed = dropUnknownStations(
+      resolveHubStations(parseBoardConfig(hash), hubStationIds),
+      stationNames
+    )
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
     return { ...parsed, stopName }
-  }, [hash, stationNames])
+  }, [hash, hubStationIds, stationNames])
 
   useEffect(() => {
     if (!enabled || window.parent === window) return
@@ -333,11 +350,25 @@ const useBoardConfigFromHash = (
     // Hydration uses getServerBoardHash (""). Always rewrite from the live
     // fragment — using the render snapshot would strip #stop=…&key=….
     const liveHash = window.location.hash
-    const parsed = parseBoardConfig(liveHash)
+    const raw = parseBoardConfig(liveHash)
+    // A hub id (`HUBKGX`) never stays in the address bar or a Share link:
+    // write the station it resolves to instead.
+    const parsed = resolveHubStations(raw, hubStationIds)
     const autoName = lookupBoardStationName(stationNames, parsed.stop)
     const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
-    replaceHashIfNeeded(normalizeBoardHash(liveHash, { stopName }))
-  }, [enabled, hash, stationNames])
+    const override: Partial<BoardConfig> =
+      parsed === raw
+        ? { stopName }
+        : {
+            stopName,
+            stop: parsed.stop,
+            arrivals: {
+              ...parsed.arrivals,
+              moreStops: parsed.arrivals.moreStops,
+            },
+          }
+    replaceHashIfNeeded(normalizeBoardHash(liveHash, override))
+  }, [enabled, hash, hubStationIds, stationNames])
 
   return { config, ready }
 }
@@ -359,6 +390,11 @@ type BoardDisplayProps = {
   /** Server-built stop → hub sibling ids to poll for arrivals. */
   arrivalsStopIds: BoardArrivalsStopIdsIndex
   /**
+   * Server-built hub id → station id, so a link naming a hub (`HUBKGX`)
+   * shows and writes the station instead.
+   */
+  hubStationIds?: Readonly<Record<string, string>>
+  /**
    * Inline preview (landing iPad). Ignores the page hash, fills the parent
    * box, and uses site demo data. Must not lock `document` scroll.
    */
@@ -366,9 +402,11 @@ type BoardDisplayProps = {
 }
 
 const applyStopName = (
-  parsed: BoardConfig,
-  stationNames: BoardStationNamesIndex
+  config: BoardConfig,
+  stationNames: BoardStationNamesIndex,
+  hubStationIds: Readonly<Record<string, string>>
 ): BoardConfig => {
+  const parsed = resolveHubStations(config, hubStationIds)
   const autoName = lookupBoardStationName(stationNames, parsed.stop)
   const stopName = resolveBoardStopNameOverride(parsed.stopName, autoName)
   return { ...dropUnknownStations(parsed, stationNames), stopName }
@@ -378,11 +416,13 @@ export const BoardDisplay = ({
   stationLines,
   stationNames,
   arrivalsStopIds,
+  hubStationIds = NO_HUBS,
   previewConfig,
 }: BoardDisplayProps) => {
   const isPreview = previewConfig !== undefined
   const { config: hashConfig, ready } = useBoardConfigFromHash(
     stationNames,
+    hubStationIds,
     !isPreview
   )
   const { hydrated, getAppKey, save } = useUserTflCredentials()
@@ -413,9 +453,13 @@ export const BoardDisplay = ({
   const installedConfig = useMemo(
     () =>
       installedHash
-        ? applyStopName(parseBoardConfig(installedHash), stationNames)
+        ? applyStopName(
+            parseBoardConfig(installedHash),
+            stationNames,
+            hubStationIds
+          )
         : null,
-    [installedHash, stationNames]
+    [hubStationIds, installedHash, stationNames]
   )
 
   const usableInstalled =
@@ -430,7 +474,9 @@ export const BoardDisplay = ({
     !isUsableBoardConfig(hashConfig)
 
   const config = useMemo(() => {
-    if (previewConfig) return applyStopName(previewConfig, stationNames)
+    if (previewConfig) {
+      return applyStopName(previewConfig, stationNames, hubStationIds)
+    }
     if (isUsableBoardConfig(hashConfig)) return hashConfig
     if (usableInstalled) {
       return {
@@ -440,7 +486,14 @@ export const BoardDisplay = ({
     }
     if (fromHomeScreen) return hashConfig
     return withDemoBoardFallback(hashConfig)
-  }, [fromHomeScreen, hashConfig, previewConfig, stationNames, usableInstalled])
+  }, [
+    fromHomeScreen,
+    hashConfig,
+    hubStationIds,
+    previewConfig,
+    stationNames,
+    usableInstalled,
+  ])
 
   const surfaceReady = ready && hydrated
   const visitorKey = boardFetchKey(config.key, hydrated ? getAppKey() : null)
@@ -553,6 +606,7 @@ export const BoardDisplay = ({
   const busStopId = busStopIds[0] ?? ""
   // The stop's own name and routes, for a header and a note when nothing is due.
   const { stops: busStopInfo } = useBusStops(busStopIds)
+  const storageReady = useSyncExternalStore(subscribeStorageReady, storageReadyClient, storageReadyServer)
   // `r.stop`: one pier or several; each pier is its own board, in the chosen order.
   const riverStopIdsAsked = useMemo(
     () => riverPierIds(config.river.stop),
@@ -571,6 +625,12 @@ export const BoardDisplay = ({
         : riverStopIdsAsked,
     [riverStopIdsAsked, riverCatalogue]
   )
+  useEffect(() => {
+    writeStoredRiverPierNames(
+      riverCatalogue.filter((pier) => riverStopIdsAsked.includes(pier.id))
+    )
+  }, [riverCatalogue, riverStopIdsAsked])
+  // Live catalogue name first; the stored one only when the catalogue is not to hand.
   const riverPierName = (id: string) =>
     riverCatalogue.find((pier) => pier.id === id)?.name
   const riverStopId = riverStopIds[0] ?? ""
@@ -798,11 +858,9 @@ export const BoardDisplay = ({
   )
   const statusProps = useMemo(
     () =>
-      resolveStatusProps(
-        config,
-        servingLines?.map((line) => line.lineId)
-      ),
-    [config, servingLines]
+      ({ ...resolveStatusProps(config, servingLines?.map((line) => line.lineId)),
+        detailLineIds: boardStatusDetailLineIds(config, stationLines, servingLines?.map((line) => line.lineId)) }),
+    [config, stationLines, servingLines]
   )
   // Square wall displays page overflow instead of scrolling or swiping.
   const panelBehaviour = isGlance ? "unattended" : config.behaviour
@@ -995,16 +1053,29 @@ export const BoardDisplay = ({
     [busArrivals.data, busStopIds, config.bus.stopRoutes]
   )
 
+  useEffect(() => {
+    if (!boardReady || !showBus || busArrivals.loading || busError || !busArrivals.fetchedAt) return
+    for (const { id, rows } of busCards) {
+      const count = prepareBusArrivals({ data: rows, groupBy: "route", groupSortBy: "source", now: busArrivals.fetchedAt }).groups.length
+      writeLiveBusGroupCount(id, count, true)
+    }
+  }, [boardReady, showBus, busArrivals.loading, busArrivals.fetchedAt, busError, busCards, busStopInfo])
+
+  // The shared URL determines the order on every display.
+  const statusLineOrder = useMemo(
+    () => boardStatusLineOrder(config, stationLines),
+    [config, stationLines]
+  )
+
   const statusData = useMemo(() => {
-    const lines = config.status.lines
-    if (!lines?.length || config.status.overview !== "selection") {
+    if (!statusLineOrder.length || config.status.overview !== "selection") {
       return status.data
     }
-    const keep = new Set(lines.map((id) => normalizeLineId(id)))
+    const keep = new Set(statusLineOrder.map((id) => normalizeLineId(id)))
     return status.data.filter((line) =>
       keep.has(normalizeLineId(line.id ?? ""))
     )
-  }, [status.data, config.status.lines, config.status.overview])
+  }, [status.data, statusLineOrder, config.status.overview])
 
   const twoColumns = !isGlance && slots.p1.length > 0 && slots.p2.length > 0
 
@@ -1095,6 +1166,7 @@ export const BoardDisplay = ({
       if (isGlance) {
         return (
           <BoardGlanceArrivals
+            roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
             stopName={stopName}
             stopPointId={stopId || undefined}
             headingLevel={2}
@@ -1119,6 +1191,7 @@ export const BoardDisplay = ({
       }
       const first = (
         <RailArrivalsBoard
+          roundel={railRoundelPreset((servingLines ?? []).map((line) => line.modeName))}
           stopName={stopName}
           stopPointId={stopId || undefined}
           headingLevel={2}
@@ -1176,7 +1249,10 @@ export const BoardDisplay = ({
         <div className="space-y-4">
           {busCards.map(({ id, rows }) => {
             const info = busStopInfo.find((stop) => stop?.id === id)
-            const name = busStopDisplayName((info && !info.unknown ? info.name : undefined) || id)
+            const stored = storageReady ? readStoredBusStop(id) : undefined
+            const name = info && !info.unknown && info.name !== id
+              ? busStopDisplayName(info.name)
+              : info?.unknown ? "Stop unavailable" : stored ? busStopDisplayName(stored.name) : busArrivals.loading ? undefined : "Loading stop"
             const nightRoutes = info?.routes ?? []
             const nightOnly = rows.length === 0 && !busArrivals.loading &&
               nightRoutes.length > 0 && nightRoutes.every((route) => /^n\d/i.test(route))
@@ -1185,7 +1261,9 @@ export const BoardDisplay = ({
                 <BusArrivalsBoard
                   stopName={name}
                   stopPointId={id}
-                  stopLetter={info?.letter}
+                  stopLetter={info?.unknown ? undefined : info?.letter ?? stored?.letter}
+                  groupCount={busSkeletonGroupCount(stored)}
+                  stopContext={info?.context ? tidyTowards(info.context) : null}
                   headingLevel={2}
                   data={rows}
                   now={busArrivals.fetchedAt ?? undefined}
@@ -1199,9 +1277,6 @@ export const BoardDisplay = ({
                   error={busError}
                   classNames={busLayout === "columns" ? BUS_COLUMNS_CLASS_NAMES : undefined}
                 />
-                {busCards.length > 1 && info?.context ? (
-                  <p className="px-1 pt-2 text-sm text-muted-foreground">{info.context}</p>
-                ) : null}
                 {nightOnly ? (
                   <p data-night-only className="px-1 pt-2 text-sm text-muted-foreground">
                     Night buses only: {nightRoutes.map((route) => route.toUpperCase()).join(", ")}.
@@ -1223,7 +1298,10 @@ export const BoardDisplay = ({
             <RiverBusArrivalsBoard
               key={pier.id}
               stopName={
-                pier.rows[0]?.stationName ?? riverPierName(pier.id) ?? "River"
+                riverPierName(pier.id) ??
+                pier.rows[0]?.stationName ??
+                (storageReady ? readStoredRiverPierName(pier.id) : undefined) ??
+                "River"
               }
               stopPointId={pier.id}
               headingLevel={2}
@@ -1245,8 +1323,9 @@ export const BoardDisplay = ({
       return (
         <RiverBusArrivalsBoard
           stopName={
-            riverArrivals.data[0]?.stationName ??
             riverPierName(riverStopId) ??
+            riverArrivals.data[0]?.stationName ??
+            (storageReady && riverStopId ? readStoredRiverPierName(riverStopId) : undefined) ??
             "River"
           }
           stopPointId={riverStopId || undefined}
@@ -1327,7 +1406,7 @@ export const BoardDisplay = ({
           units={statusProps.tiles || 4}
           detailScope={statusProps.detailScope}
           detailLineIds={statusProps.detailLineIds}
-          lineOrder={config.status.lines}
+          lineOrder={statusLineOrder}
           dwellMs={statusProps.dwellMs}
           startDelayMs={1500}
           error={status.error}
@@ -1342,7 +1421,7 @@ export const BoardDisplay = ({
           tiles={statusProps.tiles}
           detailScope={statusProps.detailScope}
           detailLineIds={statusProps.detailLineIds}
-          lineOrder={config.status.lines}
+          lineOrder={statusLineOrder}
           dwellMs={statusProps.dwellMs}
           startDelayMs={1500}
           error={status.error}
@@ -1354,7 +1433,7 @@ export const BoardDisplay = ({
         data={statusData}
         now={status.fetchedAt ?? undefined}
         hideHeader
-        lineOrder={config.status.lines}
+        lineOrder={statusLineOrder}
         priorityLineIds={
           statusProps.detailScope === "network"
             ? statusProps.detailLineIds

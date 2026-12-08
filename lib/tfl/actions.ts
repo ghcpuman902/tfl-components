@@ -5,6 +5,7 @@ import {
   getCachedStopArrivals,
   isDemoStopArrivalsId,
 } from "@/lib/tfl/cached-stop-arrivals"
+import { tidyTowards } from "@/lib/tfl/display-name"
 import { isValidLatLon, truncateLatLon } from "@/lib/tfl/geo"
 import {
   mapStopPoint,
@@ -157,7 +158,7 @@ export async function getBusArrivals(
     const mapped: BusArrival[] = arrivals.map((arrival) => ({
       lineName: arrival.lineName,
       destinationName: arrival.destinationName,
-      towards: arrival.towards,
+      towards: arrival.towards ? tidyTowards(arrival.towards) : arrival.towards,
       direction: arrival.direction,
       bearing: arrival.bearing,
       platformName: arrival.platformName,

@@ -13,7 +13,8 @@ import {
   SectionHeading,
   lineName,
 } from "@/components/board/customise/parts"
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { MoveItems } from "@/components/board/customise/move-items"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import { cn } from "@/lib/utils"
@@ -35,10 +36,19 @@ const lineItem = (id: string): OrderedItem => ({
   body: <LineBadge lineId={id} name={lineName(id)} />,
 })
 
-export const MoveButtons = ({ name, ...move }: { name: string; index: number; count: number; onPlace: (index: number) => void }) => (
+/** `remove`: a destructive "Remove" after a separator (same pattern as PanelMenu's "Take off the board"). */
+export type MenuRemove = { onRemove: () => void; disabled?: boolean }
+
+export const MoveButtons = ({ name, remove, ...move }: { name: string; index: number; count: number; onPlace: (index: number) => void; remove?: MenuRemove }) => (
   <DropdownMenu>
-    <DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON}><EllipsisIcon className="size-5" aria-hidden /></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-48"><MoveItems {...move} /></DropdownMenuContent>
+    <Tooltip>
+      <TooltipTrigger render={<DropdownMenuTrigger aria-label={`${name} options`} className={ICON_BUTTON} />}><EllipsisIcon className="size-5" aria-hidden /></TooltipTrigger>
+      <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">{name} options</TooltipContent>
+    </Tooltip>
+    <DropdownMenuContent align="end" className="w-48">
+      <MoveItems {...move} />
+      {remove ? <><DropdownMenuSeparator /><DropdownMenuItem className="min-h-11 cursor-pointer data-highlighted:bg-accent" variant="destructive" disabled={remove.disabled} onClick={remove.onRemove}>Remove</DropdownMenuItem></> : null}
+    </DropdownMenuContent>
   </DropdownMenu>
 )
 
@@ -54,24 +64,31 @@ export const OrderedLineList = ({
   onPlace,
   onTop,
   onRemove,
+  menuRemove,
   item = lineItem,
   hidden,
   footer,
   flush = false,
   align = "center",
+  rowClassName,
+  rowAtStation,
 }: {
   label: string
   ids: readonly string[]
   onPlace: (lineId: string, index: number) => void
   onTop?: (lineId: string) => void
   onRemove?: (lineId: string) => void
-  item?: (id: string) => OrderedItem
+  /** "Remove" in each row's ⋯ menu (no ✕); `canRemove` false disables it. */
+  menuRemove?: { onRemove: (lineId: string) => void; canRemove?: (lineId: string) => boolean }
+  item?:(id: string) => OrderedItem
   hidden?: HiddenZone
   /** Between the list and the Hidden zone. */
   footer?: ReactNode
   flush?: boolean
   /** `top`: rows whose body can wrap keep every part on the first line, with a tighter left side. */
   align?: "center" | "top"
+  rowClassName?: (id: string) => string | undefined
+  rowAtStation?: (id: string) => boolean
 }) => {
   const top = align === "top"
   const zoneRef = useRef<HTMLDivElement | null>(null)
@@ -99,6 +116,8 @@ export const OrderedLineList = ({
           return (
             <li
               key={id}
+              data-search-id={id}
+              data-at-station={rowAtStation?.(id) || undefined}
               ref={row(id)}
               {...press(id)}
               className={cn(
@@ -106,7 +125,8 @@ export const OrderedLineList = ({
                 top ? "items-start" : "items-center",
                 PRESS_SURFACE,
                 ids.length > 1 && WHOLE_ROW_SURFACE,
-                motion.className
+                motion.className,
+                rowClassName?.(id)
               )}
               style={motion.style}
             >
@@ -115,7 +135,10 @@ export const OrderedLineList = ({
                 {...grip(id)}
                 className={cn(
                   flush && "pointer-coarse:w-0",
-                  top && "items-start [&>button]:h-11"
+                  top && "items-start [&>button]:h-11",
+                  // On touch the focused grip sits over the row number:
+                  // ring only, no fill, so the number stays readable.
+                  "pointer-coarse:[&>button]:bg-transparent"
                 )}
               />
               {/* Always two digits wide, so names never move when the count passes 9. */}
@@ -136,16 +159,19 @@ export const OrderedLineList = ({
               >
                 {body}
               </span>
-              <MoveButtons name={name} index={index} count={ids.length} onPlace={(next) => next === 0 && onTop ? onTop(id) : onPlace(id, next)} />
+              <MoveButtons name={name} index={index} count={ids.length} onPlace={(next) => next === 0 && onTop ? onTop(id) : onPlace(id, next)}
+                remove={menuRemove ? { onRemove: () => menuRemove.onRemove(id), disabled: menuRemove.canRemove ? !menuRemove.canRemove(id) : false } : undefined}
+              />
               {onRemove ? (
-                <button
+                <Tooltip>
+                <TooltipTrigger render={<button
                   type="button"
                   aria-label={`Take ${name} out`}
                   className={ICON_BUTTON}
                   onClick={() => onRemove(id)}
-                >
-                  <XIcon className="size-5" aria-hidden />
-                </button>
+                />}><XIcon className="size-5" aria-hidden /></TooltipTrigger>
+                <TooltipContent positionerClassName="pointer-events-none" className="pointer-events-none">Take {name} out</TooltipContent>
+                </Tooltip>
               ) : null}
             </li>
           )

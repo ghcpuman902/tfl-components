@@ -12,6 +12,13 @@ export const isMobileViewport = () =>
 /**
  * Viewport &lt; md. Always starts `false` on server and the first client render
  * so Sidebar SSR HTML matches hydration; real width is applied in an effect.
+ *
+ * The first read is a transition. SidebarProvider wraps every page, so on a
+ * phone this flips its context value right after hydration. As an urgent
+ * update, React cannot wait for a Suspense boundary below that has not
+ * hydrated yet (the homepage's product): it drops the server HTML and shows
+ * the fallback again until the client catches up, and the page jumps. A
+ * transition lets the boundary hydrate first.
  */
 export function useIsMobile() {
   const [isMobile, setIsMobile] = React.useState(false)
@@ -21,7 +28,7 @@ export function useIsMobile() {
     const onChange = () => {
       setIsMobile(isMobileViewport())
     }
-    onChange()
+    React.startTransition(onChange)
     mql.addEventListener("change", onChange)
     return () => mql.removeEventListener("change", onChange)
   }, [])

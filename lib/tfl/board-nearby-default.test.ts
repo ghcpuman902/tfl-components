@@ -20,7 +20,6 @@ const pick = (draft: ReturnType<typeof createBoardSetupDraft>, stopId: string) =
     stopName: null,
     lineIds: [],
     extraStatusLineIds: [],
-    keepStatusOrder: true,
   })
 
 describe("buses and docks default to the Trains station's nearest", () => {

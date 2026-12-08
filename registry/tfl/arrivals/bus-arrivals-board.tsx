@@ -53,6 +53,8 @@ export type BusArrivalsBoardProps = ArrivalsBoardChromeProps & {
    * end-of-list message on a short last page). Default 3.
    */
   pageSize?: number
+  /** Known route count for the loading state. */
+  groupCount?: number
   /** Interactive pager vs unattended auto-advance. Default interactive. */
   behaviour?: DisplayBehaviour
   /** Unattended: keep the first arrival visible while later slots rotate. */
@@ -80,10 +82,18 @@ export const BusArrivalsBoardSkeleton = ({
   className,
   stopName,
   stopLetter,
+  stopContext,
+  pageSize,
+  groupCount,
+  classNames,
 }: {
+  groupCount?: number
+  pageSize?: number
+  classNames?: ArrivalsBoardClassNames
   className?: string
   stopName?: string
   stopLetter?: string
+  stopContext?: string | null
 } = {}) => (
   <ArrivalsBoardSkeleton
     mode="bus"
@@ -91,6 +101,10 @@ export const BusArrivalsBoardSkeleton = ({
     className={className}
     stopName={stopName}
     stopLetter={stopLetter}
+    stopContext={stopContext}
+    pageSize={pageSize}
+    groupCount={groupCount}
+    classNames={classNames}
   />
 )
 
@@ -111,6 +125,7 @@ export const BusArrivalsBoard = ({
   maxRows = 16,
   now,
   pageSize = 3,
+  groupCount,
   behaviour,
   pinFirst,
   dwellMs,
@@ -131,6 +146,10 @@ export const BusArrivalsBoard = ({
         className={className}
         stopName={heading}
         stopLetter={stopLetter}
+        stopContext={chrome.stopContext}
+        pageSize={pageSize}
+        groupCount={groupCount}
+        classNames={classNames}
       />
     )
   }

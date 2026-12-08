@@ -4,6 +4,7 @@ import { riverPierDirection } from "@/lib/tfl/river-pier-directions"
 
 import {
   useEffect,
+  useCallback,
   useId,
   useLayoutEffect,
   useMemo,
@@ -94,13 +95,16 @@ import {
 } from "@/lib/tfl/stop-index"
 import { StopLetterBadge } from "@/components/tfl/arrivals/stop-letter-badge"
 import { StationName } from "@/components/tfl/station-name"
+import { useKeptStopName } from "@/components/board/customise/use-kept-stop-name"
+import type { StationLabelFormatResult } from "@/lib/tfl/station-typography"
 import { LineColorBar } from "@/components/tfl/brand/line-badge"
 import { RouteChipColumn } from "@/components/home/route-chip-column"
 import { RiverRouteChip } from "@/components/tfl/arrivals/river-route-chip"
 import { riverRouteUnderlineVars } from "@/lib/tfl/river-route-map"
 import { ChosenMark } from "@/components/board/customise/chosen-mark"
+import { useBusStops } from "@/components/board/customise/use-bus-stops"
 import { cn } from "@/lib/utils"
-import { busStopDisplayName, tidyDisplayName } from "@/lib/tfl/display-name"
+import { busStopDisplayName, tidyDisplayName, towardsText } from "@/lib/tfl/display-name"
 import { filterExplorerRiverPoints } from "@/lib/tfl/explorer-river-search"
 import { pointsByDistance } from "@/lib/tfl/customise-editor-map"
 import { filterRiverBusLineIds } from "@/lib/tfl/river-bus"
@@ -155,14 +159,8 @@ const LineMarks = ({ lines }: { lines: readonly string[] }) => (
   </span>
 )
 
-const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boolean }) => marked ? (
+const RouteChips = ({ routes }: { routes: readonly string[] }) => (
   <RouteChipColumn routes={routes} collapse />
-) : (
-  <RouteChipColumn
-    routes={routes.slice(0, 6)}
-    className="max-w-[45%] sm:max-w-60"
-    widen
-  />
 )
 
 /**
@@ -170,12 +168,13 @@ const RouteChips = ({ routes, marked }: { routes: readonly string[]; marked: boo
  * letter) and the gaps. The name fits against this, not its own box, so its slot
  * can be as wide as the name and the letter sits right after it (A5).
  */
-const useNameRoom = () => {
+const useNameRoom = (nameFirst: boolean) => {
   const ref = useRef<HTMLSpanElement>(null)
   const [room, setRoom] = useState<number>()
   useLayoutEffect(() => {
     const row = ref.current?.parentElement
     if (!row) return
+    const top = row.parentElement
     const measure = () => {
       const gap = parseFloat(getComputedStyle(row).columnGap) || 0
       const siblings = [...row.children].filter((child) => child !== ref.current)
@@ -183,13 +182,16 @@ const useNameRoom = () => {
         (sum, child) => sum + child.getBoundingClientRect().width + gap,
         0
       )
-      setRoom(Math.max(0, Math.floor(row.clientWidth - taken)))
+      const width = nameFirst && top
+        ? top.clientWidth - (parseFloat(getComputedStyle(top).columnGap) || 0) - 4.5 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        : row.clientWidth
+      setRoom(Math.max(0, Math.floor(width - taken)))
     }
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(row)
+    observer.observe(nameFirst && top ? top : row)
     return () => observer.disconnect()
-  }, [])
+  }, [nameFirst])
   return { ref, room }
 }
 
@@ -219,15 +221,25 @@ const widestLine = (el: HTMLElement) => {
 
 /**
  * A stop or station name that is never clipped, fitted the way the Board's
- * stop title is (StationNameTitle): abbreviate first on one line, and only when
- * no abbreviation fits let it wrap (`nowrap={false}`). No scale-down, so every
+ * stop title is (StationNameTitle): try the full name on two lines before
+ * abbreviating. No scale-down, so every
  * row keeps one text size. It fits against the room beside the stop letter
  * (useNameRoom), and its slot is only as wide as the name's widest line, so the
  * letter follows the name even when it wraps. Visual only; the option's
  * aria-label has the full name.
  */
-const ListName = ({ name }: { name: string }) => {
-  const { ref, room } = useNameRoom()
+const ListName = ({ name, nameFirst, searchId, aliasIds }: { name: string; nameFirst: boolean; searchId?: string; aliasIds?: readonly string[] }) => {
+  const { ref, room } = useNameRoom(nameFirst)
+  // One name per stop in every view: a name another row already painted, else this row's own fit.
+  const { kept, keep } = useKeptStopName(searchId ? [searchId, ...(aliasIds ?? [])] : undefined)
+  const onFormat = useCallback((result: StationLabelFormatResult) => {
+    if (!searchId) return
+    const painted = result.lines.join(" ").replace(/\s+/g, " ").trim()
+    // What is painted (the DOM text also carries invisible find-in-page completions).
+    ref.current?.setAttribute("data-search-painted", painted)
+    // Kept only once fitted against the row's room, never a first guess at its own box.
+    if (!kept && room !== undefined) keep(name, result)
+  }, [name, searchId, ref, room, kept, keep])
   // Width set on the DOM node, not in state: cleared, then the painted lines measured.
   useLayoutEffect(() => {
     const slot = ref.current
@@ -239,36 +251,46 @@ const ListName = ({ name }: { name: string }) => {
       if (widest > 0 && widest < room) slot.style.width = `${widest + 1}px`
     })
     return () => cancelAnimationFrame(frame)
-  }, [name, room, ref])
+  }, [name, room, ref, kept?.text])
   return (
-    <span ref={ref} data-search-row-name className="min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-search-row-name data-search-full-name={name} className="w-max max-w-full min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
-        layout="auto"
+        // A kept name is shown as painted elsewhere; it wraps in a narrower row, never cut.
+        layout={kept ? "fixed" : "auto"}
+        lines={kept ? [kept.text] : undefined}
+        // The first painted frame is the fitted name: a row never changes its name after it shows.
+        fitBeforePaint
         maxWidth={room}
-        maxLines={1}
+        maxLines={2}
         allowAbbreviation
         allowScaleDown={false}
         nowrap={false}
+        onFormat={onFormat}
       />
     </span>
   )
 }
 
 
-export const SearchRowBody = ({ name, letter, detail, marks }: {
+export const SearchRowBody = ({ name, letter, detail, marks, nameFirst = false, searchId, aliasIds }: {
   name: string
   letter?: string
   detail?: string
   marks?: ReactNode
+  nameFirst?: boolean
+  /** The stop's id: its row shows the one name every view of that stop shows. */
+  searchId?: string
+  /** Other ids of the same stop (a station's hub and member ids). */
+  aliasIds?: readonly string[]
 }) => (
   <span className="flex min-w-0 flex-1 flex-col self-center">
     <span className="flex min-w-0 items-start gap-3" data-search-row-top>
-      <span className="flex min-w-0 flex-1 items-center gap-2 text-lg leading-snug">
-        <ListName name={name} />
+      <span className={cn("flex min-w-0 flex-initial items-center gap-2 text-lg leading-snug", nameFirst && "max-w-[calc(100%-4.5rem-0.75rem)]")}>
+        <ListName name={name} nameFirst={nameFirst} searchId={searchId} aliasIds={aliasIds} />
         {letter ? <span data-search-row-letter><StopLetterBadge letter={letter} size="sm" /></span> : null}
       </span>
-      {marks ? <span className="flex w-[40%] min-w-0 shrink-0 justify-end [&>span]:max-w-full">{marks}</span> : null}
+      {marks ? <span className={cn("flex min-w-8 flex-1 justify-end [&>span]:max-w-full", nameFirst && "min-w-[4.5rem]")}>{marks}</span> : null}
     </span>
     {detail ? <span data-search-row-detail className="block w-full text-sm text-balance text-muted-foreground">{detail}</span> : null}
   </span>
@@ -277,7 +299,7 @@ export const SearchRowBody = ({ name, letter, detail, marks }: {
 const rowLabel = (row: StopRow) =>
   row.kind === "station"
     ? `${tidyDisplayName(row.name)}, station`
-    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, towards ${row.towards}` : ""}, bus stop`
+    : `${busStopDisplayName(row.name)}${row.letter ? `, stop ${row.letter}` : ""}${row.towards ? `, ${towardsText(row.towards)}` : ""}, bus stop`
 
 /**
  * A lit row runs edge to edge: the fill carries on over the list's side
@@ -477,6 +499,7 @@ export type PlaceSearchProps = {
   /** Replay only: holds TfL's answer back so the index rows can be seen before the merge. */
   searchDelayMs?: number
   onSelect: (hit: PlaceHit) => void
+  onSelectRange?: (hits: PlaceHit[]) => void
   /**
    * A Board editor's search: one kind of place, and with an empty field the
    * nearest ones to `anchor`. Left out, the search is the homepage's.
@@ -529,6 +552,7 @@ export const PlaceSearch = ({
   replay,
   searchDelayMs,
   onSelect,
+  onSelectRange,
   mode,
   placeholder = "Station, stop or postcode",
   chosenIds,
@@ -548,6 +572,12 @@ export const PlaceSearch = ({
   const [openTop, setOpenTop] = useState(0)
   const fieldRef = useRef<HTMLDivElement>(null)
   const [keyboardPx, setKeyboardPx] = useState(0)
+  const resultsRef = useRef<HTMLDivElement>(null)
+  const rangeAnchor = useRef<{ id: string; results: string } | null>(null)
+  const lastActivation = useRef<{ id: string; at: number } | null>(null)
+  const resizeRef = useRef<{ startY: number; startHeight: number; max: number } | null>(null)
+  const [resultsHeight, setResultsHeight] = useState<number | null>(null)
+  const [resultsMax, setResultsMax] = useState(84)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<{ query: string; all: boolean }>({
     query: "",
@@ -578,6 +608,14 @@ export const PlaceSearch = ({
   const [storedMapPoints, setStoredMapPoints] = useState<ExplorerPoint[]>([])
   const searchRef = useRef<LiveSearch | null>(null)
   const typed = state.query.trim() !== ""
+  useLayoutEffect(() => {
+    if (!contained || !typed || !resultsRef.current) return
+    const height = resultsRef.current.getBoundingClientRect().height
+    setResultsMax(Math.max(84, height))
+  }, [contained, typed])
+  const resizeResults = (height: number, max: number) => {
+    setResultsHeight(Math.min(max, Math.max(84, height)))
+  }
   const range = typed ? (pinnedRange ?? frame) : frame
   const latest = useRef({ range, anchor, replay, searchDelayMs, mode, stations })
   useEffect(() => {
@@ -850,7 +888,34 @@ export const PlaceSearch = ({
         ? inViewMatches
         : state.rows
   // Bus stops no route serves have no arrivals: neither a pin nor a row.
-  const rows = useMemo(() => servedRows(listed), [listed])
+  const served = useMemo(() => servedRows(listed), [listed])
+  const busIds = contained && mode === "bus" && typed
+    ? served.filter((row) => row.kind === "bus").map((row) => row.id)
+    : []
+  const { stops: resolvedBusStops, known: knownBusStops } = useBusStops(busIds)
+  const detailIds = contained && typed && mode !== "bus"
+    ? served.filter((row) => row.kind === "bus").slice(0, 12).map((row) => row.id)
+    : []
+  const { known: otherBusStops } = useBusStops(detailIds)
+  const rows = useMemo(() => {
+    const busNames = new Map(resolvedBusStops.flatMap((stop) =>
+      stop && !stop.unknown && stop.name !== stop.id ? [[stop.id, stop.name] as const] : []
+    ))
+    return served.map((row) => {
+      const name = busNames.get(row.id)
+      if (row.kind !== "bus") return row
+      const details = knownBusStops.get(row.id) ?? otherBusStops.get(row.id)
+      return {
+        ...row,
+        ...(name ? { name } : {}),
+        ...(details && !details.unknown && details.name !== details.id ? {
+          letter: details.letter,
+          towards: details.context?.replace(/^towards /, ""),
+          lines: [...details.routes],
+        } : {}),
+      }
+    })
+  }, [served, resolvedBusStops, knownBusStops, otherBusStops])
   const wideFit =
     open &&
     !mode &&
@@ -967,7 +1032,10 @@ export const PlaceSearch = ({
 
   const choose = (row: StopRow) => {
     const hit = placeHitOfRow(row, stations, hubStationIds)
-    close()
+    // Desktop keeps the results after a pick so a Shift-click can add the range from it;
+    // a phone closes the search as before.
+    const keepOpen = contained && onSelectRange && window.matchMedia("(min-width: 640px) and (hover: hover)").matches
+    if (!keepOpen) close()
     onSelect(hit)
   }
 
@@ -982,13 +1050,32 @@ export const PlaceSearch = ({
       dock,
     })
   for (const item of items) pushRow(item.row)
+  const rangeResults = JSON.stringify([state.query, entries.map((entry) => entry.option.id)])
+  useEffect(() => { rangeAnchor.current = null }, [rangeResults])
   const options = entries.map((entry) => entry.option)
   const active = activeId ? options.findIndex((option) => option.id === activeId) : -1
   const chooseDock = (dock: ExplorerPoint) => {
     close()
     onSelectDock?.(dock)
   }
-  const activate = (entry: Entry | undefined) => {
+  const activate = (entry: Entry | undefined, shift = false, now?: number) => {
+    if (contained && entry && !shift && now !== undefined) {
+      if (lastActivation.current?.id === entry.option.id && now - lastActivation.current.at < 500) return
+      lastActivation.current = { id: entry.option.id, at: now }
+    }
+    if (entry?.row && onSelectRange) {
+      const results = rangeResults
+      const anchor = rangeAnchor.current?.results === results ? rangeAnchor.current.id : null
+      const start = entries.findIndex((item) => item.option.id === anchor)
+      const end = entries.indexOf(entry)
+      if (shift && start >= 0 && end >= 0) {
+        const hits = entries.slice(Math.min(start, end), Math.max(start, end) + 1)
+          .flatMap((item) => item.row ? [placeHitOfRow(item.row, stations, hubStationIds)] : [])
+        onSelectRange(hits)
+        return
+      }
+      rangeAnchor.current = { id: entry.option.id, results }
+    }
     if (entry?.row) choose(entry.row)
     else if (entry?.dock) chooseDock(entry.dock)
   }
@@ -1086,9 +1173,7 @@ export const PlaceSearch = ({
         ? station?.zone
           ? `Zone ${station.zone}`
           : ""
-        : row.towards
-          ? `towards ${row.towards}`
-          : ""
+        : towardsText(row.towards) ?? ""
     const isChosen =
       chosen.has(row.id) ||
       Boolean(
@@ -1100,11 +1185,14 @@ export const PlaceSearch = ({
       <>
         <SearchRowBody
           name={row.kind === "station" ? tidyDisplayName(row.name) : busStopDisplayName(row.name)}
+          searchId={contained && marked ? row.id : undefined}
           letter={row.kind === "bus" ? row.letter : undefined}
+          aliasIds={station ? [station.id, ...station.aliasIds, ...(station.hubId ? [station.hubId] : [])] : undefined}
+          nameFirst={row.kind === "bus"}
           detail={detail}
           marks={row.kind === "station" ? (
             <span className="max-w-[45%] shrink-0 self-start pt-2"><LineMarks lines={station?.lines ?? row.lines} /></span>
-          ) : <RouteChips routes={dayRoutes(row.lines)} marked={marked} />}
+          ) : <RouteChips routes={dayRoutes(row.lines)} />}
         />
         {marked ? <span data-row-action className="flex w-11 shrink-0 justify-center"><ChosenMark chosen={isChosen} className="self-start" /></span> : null}
       </>
@@ -1119,6 +1207,7 @@ export const PlaceSearch = ({
     <>
       <SearchRowBody
         name={tidyDisplayName(dock.name)}
+        searchId={contained && marked && mode === "river" ? dock.id : undefined}
         detail={mode === "river" ? riverPierDirection(dock.id) : anyCounts ? dockCounts(dock) : undefined}
         marks={mode === "river" ? <SearchResultRoutes routes={filterRiverBusLineIds(dock.lineIds)} /> : <DockMarker dock={dock} />}
       />
@@ -1194,6 +1283,7 @@ export const PlaceSearch = ({
                 }}
                 onChange={(event) => {
                   setActiveId(null)
+                  rangeAnchor.current = null
                   searchRef.current?.type(event.target.value)
                 }}
                 onKeyDown={(event) => {
@@ -1307,16 +1397,52 @@ export const PlaceSearch = ({
                 />
               </div>
               )}
+              {contained ? (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize results"
+                  aria-valuemin={84}
+                  aria-valuemax={Math.round(resultsMax)}
+                  aria-valuenow={Math.round(resultsHeight ?? resultsMax)}
+                  tabIndex={0}
+                  className="group hidden h-3 shrink-0 cursor-row-resize touch-none items-center justify-center sm:flex"
+                  onPointerDown={(event) => {
+                    const height = resultsRef.current?.getBoundingClientRect().height ?? resultsMax
+                    const max = resultsHeight === null ? Math.max(84, height) : resultsMax
+                    setResultsMax(max)
+                    resizeRef.current = { startY: event.clientY, startHeight: height, max }
+                    event.currentTarget.setPointerCapture(event.pointerId)
+                  }}
+                  onPointerMove={(event) => {
+                    const drag = resizeRef.current
+                    if (drag) resizeResults(drag.startHeight + event.clientY - drag.startY, drag.max)
+                  }}
+                  onPointerUp={() => { resizeRef.current = null }}
+                  onPointerCancel={() => { resizeRef.current = null }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+                    event.preventDefault()
+                    const height = resultsHeight ?? resultsRef.current?.getBoundingClientRect().height ?? resultsMax
+                    resizeResults(height + (event.key === "ArrowUp" ? -24 : 24), resultsMax)
+                  }}
+                >
+                  <span className="h-1 w-8 rounded-full bg-border group-hover:bg-muted-foreground" />
+                </div>
+              ) : null}
               <div
+                ref={resultsRef}
                 id={listId}
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
                 data-search-results={contained ? "contained" : undefined}
-                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain", SCROLL_GUTTER) : "shrink-0"}
+                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain sm:max-h-(--results-height)", SCROLL_GUTTER) : "shrink-0"}
+                style={contained && resultsHeight !== null ? { "--results-height": `${resultsHeight}px` } as CSSProperties : undefined}
               >
                 <div
                   className={cn(
-                    "flex min-h-16 items-center gap-3 px-4 py-2",
+                    "flex items-center gap-3 px-4 py-2",
+                    mode === "cycle" ? "min-h-14" : "min-h-16",
                     !contained && "sm:px-8",
                     head && "cursor-pointer bg-muted"
                   )}
@@ -1324,7 +1450,7 @@ export const PlaceSearch = ({
                   onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(head)
+                    activate(head, event.shiftKey, event.timeStamp)
                   }}
                 >
                   {head ? entryBody(head) : null}
@@ -1349,7 +1475,7 @@ export const PlaceSearch = ({
                         onClick={(event) => {
                     // The second click of a double-click is not a second choice: the list moves under it.
                     if (event.detail > 1) return
-                    activate(entry)
+                    activate(entry, event.shiftKey, event.timeStamp)
                   }}
                       >
                         {entryBody(entry)}
@@ -1431,6 +1557,7 @@ export const SearchResultRoutes = ({ routes }: { routes: readonly string[] }) =>
 export const SearchResultRow = ({
   name,
   id,
+  aliasIds,
   detail,
   letter,
   lines,
@@ -1443,7 +1570,10 @@ export const SearchResultRow = ({
   onHoverChange,
 }: {
   name: string
+  /** The stop's id: the row then shows the one name every view of that stop shows. */
   id?: string
+  /** Other ids of the same stop (a station's hub and member ids). */
+  aliasIds?: readonly string[]
   detail?: string
   letter?: string
   lines?: readonly string[]
@@ -1489,6 +1619,8 @@ export const SearchResultRow = ({
     >
       <SearchRowBody
         name={name}
+        searchId={id}
+        aliasIds={aliasIds}
         letter={letter}
         detail={detail}
         marks={routes && routes.length > 0 ? <SearchResultRoutes routes={routes} /> : lines && lines.length > 0 ? (

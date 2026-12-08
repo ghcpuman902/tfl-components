@@ -1211,6 +1211,30 @@ describe("arrivals board layout API", () => {
   })
 })
 
+describe("empty arrivals headings", () => {
+  it("names the bus stop and its letter when nothing is due", () => {
+    const html = renderToStaticMarkup(
+      createElement(BusArrivalsBoard, {
+        data: [],
+        stopName: "Trafalgar Square",
+        stopLetter: "G",
+      })
+    )
+    assert.ok(html.includes("Trafalgar Square"), html)
+    assert.ok(html.includes("Stop G"), html)
+  })
+
+  it("names the pier when nothing is due", () => {
+    const html = renderToStaticMarkup(
+      createElement(RiverBusArrivalsBoard, {
+        data: [],
+        stopName: "Westminster Pier",
+      })
+    )
+    assert.ok(html.includes("Westminster Pier"), html)
+  })
+})
+
 describe("resolveArrivalsHeading", () => {
   it("prefers the override, then the first stationName on data", () => {
     assert.equal(resolveArrivalsHeading("Home", []), "Home")

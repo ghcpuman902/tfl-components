@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
+import { LINE_ORDER } from "tfl-ts"
 import { BoardPreview } from "@/components/board/board-preview"
 import {
   BoardBuilderOverrides,
@@ -45,7 +46,6 @@ import {
   draftWithLayout,
   layoutForPickedModes,
   WALK_METERS,
-  followStationStatusLines,
   nearbyModesForLayout,
   panelHasTarget,
   panelShown,
@@ -54,13 +54,9 @@ import {
   setPanelColumn as layoutSetPanelColumn,
   setPanelHeight as layoutSetPanelHeight,
   setPanelOn as layoutSetPanelOn,
-  statusStationPending,
   toggleSoloPanel,
-  undoStationStatusLines,
-  withStatusOrder,
   withoutLayoutSettings,
   applyLayoutToConfig,
-  type StatusOrderUndo,
 } from "@/lib/tfl/board-customise"
 import { readExposedHeroVariant } from "@/lib/landing/hero-client"
 import {
@@ -82,6 +78,8 @@ import {
   lookupBoardStationLines,
   type BoardStationLinesIndex,
 } from "@/lib/tfl/board-station-lines"
+import { addMyStationsLine, removeMyStationsLine, reorderMyStationsLines, myStationsList, isMyStationsDefault, allLinesList, boardTrainsStationLines, stationStatusLines, stationStatusOrder, statusConfigFromLists } from "@/lib/tfl/board-status-order"
+import { clearSavedStatusOrder, readSavedStatusOrder, saveStatusOrder } from "@/lib/tfl/board-status-preference"
 import {
   lookupBoardStationName,
   resolveBoardStopNameOverride,
@@ -123,7 +121,6 @@ import {
   markBoardSetupStarted,
   boardSetupDraftToV2,
   readStoredBoardSetupDraft,
-  statusLineOrderFromDraft,
   BOARD_SETUP_DRAFT_STORAGE_KEY,
   BOARD_SETUP_DRAFT_V1_STORAGE_KEY,
   type BoardScreenProfile,
@@ -137,6 +134,7 @@ import {
   hashHasBoardConfig,
   parseBoardConfig,
   dropUnknownStations,
+  resolveHubStations,
   type BoardConfig,
 } from "@/lib/tfl/board-url-state"
 import { HOME_RAIL_STOP } from "@/lib/tfl/home-arrivals-stops"
@@ -188,17 +186,6 @@ const readDraft = (): BoardSetupDraft | null =>
 const extraStatusLineIdsForServing = (servingIds: readonly string[]) =>
   BOARD_STATUS_CORE_LINE_IDS.filter((id) => !servingIds.includes(id))
 
-const statusConfigFromDraft = (draft: BoardSetupDraft) => {
-  const lines = statusLineOrderFromDraft(draft)
-  return {
-    lines: lines.length > 0 ? lines : undefined,
-    overview: draft.statusOnlyThese
-      ? ("selection" as const)
-      : lines.length > 0
-        ? ("network" as const)
-        : undefined,
-  }
-}
 
 const configFromDraft = (draft: BoardSetupDraft): BoardConfig => {
   const config = configFromDraftSlots(draft)
@@ -225,7 +212,7 @@ const configFromDraftSlots = (draft: BoardSetupDraft): BoardConfig => {
       ...DEFAULT_BOARD_CONFIG,
       behaviour: DEFAULT_BOARD_CONFIG.behaviour,
       slots: { p1: ["status"], p2: [] },
-      status: statusConfigFromDraft(draft),
+      status: {},
     }
   }
 
@@ -256,7 +243,7 @@ const configFromDraftSlots = (draft: BoardSetupDraft): BoardConfig => {
     },
     river: includeRiver ? { stop: draft.riverStopId ?? undefined } : {},
     cycle: includeCycle ? { docks: draft.cycleDockIds } : {},
-    status: statusConfigFromDraft(draft),
+    status: {},
   }
 }
 
@@ -314,7 +301,6 @@ export const BoardStagedBuilder = ({
   const lastAnnounce = useRef("")
   const [nearbyFill] = useState(createNearbyFillTracker)
   const [nearbyDoneKey, setNearbyDoneKey] = useState<string | null>(null)
-  const [statusUndo, setStatusUndo] = useState<StatusOrderUndo | null>(null)
   const [editing, setEditing] = useState<BoardPanelKind | null>(null)
   const [busAdding, setBusAdding] = useState(false)
   // Routes of bus stops taken off in this visit; not stored.
@@ -338,21 +324,28 @@ export const BoardStagedBuilder = ({
     const hash = window.location.hash
     const imported =
       hashHasBoardConfig(hash)
-        ? dropUnknownStations(parseBoardConfig(hash), stationNames)
+        ? dropUnknownStations(
+            resolveHubStations(parseBoardConfig(hash), hubStationIds),
+            stationNames
+          )
         : null
     const importedDraft = imported
       ? draftFromBoardConfig(imported, {
           id: newId,
           screenProfile: nextDetected.profile,
+          stationLines,
         })
       : null
     const stored = importedDraft ? null : readDraft()
-    const next = importedDraft ?? stored ?? createBoardSetupDraft(newId)
+    const initial = importedDraft ?? stored ?? createBoardSetupDraft(newId)
+    const next = !stored && initial.statusAllLines === null
+      ? { ...initial, statusAllLines: readSavedStatusOrder() }
+      : initial
     const frame = window.requestAnimationFrame(() => {
       const desktop = window.innerWidth >= 1024
       if (imported && importedDraft) {
         // Clear the hash only once applied, so a re-run effect can still import it.
-        persistDraft(importedDraft)
+        persistDraft(next)
         window.history.replaceState(
           null,
           "",
@@ -369,7 +362,7 @@ export const BoardStagedBuilder = ({
       setReady(true)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [stationNames])
+  }, [hubStationIds, stationNames, stationLines])
 
   useEffect(() => {
     if (!ready) return
@@ -440,15 +433,16 @@ export const BoardStagedBuilder = ({
     })
   }
 
-  const config = useMemo(
-    () =>
-      mergeBoardConfig(
-        configFromDraft(draft),
-        // The Customise editor's layout owns the slots and heights.
-        draft.layout ? withoutLayoutSettings(advancedConfig) : advancedConfig
-      ),
-    [advancedConfig, draft]
-  )
+  const config = useMemo(() => {
+    const base = mergeBoardConfig(
+      configFromDraft(draft),
+      draft.layout ? withoutLayoutSettings(advancedConfig) : advancedConfig
+    )
+    return { ...base, status: { ...base.status, ...statusConfigFromLists(
+      draft.statusTab, draft.statusStations, draft.statusAllLines,
+      boardTrainsStationLines(base, stationLines)
+    ) } }
+  }, [advancedConfig, draft, stationLines])
   const servingLines = lookupBoardStationLines(stationLines, config.stop) ?? []
   const lineGroups = lookupBoardStationLineGroups(config.stop)
   const autoStopName = lookupBoardStationName(stationNames, config.stop)
@@ -668,7 +662,7 @@ export const BoardStagedBuilder = ({
   }
 
   /** One station pick for every Customise surface. */
-  const pickStation = (stop: string, keepStatusOrder: boolean) => {
+  const pickStation = (stop: string) => {
     const item = stations.find(
       (station) => station.id === stop || station.aliasIds.includes(stop)
     )
@@ -683,7 +677,6 @@ export const BoardStagedBuilder = ({
           stopName: item?.name ?? null,
           lineIds,
           extraStatusLineIds: extraStatusLineIdsForServing(lineIds),
-          keepStatusOrder,
         })
       )
     })
@@ -715,7 +708,7 @@ export const BoardStagedBuilder = ({
         ?.name ?? null
     const next = draftWithStationToggled(boardDraft, stop, linesOf, nameOf)
     if (next) updateDraft(() => next)
-    else pickStation(boardStationIds(boardDraft).includes(stop) ? "" : stop, true)
+    else pickStation(boardStationIds(boardDraft).includes(stop) ? "" : stop)
   }
 
   const placeStation = (stop: string, index: number) => {
@@ -763,7 +756,10 @@ export const BoardStagedBuilder = ({
     })
   }
 
-  const statusLines = statusLineOrderFromDraft(draft)
+  const stationLineGroups = boardTrainsStationLines(config, stationLines)
+  const statusStationLines = stationStatusLines(stationLineGroups)
+  const myStationsLines = myStationsList(statusStationLines, draft.statusStations)
+  const allLines = allLinesList(draft.statusAllLines, stationStatusOrder(stationLineGroups))
   const boardStation = searchStations.find(
     (point) =>
       point.id === config.stop ||
@@ -828,10 +824,30 @@ export const BoardStagedBuilder = ({
           boardStopId: boardDraft.stopId,
           moreStopIds: draft.moreStopIds,
           toggleStation,
+          pickStations: (stops) => {
+            const linesOf = (id: string) =>
+              (lookupBoardStationLines(stationLines, id) ?? []).map((line) => line.lineId)
+            const nameOf = (id: string) =>
+              stations.find((station) => station.id === id || station.aliasIds.includes(id))?.name ?? null
+            updateDraft((current) => {
+              let next = current.stopId || current.continueWithoutStop
+                ? current
+                : { ...current, stopId: EXAMPLE_STOP.id, stopName: current.stopName ?? EXAMPLE_STOP.name }
+              for (const stop of stops) {
+                if (boardStationIds(next).includes(stop)) continue
+                next = draftWithStationToggled(next, stop, linesOf, nameOf) ?? startIfNeeded(
+                  draftForStationPick(next, {
+                    stopId: stop, stopName: nameOf(stop), lineIds: linesOf(stop),
+                    extraStatusLineIds: extraStatusLineIdsForServing(linesOf(stop)),
+                  })
+                )
+              }
+              return next
+            })
+          },
           placeStation,
           pickStation: (stop) => {
-            setStatusUndo(null)
-            pickStation(stop, true)
+            pickStation(stop)
             // Clearing the field also reports a change ("" first); count real picks only.
             if (stop && stop !== draft.stopId) {
               customiseLog("customise_station_changed")
@@ -966,31 +982,37 @@ export const BoardStagedBuilder = ({
             updateDraft((current) => ({ ...current, lineIds: [...lineIds] }))
             if (reordered) customiseLog("customise_reorder_saved")
           },
-          statusLines,
-          setStatusLines: (lineIds, how) => {
-            setStatusUndo(null)
-            updateDraft((current) => withStatusOrder(current, lineIds))
-            if (how === "drag" || how === "top") {
-              customiseLog("customise_reorder_saved")
-            }
+          statusTab: draft.statusTab,
+          setStatusTab: (statusTab) => updateDraft((current) => ({ ...current, statusTab })),
+          statusStationLines,
+          myStationsLines,
+          myStationsAdded: draft.statusStations.added,
+          myStationsAtDefault: isMyStationsDefault(statusStationLines, draft.statusStations),
+          addMyStationsLine: (id) => updateDraft((current) => ({ ...current, statusStations: addMyStationsLine(current.statusStations, id) })),
+          removeMyStationsLine: (id) => updateDraft((current) => ({ ...current, statusStations: removeMyStationsLine(current.statusStations, id, statusStationLines) })),
+          setMyStationsOrder: (ids) => updateDraft((current) => ({ ...current, statusStations: reorderMyStationsLines(current.statusStations, ids) })),
+          resetMyStations: () => updateDraft((current) => ({ ...current, statusStations: { added: [], removed: [], order: null } })),
+          allLines,
+          allLinesAtDefault: draft.statusAllLines === null,
+          allLinesHidden: LINE_ORDER.filter((id) => !allLines.includes(id)),
+          setAllLinesOrder: (ids) => {
+            saveStatusOrder(ids)
+            updateDraft((current) => ({ ...current, statusAllLines: [...ids] }))
           },
-          statusFollows: draft.statusOrder === null,
-          statusPending: statusStationPending(draft),
-          followStationLines: () => {
-            const { draft: next, undo } = followStationStatusLines(draft)
-            setStatusUndo(undo)
-            updateDraft(next)
+          removeAllLinesLine: (id) => {
+            const ids = allLines.filter((line) => line !== id)
+            saveStatusOrder(ids)
+            updateDraft((current) => ({ ...current, statusAllLines: ids }))
           },
-          undoStationLines: statusUndo
-            ? () => {
-                const undo = statusUndo
-                setStatusUndo(null)
-                updateDraft((current) => undoStationStatusLines(current, undo))
-              }
-            : null,
-          statusOnlyThese: draft.statusOnlyThese,
-          setStatusOnlyThese: (value) =>
-            updateDraft((current) => ({ ...current, statusOnlyThese: value })),
+          showAllLinesLine: (id) => {
+            const ids = [...allLines, id]
+            saveStatusOrder(ids)
+            updateDraft((current) => ({ ...current, statusAllLines: ids }))
+          },
+          resetAllLines: () => {
+            clearSavedStatusOrder()
+            updateDraft((current) => ({ ...current, statusAllLines: null }))
+          },
           unattended: config.behaviour === "unattended",
           setUnattended: handleUnattended,
           glance: config.view === "glance",

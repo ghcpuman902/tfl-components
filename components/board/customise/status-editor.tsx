@@ -5,12 +5,7 @@ import {
   useNetworkSegments,
   useStatusRouteLines,
 } from "@/components/board/customise/use-network-lines"
-import {
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react"
-import { Undo2Icon } from "lucide-react"
+import { useState } from "react"
 import { LINE_ORDER } from "tfl-ts"
 import {
   AddStopsSheet,
@@ -23,40 +18,25 @@ import {
   CustomiseEditorMap,
   PinPreview,
 } from "@/components/board/customise/editor-map"
-import { EditorSearch } from "@/components/board/customise/editors"
 import { OrderedLineList } from "@/components/board/customise/ordered-line-list"
 import {
-  BoardStationHeader,
   ChosenMark,
   SectionHeading,
-  StatusDots,
-  TEXT_LINK,
+  StatusModeSwitch,
   lineName,
   statusOnBoard,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
-import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
-import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
-import type { PlaceHit } from "@/lib/tfl/homepage-live/search"
 import { LineBadge } from "@/components/tfl/brand/line-badge"
 import {
-  addLine,
   moveLineToTop,
   placeLine,
-  removeLine,
 } from "@/lib/tfl/board-customise"
-import {
-  resultFrame,
-} from "@/lib/tfl/status-network-map"
 import {
   ROW_HOVER,
   SCROLL_GUTTER,
-  SearchResultRow,
 } from "@/components/home/place-search"
-import { tidyDisplayName } from "@/lib/tfl/display-name"
 import { cn } from "@/lib/utils"
-
-const STATUS_FIRST = 7
 
 /** The whole network: Tube, Overground, Elizabeth line, DLR and trams. */
 const NETWORK_BOUNDS = {
@@ -69,36 +49,10 @@ const NETWORK_VIEW = { lat: 51.52, lon: -0.13, zoom: 9.4 } as const
 // Map props are effect dependencies: stable values, never fresh literals per render.
 const NO_POINTS: readonly [] = []
 const NARROW_PADDING = 16
-const ZOOM_CLEAR_PX = 64
-/** Phone results: clear of the zoom buttons on the right, so a pin never sits under them. */
-const PHONE_RESULTS_PADDING = { top: 36, right: 64, bottom: 36, left: 36 }
 
 /** A mouse on a device that hovers: a tap never lights a row (same guard as Buses). */
 const pointsWithHover = (event: { pointerType: string }) =>
   event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches
-
-/** A picked station as the Board's stop: its own id, else a member the Board knows. */
-const pickStationIds = (
-  api: CustomiseController,
-  id: string,
-  memberIds: readonly string[]
-) => {
-  const known = (candidate: string) =>
-    api.stations.some(
-      (station) =>
-        station.id === candidate || station.aliasIds.includes(candidate)
-    )
-  api.pickStation([id, ...memberIds].find(known) ?? id)
-}
-
-/** Whether a station point is the Board's own station (by id or a member id). */
-const isBoardStation = (api: CustomiseController, point: ExplorerPoint) =>
-  api.stopId != null &&
-  (point.id === api.stopId || (point.aliasIds ?? []).includes(api.stopId))
-
-const pickStationHit = (api: CustomiseController, hit: PlaceHit) => {
-  if (hit.kind === "station") pickStationIds(api, hit.id, hit.stopIds)
-}
 
 /** One line in the network list: its badge, then + or the square tick. */
 const NetworkLineRow = ({
@@ -136,27 +90,27 @@ const NetworkLineRow = ({
       <span className="min-w-0 flex-1">
         <LineBadge lineId={id} name={lineName(id)} />
       </span>
-      <ChosenMark chosen={chosen} />
+      <span data-row-action className="flex w-11 shrink-0 justify-center">
+        <ChosenMark chosen={chosen} className="mt-0" />
+      </span>
     </button>
   </li>
 )
 
+/** A small note after a row's chip ("added", "at station"). */
+const RowPill = ({ children }: { children: string }) => (
+  <span className="shrink-0 whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+    {children}
+  </span>
+)
+
 /**
- * Line status: config on the left (the Board's station, the order, Hidden);
- * discovery on the right is the whole-network map with the station field over
- * it and every line under the field. All lines stay in colour; hovering a
- * line draws it on top.
+ * Line status tabs each have their own ordered list. Discovery shows the
+ * whole network; hovering a line draws it on top of the map.
  */
 export const StatusEditor = ({ api }: { api: CustomiseController }) => {
-  const [all, setAll] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
-  // A clicked station result pin opens its card with Add, as in Trains.
-  const [stationPreview, setStationPreview] = useState<ExplorerPoint | null>(null)
-  const [searching, setSearching] = useState(false)
-  // While typing: the station results, pinned on the network map and framed once per result set.
-  const [results, setResults] = useState<readonly ExplorerPoint[] | null>(null)
-  const [searched, setSearched] = useState(false)
   const mapSlot = useEditorMapSlot()
   const discoveryWide = mapSlot != null
   const discoverySheet = useInPhoneEditorSheet()
@@ -164,42 +118,25 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const segments = useNetworkSegments()
   const on = statusOnBoard(api)
   const chosen = new Set(on)
-  // Wide: the map's open part is what the field and its panel leave (at most half).
-  const panelPadding = useDiscoveryFitPadding(true)
-  const points = results?.length ? results : NO_POINTS
-  // A new result set is framed once; after a clear the camera returns to the whole network.
-  const frame = results?.length
-    ? resultFrame(lngLatBoundsOfPoints(results))
-    : searched
-      ? NETWORK_BOUNDS
-      : undefined
-  const hasResults = Boolean(results?.length)
-  // Results keep clear of the zoom buttons at the foot, on the right; one object per panel height.
-  const fitPadding = useMemo(
-    () =>
-      panelPadding
-        ? hasResults
-          ? { ...panelPadding, right: ZOOM_CLEAR_PX, bottom: ZOOM_CLEAR_PX }
-          : panelPadding
-        : hasResults
-          ? PHONE_RESULTS_PADDING
-          : NARROW_PADDING,
-    [panelPadding, hasResults]
-  )
+  // Every line is on the board: nothing to add, so no Add lines.
+  const canAdd = LINE_ORDER.some((id) => !chosen.has(id))
+  // Wide: the map's open part is what the line list's panel leaves (at most half).
+  const fitPadding = useDiscoveryFitPadding(true) ?? NARROW_PADDING
   const routeLines = useStatusRouteLines(segments, on.join(","), hoveredId, dark)
-  const shown = all ? on : on.slice(0, STATUS_FIRST)
-  const hidden = api.statusOnlyThese
-    ? LINE_ORDER.filter((id) => !api.statusLines.includes(id))
-    : []
+  const shown = on
+  const hidden = api.statusTab === "all" ? api.allLinesHidden : []
+  const atDefault = api.statusTab === "stations" ? api.myStationsAtDefault : api.allLinesAtDefault
   const hide = (id: string) => {
-    api.setStatusLines(removeLine(on, id), "remove")
-    if (!api.statusOnlyThese) api.setStatusOnlyThese(true)
+    if (api.statusTab === "stations") api.removeMyStationsLine(id)
+    else api.removeAllLinesLine(id)
   }
   const show = (id: string) => {
-    const next = addLine(api.statusLines, id)
-    api.setStatusLines(next, "add")
-    if (LINE_ORDER.every((line) => next.includes(line)))
-      api.setStatusOnlyThese(false)
+    if (api.statusTab === "stations") api.addMyStationsLine(id)
+    else api.showAllLinesLine(id)
+  }
+  const reorder = (ids: readonly string[]) => {
+    if (api.statusTab === "stations") api.setMyStationsOrder(ids)
+    else api.setAllLinesOrder(ids)
   }
   // The board always reports at least one line, as the Hidden zone does.
   const toggle = (id: string) => {
@@ -209,41 +146,15 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   const hoverRow = (id: string) => (over: boolean) =>
     setHoveredId((current) => (over ? id : current === id ? null : current))
 
-  const boardStation = api.stations.find(
-    (station) =>
-      api.stopId != null &&
-      (station.id === api.stopId || station.aliasIds.includes(api.stopId))
-  )
-  const boardStationIds = api.stopId
-    ? [api.stopId, ...(boardStation ? [boardStation.id, ...boardStation.aliasIds] : [])]
-    : []
-
-  const field = (between?: ReactNode) => (
-    <EditorSearch
-      between={between}
-      api={api}
-      mode="rail"
-      placeholder="Station"
-      restingValue={api.stopId ? api.stationName : undefined}
-      // The Board's station is ticked in the results. It is the only one, so choosing it again keeps it.
-      chosenIds={boardStationIds}
-      onSelect={(hit) => pickStationHit(api, hit)}
-      onOpenChange={setSearching}
-      onResultPoints={(found) => {
-        setResults(found)
-        if (found?.length) setSearched(true)
-      }}
-    />
-  )
   const networkList = (
     <section
       aria-label="Every line"
       data-network-lines
       className={
         discoverySheet
-          ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+          ? cn("min-h-0 flex-1 basis-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
           : discoveryWide
-            ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            ? cn("min-h-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
             : "space-y-1"
       }
     >
@@ -263,55 +174,17 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
   )
   const editorMap = (
     <CustomiseEditorMap
-      points={points}
-      // A line is chosen from the list or by clicking it; a station result pin opens its card.
-      onSelect={(point) => {
-        setPreviewId(null)
-        setStationPreview(point)
-      }}
-      flyToBounds={frame}
+      points={NO_POINTS}
+      // A line is chosen from the list or by clicking it.
+      onSelect={() => undefined}
       initialView={NETWORK_VIEW}
       fitBounds={NETWORK_BOUNDS}
       fitPadding={fitPadding}
       routeLines={routeLines}
       onRouteLineHover={setHoveredId}
-      onRouteLineSelect={(id) => {
-        setStationPreview(null)
-        setPreviewId(id)
-      }}
+      onRouteLineSelect={setPreviewId}
       preview={
-        stationPreview ? (
-          <PinPreview
-            name={tidyDisplayName(stationPreview.name)}
-            chosen={isBoardStation(api, stationPreview)}
-            // The Board keeps one station: Add picks this one. Once it is the Board's, the card
-            // shows only that state (the tick), with no Remove.
-            removable={false}
-            onToggle={() =>
-              pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
-            }
-            onClose={() => setStationPreview(null)}
-          >
-            <ul>
-              <SearchResultRow
-                name={tidyDisplayName(stationPreview.name)}
-                lines={stationPreview.lineIds}
-                onSelect={() => {
-                  pickStationIds(api, stationPreview.id, stationPreview.aliasIds ?? [])
-                  if (!isBoardStation(api, stationPreview)) setStationPreview(null)
-                }}
-                pressed={isBoardStation(api, stationPreview)}
-                // Chosen: the card has no button below, so no hairline either.
-                bare={isBoardStation(api, stationPreview)}
-                end={
-                  isBoardStation(api, stationPreview) ? (
-                    <ChosenMark chosen />
-                  ) : undefined
-                }
-              />
-            </ul>
-          </PinPreview>
-        ) : previewId ? (
+        previewId ? (
           <PinPreview
             name={lineName(previewId)}
             chosen={chosen.has(previewId)}
@@ -327,78 +200,59 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
 
   return (
     <>
-      {discoverySheet ? (
-        <AddStopsSheet label="Add lines">
-          {field(editorMap)}
-          {searching ? null : networkList}
-        </AddStopsSheet>
-      ) : discoveryWide ? (
-        <EditorDiscovery>
-          {field()}
-          {searching ? null : networkList}
-        </EditorDiscovery>
-      ) : (
-        <div className="-mt-4">{field()}</div>
-      )}
+      <StatusModeSwitch api={api} />
+      {discoveryWide && !discoverySheet ? (
+        <EditorDiscovery>{networkList}</EditorDiscovery>
+      ) : null}
       {discoverySheet ? null : editorMap}
       {discoveryWide || discoverySheet ? null : networkList}
-      <div className="space-y-3">
-        {api.stopId ? <BoardStationHeader name={api.stationName} /> : null}
-        <p className="text-sm text-muted-foreground">
-          {api.statusFollows
-            ? `Lines at ${api.stationName} first, then your order.`
-            : "Your order, top first."}
-        </p>
-        {api.statusPending ? (
-          <button
-            type="button"
-            className={TEXT_LINK}
-            onClick={api.followStationLines}
-          >
-            Use the lines at {api.stationName}
-          </button>
-        ) : api.undoStationLines ? (
-          <button
-            type="button"
-            className={TEXT_LINK}
-            onClick={api.undoStationLines}
-          >
-            <Undo2Icon className="mr-1.5 size-4" aria-hidden />
-            Undo: back to your order
-          </button>
-        ) : null}
-      </div>
       <section aria-labelledby="customise-status-on" className="space-y-1">
-        <div className="flex items-center justify-between gap-3">
-          <SectionHeading id="customise-status-on">On the board</SectionHeading>
-          <span className="pt-2">
-            <StatusDots lines={on} />
-          </span>
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <div className="flex min-h-11 items-center">
+            <SectionHeading id="customise-status-on">On the board</SectionHeading>
+          </div>
+          <button
+            type="button"
+            disabled={atDefault}
+            onClick={api.statusTab === "stations" ? api.resetMyStations : api.resetAllLines}
+            className={cn("flex min-h-11 items-center text-sm underline underline-offset-4", atDefault ? "cursor-default text-muted-foreground/60 no-underline" : "text-foreground")}
+          >
+            Reset to default
+          </button>
         </div>
         <OrderedLineList
           label="Line status order"
           ids={shown}
           flush
+          item={(id) => ({
+            name: lineName(id),
+            body: (
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <LineBadge lineId={id} name={lineName(id)} className="shrink-0" />
+                {api.statusTab === "stations" && api.myStationsAdded.includes(id) ? (
+                  <RowPill>added</RowPill>
+                ) : null}
+                {api.statusTab === "all" && api.statusStationLines.includes(id) ? (
+                  <RowPill>at station</RowPill>
+                ) : null}
+              </span>
+            ),
+          })}
+          rowAtStation={(id) => api.statusTab === "all" && api.statusStationLines.includes(id)}
+          rowClassName={(id) => api.statusTab === "all" && api.statusStationLines.includes(id) ? "bg-foreground/[0.06]" : undefined}
           onPlace={(id, index) =>
-            api.setStatusLines(placeLine(on, id, index), "drag")
+            reorder(placeLine(on, id, index))
           }
-          onTop={(id) => api.setStatusLines(moveLineToTop(on, id), "top")}
+          onTop={(id) => reorder(moveLineToTop(on, id))}
+          menuRemove={{ onRemove: hide, canRemove: () => on.length > 1 }}
           footer={
-            on.length > STATUS_FIRST ? (
-              <p className="flex min-h-11 items-center justify-between text-sm text-muted-foreground">
-                <span>
-                  {all
-                    ? `${on.length} lines`
-                    : `${on.length - shown.length} more lines`}
-                </span>
-                <button
-                  type="button"
-                  className="min-h-11 text-foreground underline underline-offset-4"
-                  onClick={() => setAll((value) => !value)}
-                >
-                  {all ? "Show fewer" : `Show all ${on.length}`}
-                </button>
-              </p>
+            discoverySheet ? (
+              <div className={canAdd ? "pt-2" : undefined}>
+                <AddStopsSheet label="Add lines" showTrigger={canAdd}>
+                  <div className="shrink-0">{editorMap}</div>
+                  {networkList}
+                </AddStopsSheet>
+              </div>
             ) : null
           }
           hidden={{

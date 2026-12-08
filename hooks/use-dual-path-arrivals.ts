@@ -12,6 +12,7 @@ import { mergeArrivalsByTime } from "@/lib/tfl/board-bus-stops"
 import { createBrowserTflClient } from "@/lib/tfl/browser-tfl-client"
 import { getBoardStopArrivalsAction } from "@/lib/tfl/board-live-action"
 import { BOARD_RATE_LIMIT_INLINE } from "@/lib/tfl/board-rate-limit"
+import { withTidyTowards } from "@/lib/tfl/display-name"
 import { translateTflClientError } from "@/lib/tfl/tfl-error-translation"
 import {
   getLineArrivalsAction,
@@ -199,8 +200,10 @@ export const useDualPathArrivals = ({
       }
     }
 
-    const applySuccess = (arrivals: RealtimePrediction[]) => {
+    const applySuccess = (raw: RealtimePrediction[]) => {
       if (cancelled) return
+      // TfL's "Baker Street Or Great Portland Street" reads "or" on every row.
+      const arrivals = withTidyTowards(raw)
       setPollError(null)
       setRateLimited(false)
       setData(arrivals)

@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  Fragment,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -22,6 +24,9 @@ import {
   RiverEditor,
 } from "@/components/board/customise/editors"
 import { TrainsEditor } from "@/components/board/customise/trains-editor"
+import { KeptStopText } from "@/components/board/customise/kept-stop-name"
+import { useKeptStopName } from "@/components/board/customise/use-kept-stop-name"
+import type { StationLabelFormatResult } from "@/lib/tfl/station-typography"
 import { StatusEditor } from "@/components/board/customise/status-editor"
 import {
   ICON_BUTTON,
@@ -64,23 +69,36 @@ const TrainsSummary = ({ api }: { api: CustomiseController }) => {
     api.railLines.length > 0
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
+  const stationOf = (id: string) =>
+    api.stations.find((item) => item.id === id || item.aliasIds.includes(id))
+  /** A station's own, hub and member ids: its name is the one its rows painted. */
+  const idsOf = (id: string | null | undefined) => {
+    if (!id) return []
+    const station = stationOf(id)
+    return [id, ...(station ? [station.id, ...station.aliasIds] : [])]
+  }
   // Every chosen station, in board order (the first, then the rest).
   const names = [
-    tidyDisplayName(api.stationName),
+    { ids: idsOf(api.boardStopId), name: tidyDisplayName(api.stationName) },
     ...api.moreStopIds.flatMap((id) => {
-      const station = api.stations.find(
-        (item) => item.id === id || item.aliasIds.includes(id)
-      )
-      return station ? [tidyDisplayName(station.name)] : []
+      const station = stationOf(id)
+      return station ? [{ ids: idsOf(id), name: tidyDisplayName(station.name) }] : []
     }),
   ]
   return (
     <>
       <span className={SUB}>
-        <span className="text-pretty">{names.join(", ")}</span>
+        <span className="text-pretty">
+          {names.map(({ ids: stationIds, name }, index) => (
+            <Fragment key={`${stationIds[0] ?? name}-${index}`}>
+              {index > 0 ? ", " : null}
+              <KeptStopText ids={stationIds} name={name} />
+            </Fragment>
+          ))}
+        </span>
       </span>
       {ids.length > 0 ? (
-        <span className="mb-1 flex flex-wrap gap-1">
+        <span className="flex flex-wrap gap-1">
           {ids.map((id) => (
             <LineBadge key={id} lineId={id} name={lineName(id)} />
           ))}
@@ -108,19 +126,26 @@ const RiverSummary = ({ api }: { api: CustomiseController }) => {
   const { piers, ready } = useRiverMapPiers()
   const names = api.riverStops.flatMap((id) => {
     const pier = piers.find((item) => item.id === id)
-    return pier ? [tidyDisplayName(pier.name)] : []
+    return pier ? [{ id, name: tidyDisplayName(pier.name) }] : []
   })
   return (
     <span className={SUB}>
       <span className="min-w-0 text-pretty">
-        {ready && names.length > 0 ? names.join(", ") : " "}
+        {ready && names.length > 0
+          ? names.map(({ id, name }, index) => (
+              <Fragment key={id}>
+                {index > 0 ? ", " : null}
+                <KeptStopText ids={[id]} name={name} />
+              </Fragment>
+            ))
+          : " "}
       </span>
     </span>
   )
 }
 
 /**
- * Room beside the stop-letter badges, so the name can abbreviate then wrap
+ * Room beside the stop-letter badges, so the name can wrap before abbreviating
  * at full size, the same way search result names do.
  */
 const useNameRoom = () => {
@@ -148,8 +173,17 @@ const useNameRoom = () => {
   return { ref, room }
 }
 
-const BusesStopName = ({ name }: { name: string }) => {
+const BusesStopName = ({ id, name }: { id: string; name: string }) => {
   const { ref, room } = useNameRoom()
+  // The stop's one name: what its rows painted, else this fit (the search row's rule), kept for them.
+  const { kept, keep } = useKeptStopName([id])
+  const onFormat = useCallback(
+    (result: StationLabelFormatResult) => {
+      ref.current?.setAttribute("data-search-painted", result.lines.join(" ").replace(/\s+/g, " ").trim())
+      if (!kept && room !== undefined) keep(name, result)
+    },
+    [kept, keep, name, ref, room]
+  )
   useLayoutEffect(() => {
     const slot = ref.current
     if (!slot) return
@@ -160,17 +194,20 @@ const BusesStopName = ({ name }: { name: string }) => {
       if (widest > 0 && widest < room) slot.style.width = `${widest + 1}px`
     })
     return () => cancelAnimationFrame(frame)
-  }, [name, room, ref])
+  }, [name, room, ref, kept?.text])
   return (
-    <span ref={ref} className="min-w-0 flex-initial" aria-hidden>
+    <span ref={ref} data-stop-name={id} className="min-w-0 flex-initial" aria-hidden>
       <StationName
         name={name.replace(/\s+/g, " ")}
-        layout="auto"
+        layout={kept ? "fixed" : "auto"}
+        lines={kept ? [kept.text] : undefined}
+        fitBeforePaint
         maxWidth={room}
-        maxLines={1}
+        maxLines={2}
         allowAbbreviation
         allowScaleDown={false}
         nowrap={false}
+        onFormat={onFormat}
       />
     </span>
   )
@@ -205,7 +242,7 @@ const BusesSummary = ({ api }: { api: CustomiseController }) => {
     <span className="flex min-w-0 w-full flex-col text-sm text-muted-foreground">
       {stops.map((stop) => stop ? (
         <span key={stop.id} className="flex min-w-0 w-full items-center gap-1.5" aria-label={`${busStopDisplayName(stop.name)}${stop.letter ? `, stop ${stop.letter}` : ""}`}>
-          <BusesStopName name={busStopDisplayName(stop.name)} />
+          <BusesStopName id={stop.id} name={busStopDisplayName(stop.name)} />
           {stop.letter ? <StopLetterBadge letter={stop.letter} size="sm" className="shrink-0" /> : null}
         </span>
       ) : null)}
@@ -223,12 +260,12 @@ const BusesChips = ({ api }: { api: CustomiseController }) => {
         (routesOf(api.busStopRoutes, stop.id)?.includes(route) ?? true)
     )
   )
-  if (!ready) return <span aria-hidden className="mt-1 mb-1 block h-5" />
+  if (!ready) return <span aria-hidden className="mt-1 block h-5" />
   if (shown.length === 0) return null
   return (
     <RouteChipColumn
       routes={shown.length > 6 ? [...shown.slice(0, 6), `+${shown.length - 6}`] : shown}
-      className="mt-1 mb-1 w-full justify-start"
+      className="mt-1 w-full justify-start"
     />
   )
 }
@@ -252,7 +289,7 @@ const RowSummary = ({
     return <RiverSummary api={api} />
   if (!off && kind === "status")
     return (
-      <span className="mt-1 mb-1 block">
+      <span className="block">
         <StatusDots lines={statusOnBoard(api)} />
       </span>
     )
@@ -313,11 +350,10 @@ const PartRow = ({
             >
               <PanelRoundel kind={kind} />
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium">
+                <span data-part-title className="block text-sm font-medium">
                   {label}
                   {api.layout.solo === kind ? " · only this" : ""}
                 </span>
-                <RowSummary api={api} kind={kind} off={off} />
               </span>
             </button>
             {off ? (
@@ -343,14 +379,18 @@ const PartRow = ({
               </>
             )}
           </div>
-          {!off && kind === "bus" && api.busStops.length > 0 ? (
-            <div className="flex min-w-0">
-              <span className="flex min-w-0 flex-1 gap-2">
-                <span className="size-4 shrink-0" aria-hidden />
-                <BusesChips api={api} />
-              </span>
-            </div>
-          ) : null}
+          {/* The summary tucks up under the title's 48px tap target, so the title sits 4px above it and
+              the row keeps an even 14px above the title and below the summary. It lets taps through to
+              the title and pencil it overlaps; with no summary it collapses and the row stays 48px. */}
+          <div
+            data-part-summary
+            className="pointer-events-none ml-6 -mt-2.5 min-w-0 pb-3.5 empty:hidden"
+          >
+            <RowSummary api={api} kind={kind} off={off} />
+            {!off && kind === "bus" && api.busStops.length > 0 ? (
+              <BusesChips api={api} />
+            ) : null}
+          </div>
         </div>
       </div>
     </li>
