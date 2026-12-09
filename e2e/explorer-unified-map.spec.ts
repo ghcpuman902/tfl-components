@@ -65,7 +65,9 @@ const shownChipRows = (page: Page) =>
           kind: row.dataset.busChips,
           chips: row.children.length,
           text: row.textContent,
-          radius: getComputedStyle(row.children[0]!).borderRadius,
+          radius: row.firstElementChild
+            ? getComputedStyle(row.firstElementChild).borderRadius
+            : "",
           inside:
             box.left >= frame.left &&
             box.right <= frame.right &&

@@ -48,7 +48,8 @@ const waitForMap = async (page: Page) => {
 const overlappingLabels = (page: Page) =>
   page.evaluate((layers) => {
     const map = (window as unknown as { __tflMapTest: { maps: TestMap[] } })
-      .__tflMapTest.maps[0]!
+      .__tflMapTest.maps[0]
+    if (!map) throw new Error("No live map")
     const frame = map.getContainer().getBoundingClientRect()
     const shown = new Map<string, string>()
     const clashes = new Set<string>()
@@ -77,7 +78,8 @@ const overlappingLabels = (page: Page) =>
 const viewOf = (page: Page) =>
   page.evaluate(() => {
     const map = (window as unknown as { __tflMapTest: { maps: TestMap[] } })
-      .__tflMapTest.maps[0]!
+      .__tflMapTest.maps[0]
+    if (!map) throw new Error("No live map")
     const centre = map.getCenter()
     return { lat: centre.lat, lon: centre.lng, zoom: map.getZoom() }
   })
@@ -103,9 +105,9 @@ for (const width of [390, 1440]) {
           () =>
             (
               window as unknown as { __tflMapTest: { maps: TestMap[] } }
-            ).__tflMapTest.maps[0]!.queryRenderedFeatures(undefined, {
+            ).__tflMapTest.maps[0]?.queryRenderedFeatures(undefined, {
               layers: ["explorer-points-label-selected"],
-            }).length
+            }).length ?? 0
         )
       ).toBeGreaterThan(0)
     })
@@ -119,9 +121,11 @@ for (const width of [390, 1440]) {
       await waitForMap(page)
       for (const zoom of [12.5, 13.5, 14.5]) {
         await page.evaluate((z) => {
-          ;(
+          const map = (
             window as unknown as { __tflMapTest: { maps: TestMap[] } }
-          ).__tflMapTest.maps[0]!.jumpTo({ center: [-0.1236, 51.5015], zoom: z })
+          ).__tflMapTest.maps[0]
+          if (!map) throw new Error("No live map")
+          map.jumpTo({ center: [-0.1236, 51.5015], zoom: z })
         }, zoom)
         await page.waitForTimeout(4_000)
         const { shown, clashes } = await overlappingLabels(page)

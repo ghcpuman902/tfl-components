@@ -289,7 +289,10 @@ export const BusPointFinder = ({
     }
   }
 
-  const handleSearchHere = async (center: { lat: number; lon: number }) => {
+  const handleSearchHere = async (center: {
+    lat: number
+    lon: number
+  }): Promise<boolean> => {
     const { lat, lon } = truncateLatLon(center.lat, center.lon)
     const result = await runKeyed(async (client) => {
       const response = await client.stopPoint.getByGeoPoint({
@@ -311,6 +314,7 @@ export const BusPointFinder = ({
     setFitSearchKey((key) => key + 1)
     if (result.data[0]) onSelect(result.data[0], query)
     else setError("No bus stops in this area.")
+    return true
   }
 
   return (

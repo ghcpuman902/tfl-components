@@ -177,7 +177,10 @@ export const CyclePointFinder = ({
     }
   }
 
-  const handleSearchHere = async (center: { lat: number; lon: number }) => {
+  const handleSearchHere = async (center: {
+    lat: number
+    lon: number
+  }): Promise<boolean> => {
     const { lat, lon } = truncateLatLon(center.lat, center.lon)
     const result = await runKeyed(async (client) => {
       const nearby = await client.bikePoint.getByRadius({
@@ -198,6 +201,7 @@ export const CyclePointFinder = ({
     setFitSearchKey((key) => key + 1)
     if (autoSelectFirst && result.data[0]) onSelect(result.data[0], query)
     else if (!result.data[0]) setError("No docks in this area.")
+    return true
   }
 
   return (
