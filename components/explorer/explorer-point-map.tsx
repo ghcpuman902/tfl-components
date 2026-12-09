@@ -1849,6 +1849,51 @@ const placeBusChips = (
   }
 }
 
+/**
+ * What a bus pin's button draws and reads aloud. While this is unchanged the
+ * button is kept, so adding one stop does not rebuild every other pin.
+ */
+const busPinLook = (
+  point: ExplorerPoint,
+  marks: PinMarks,
+  routeChips: boolean
+): string =>
+  JSON.stringify([
+    point.id,
+    point.name,
+    point.stopLetter,
+    point.towards,
+    point.compassBearingDegrees,
+    point.lineIds,
+    routeChips,
+    marks.selected.has(point.id),
+    marks.multi,
+    pinMarkClass(point.id, marks),
+  ])
+
+/** The latest point and pick handler a kept bus pin's click reads. */
+type BusPinLive = {
+  look: string
+  point: ExplorerPoint
+  pick: (point: ExplorerPoint, event: MouseEvent) => void
+}
+
+const busPinLive = new WeakMap<HTMLElement, BusPinLive>()
+
+/** Pins stack in list order; a kept pin only moves when a new one would otherwise sit out of order. */
+const keepBusMarkerOrder = (elements: readonly HTMLElement[]) => {
+  const parent = elements[0]?.parentElement
+  if (!parent) return
+  const outOfOrder = elements.findIndex(
+    (element, i) =>
+      i > 0 &&
+      (elements[i - 1]?.compareDocumentPosition(element) ?? 0) &
+        Node.DOCUMENT_POSITION_PRECEDING
+  )
+  if (outOfOrder < 0) return
+  for (const element of elements.slice(outOfOrder - 1)) parent.append(element)
+}
+
 const syncBusMarkers = (
   map: maplibregl.Map,
   points: readonly ExplorerPoint[],
@@ -1883,17 +1928,38 @@ const syncBusMarkers = (
     onSelect(busPoints.find((entry) => entry.id === id) ?? point)
   }
   for (const point of busPoints) {
+    const selected = marks.selected.has(point.id)
     const existing = markers.get(point.id)
+    const live = existing ? busPinLive.get(existing.getElement()) : undefined
+    const look = busPinLook(point, marks, routeChips)
+    if (existing && live && live.look === look) {
+      // Nothing it draws has changed: keep the button, only follow its position and latest handlers.
+      live.point = point
+      live.pick = pick
+      existing.setLngLat([point.lon!, point.lat!])
+      setMarkerZIndex(existing.getElement(), selected)
+      continue
+    }
     if (existing) removeBusMarker(existing)
+    const state: BusPinLive = { look, point, pick }
     const marker = new maplibregl.Marker({
-      element: createBusStopMarkerElement(point, marks, pick, routeChips),
+      element: createBusStopMarkerElement(
+        point,
+        marks,
+        (_, event) => state.pick(state.point, event),
+        routeChips
+      ),
       anchor: "center",
     })
       .setLngLat([point.lon!, point.lat!])
       .addTo(map)
-    setMarkerZIndex(marker.getElement(), marks.selected.has(point.id))
+    busPinLive.set(marker.getElement(), state)
+    setMarkerZIndex(marker.getElement(), selected)
     markers.set(point.id, marker)
   }
+  keepBusMarkerOrder(
+    busPoints.flatMap((point) => markers.get(point.id)?.getElement() ?? [])
+  )
   showBusPins(map, markers, pinMinZoom, alwaysPinIds, marks.selected)
   spreadBusPins(map, markers, points)
   placeBusChips(map, markers)

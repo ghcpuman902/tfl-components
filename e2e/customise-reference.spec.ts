@@ -268,6 +268,35 @@ test.describe("Customise reference at 1440px", () => {
     expect(await rowMs(page)).toBeLessThan(150)
   })
 
+  test("adding a stop keeps the other pins on the map instead of rebuilding them", async ({ page }) => {
+    await openBuses(page)
+    const tagged = await page.locator(PINS).evaluateAll((pins) => {
+      for (const pin of pins) (pin as HTMLElement & { keptAcrossAdd?: boolean }).keptAcrossAdd = true
+      return pins.length
+    })
+    expect(tagged).toBeGreaterThan(3)
+    const rows = page.locator(`${SHEET} section[aria-labelledby="customise-bus-stops"] li`)
+    const before = await rows.count()
+    const field = page.locator(`${SHEET} [role=combobox]`).first()
+    await field.click()
+    await field.fill("Tower")
+    const options = page.locator("[data-search-results=contained] [role=option]")
+    await expect(options.nth(1)).toContainText(/Tower/i, { timeout: 20_000 })
+    const name = ((await options.nth(1).innerText()).split("\n")[0] ?? "").trim()
+    await options.filter({ hasText: name }).first().click()
+    await expect(rows).toHaveCount(before + 1, { timeout: 10_000 })
+    // Only the pin whose own look changed (the one just added) may be new; the rest are the same buttons.
+    await expect
+      .poll(
+        () =>
+          page.locator(PINS).evaluateAll(
+            (pins) => pins.filter((pin) => (pin as HTMLElement & { keptAcrossAdd?: boolean }).keptAcrossAdd).length
+          ),
+        { timeout: 10_000 }
+      )
+      .toBeGreaterThanOrEqual(tagged - 1)
+  })
+
   test("an added dock's row shows at once from its search row", async ({ page }) => {
     await openCycle(page)
     const rows = page.locator(`${SHEET} section[aria-labelledby="customise-cycle-docks"] li`)
