@@ -191,8 +191,8 @@ html[data-tfl-type-profile="johnston-compatible"] {
 
   /* Thin, low-contrast scrollbar — transparent track, soft thumb. */
   *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: var(--scrollbar-size, 6px);
+    height: var(--scrollbar-size, 6px);
   }
   *::-webkit-scrollbar-track {
     background: transparent;
@@ -215,8 +215,8 @@ html[data-tfl-type-profile="johnston-compatible"] {
       transparent;
   }
   [data-feedback-dialog]::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
+    width: min(4px, var(--scrollbar-size, 4px));
+    height: min(4px, var(--scrollbar-size, 4px));
   }
   [data-feedback-dialog]::-webkit-scrollbar-track {
     background: transparent;
@@ -233,22 +233,26 @@ html[data-tfl-type-profile="johnston-compatible"] {
 /*
  * Homepage + embedded Board: hide the page scrollbar and drop the reserved
  * gutter. Unlayered so this wins over `@layer base` (`scrollbar-gutter:
- * stable` and `*::-webkit-scrollbar { width: 6px }`). A leftover classic
- * gutter was a permanent strip beside the full-bleed landing canvas.
+ * stable` and the 6px `*::-webkit-scrollbar`). A leftover classic gutter was a
+ * permanent strip beside the full-bleed landing canvas.
+ *
+ * Nested scrollers hide theirs through the inherited `--scrollbar-size`, not
+ * a `html:has(...) *::-webkit-scrollbar` rule: a descendant selector behind
+ * `:has()` restyled the whole page whenever any element was added or removed
+ * (for example every map marker).
  */
 html:has(.landing-home),
 html:has(.board-embed),
 .board-embed {
   scrollbar-width: none;
   scrollbar-gutter: auto;
+  --scrollbar-size: 0px;
 }
 html:has(.landing-home) {
   overflow-x: clip;
 }
 html:has(.landing-home)::-webkit-scrollbar,
-html:has(.landing-home) *::-webkit-scrollbar,
 html:has(.board-embed)::-webkit-scrollbar,
-html:has(.board-embed) *::-webkit-scrollbar,
 .board-embed::-webkit-scrollbar {
   width: 0;
   height: 0;
@@ -256,9 +260,7 @@ html:has(.board-embed) *::-webkit-scrollbar,
   background: transparent;
 }
 html:has(.landing-home)::-webkit-scrollbar-thumb,
-html:has(.landing-home) *::-webkit-scrollbar-thumb,
 html:has(.board-embed)::-webkit-scrollbar-thumb,
-html:has(.board-embed) *::-webkit-scrollbar-thumb,
 .board-embed::-webkit-scrollbar-thumb {
   background: transparent;
 }
