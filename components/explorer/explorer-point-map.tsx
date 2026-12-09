@@ -2351,6 +2351,8 @@ export const ExplorerPointMap = ({
   const userGestureRef = useRef(false)
   const skipFollowSelectedRef = useRef(false)
   const userMovedSinceFitRef = useRef(false)
+  // Set by the person's own pan, zoom or drag: the opening fit then never runs.
+  const userTookCameraRef = useRef(false)
   const lastFitKeyRef = useRef(0)
   const showSearchHereRef = useRef(false)
   const searchOriginRef = useRef(searchOrigin)
@@ -2536,6 +2538,7 @@ export const ExplorerPointMap = ({
     const handleMoveStart = (event: maplibregl.MapLibreEvent) => {
       if (!event.originalEvent) return
       userGestureRef.current = true
+      userTookCameraRef.current = true
       // The user has taken the camera: a camera call that never moved (already there) no longer counts.
       if (programmaticMoveRef.current) {
         programmaticMoveRef.current = false
@@ -2930,7 +2933,10 @@ export const ExplorerPointMap = ({
       return fitPadding ?? defaultFitPadding(box.clientWidth, box.clientHeight)
     }
     const apply = () => {
+      // The opening fit waits for its points; a pan or zoom made meanwhile wins.
+      const opening = !lastFitSignatureRef.current
       lastFitSignatureRef.current = signature
+      if (opening && userTookCameraRef.current) return
       skipFollowSelectedRef.current = true
       programmaticMoveRef.current = true
       if (fitBounds) fitMapToBoundsBox(map, fitBounds, paddingForMap())
