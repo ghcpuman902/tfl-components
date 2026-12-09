@@ -1,5 +1,6 @@
 "use client"
 
+import { ICON_STROKE } from "@/lib/icon-stroke"
 import { useEffect, useRef, type ReactNode, type Ref } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
@@ -80,7 +81,7 @@ const GetStartedAdornment = ({ slug }: { slug: string }) => {
     return (
       <Telescope
         className="size-[1em]! text-sidebar-foreground opacity-40"
-        strokeWidth={2}
+        strokeWidth={ICON_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
         absoluteStrokeWidth={false}

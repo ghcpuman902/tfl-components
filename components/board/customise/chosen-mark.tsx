@@ -1,3 +1,4 @@
+import { ICON_STROKE_BOLD } from "@/lib/icon-stroke"
 import { CheckIcon, PlusIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -20,7 +21,7 @@ export const ChosenMark = ({
         className
       )}
     >
-      <CheckIcon className="size-3.5" strokeWidth={3} />
+      <CheckIcon className="size-3.5" strokeWidth={ICON_STROKE_BOLD} />
     </span>
   ) : (
     <span
