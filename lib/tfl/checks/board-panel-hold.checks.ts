@@ -36,7 +36,7 @@ export const boardPanelHoldChecks: readonly Check<Impl>[] = [
   {
     name: "reads only positive finite heights from storage, rounded",
     fix:
-      "have parseBoardPanelHeights keep only positive finite numbers, rounded with Math.round, and return an empty object for anything that is not a plain object.",
+      "have parseBoardPanelHeights keep only finite numbers that Math.round turns into a positive integer, and return an empty object for anything that is not a plain object.",
     run: (impl) => {
       assert.deepEqual(impl.parseBoardPanelHeights("x"), {})
       assert.deepEqual(
