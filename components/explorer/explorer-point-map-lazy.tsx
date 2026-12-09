@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic"
 import type { ComponentProps } from "react"
 
-const MapSkeleton = () => (
+export const MapSkeleton = () => (
   <div
     className="h-full min-h-72 w-full animate-pulse rounded-xl border border-border bg-muted"
     aria-hidden

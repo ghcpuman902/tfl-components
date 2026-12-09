@@ -242,3 +242,60 @@ test.describe("Explorer cycle hire map", () => {
     expect(tflCalls).toEqual([])
   })
 })
+
+test.describe("Explorer bus map: the pill when the search fails", () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  // A key in the browser, so the pill runs the search instead of asking for one.
+  const withKey = async (page: Page) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "tfl-user-api-key.v1",
+        JSON.stringify({
+          v: 1,
+          appKey: "a".repeat(32),
+          persist: "local",
+          savedAt: Date.now(),
+        })
+      )
+    })
+  }
+
+  test("shows a failed state, and a retry works again", async ({ page }) => {
+    test.setTimeout(120_000)
+    await withKey(page)
+    await page.route(/api\.tfl\.gov\.uk/, (route) => route.abort("failed"))
+    await openBusMap(page)
+    const pill = page.locator("[data-search-here-pill]")
+    await panBy(page, -160, -60)
+    await expect(pill).toHaveAttribute("data-search-here-pill", "ready")
+    await pill.click()
+    await expect(pill).toHaveAttribute("data-search-here-pill", "failed", {
+      timeout: 30_000,
+    })
+    await expect(pill).toHaveText("Search failed. Try again")
+    // It stays until the user tries again.
+    await pill.click()
+    await expect(pill).toHaveAttribute("data-search-here-pill", /loading|failed/)
+  })
+
+  test("shows a timed-out state when the request never answers", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await withKey(page)
+    // Held back: no answer, no failure.
+    await page.route(/api\.tfl\.gov\.uk/, () => new Promise(() => {}))
+    await openBusMap(page)
+    const pill = page.locator("[data-search-here-pill]")
+    await panBy(page, -160, -60)
+    await expect(pill).toHaveAttribute("data-search-here-pill", "ready")
+    await pill.click()
+    await expect(pill).toHaveAttribute("data-search-here-pill", "loading")
+    await expect(pill).toHaveText("Searching…")
+    await expect(pill).toHaveAttribute("data-search-here-pill", "timeout", {
+      timeout: 30_000,
+    })
+    await expect(pill).toHaveText("Search timed out. Try again")
+  })
+})

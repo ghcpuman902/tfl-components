@@ -593,7 +593,7 @@ const stationMarksZoomScaled = (stationFill?: string) =>
  * Which labels win when they would overlap: lower keys place first.
  * Stations first, interchanges before single-line stations (more lines and
  * modes rank higher), then cycle docks, then bus stops. The selected label has
- * its own layer and ignores collisions.
+ * its own layer: it always shows, and the other names keep clear of it.
  */
 
 const LABEL_SORT_KEY = [
@@ -673,7 +673,8 @@ const LABEL_CURVE = labelZoomCurve(STATION_LABEL_PX)
 const labelLayout = (
   selected: boolean,
   avoidEdges = false,
-  zoomScaled = false
+  zoomScaled = false,
+  chosenOutranksChips = false
 ): maplibregl.SymbolLayerSpecification["layout"] => ({
   "text-field": ["coalesce", ["get", "name"], ""],
   "text-font": ["Noto Sans Regular"],
@@ -719,8 +720,11 @@ const labelLayout = (
   "text-max-width": 8,
   "text-padding": 1,
   "text-optional": !selected,
+  // The chosen name always shows. It still takes its place in the collision
+  // index, so every other name keeps clear of it, except on the bus map, where
+  // route chips sit by the stop and must not give way to its name.
   "text-allow-overlap": selected,
-  "text-ignore-placement": selected,
+  "text-ignore-placement": selected && chosenOutranksChips,
 })
 
 const searchCirclePaint = (dark: boolean) => {
@@ -1042,7 +1046,7 @@ const addExplorerLayers = (
       filter: busLabels
         ? ["boolean", ["get", "selected"], false]
         : ["all", STATION_ONLY, ["boolean", ["get", "selected"], false]],
-      layout: labelLayout(true, avoidEdges, zoomScaled),
+      layout: labelLayout(true, avoidEdges, zoomScaled, busTiers),
       paint: {
         ...stationLabelPaint(dark),
         "text-halo-width": 2,
@@ -2727,6 +2731,11 @@ export const ExplorerPointMap = ({
     })
 
     mapRef.current = map
+    // Test seam: a spec that sets window.__tflMapTest receives each live map.
+    const testSeam = (
+      window as unknown as { __tflMapTest?: { maps: unknown[] } }
+    ).__tflMapTest
+    testSeam?.maps.push(map)
 
     if (railLines) {
       void loadRailLines().then((lines) => {
@@ -2745,6 +2754,7 @@ export const ExplorerPointMap = ({
         disposeCycleMarker(entry)
       }
       cycleMarkers.clear()
+      if (testSeam) testSeam.maps = testSeam.maps.filter((m) => m !== map)
       map.remove()
       mapRef.current = null
     }

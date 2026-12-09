@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { TfLPointPicker } from "@/components/explorer/tfl-point-picker"
-import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
+import {
+  ExplorerPointMapLazy,
+  MapSkeleton,
+} from "@/components/explorer/explorer-point-map-lazy"
+import { useExplorerStartView } from "@/components/explorer/use-explorer-start-view"
 import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrome"
 import {
   getGeolocation,
@@ -23,9 +27,12 @@ import {
   useSettledUserView,
 } from "@/components/board/customise/use-editor-map-points"
 import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
+import { CENTRAL_LONDON_STOPS_VIEW } from "@/lib/tfl/explorer-start-view"
 
 type CyclePointFinderProps = {
   selectedId?: string | null
+  /** A dock picked by link or click; the default first row is not one. */
+  chosenId?: string | null
   onSelect: (point: ExplorerPoint, query?: string) => void
   view: ExplorerView
   onViewChange: (view: ExplorerView) => void
@@ -42,6 +49,7 @@ type CyclePointFinderProps = {
 
 export const CyclePointFinder = ({
   selectedId,
+  chosenId,
   onSelect,
   view,
   onViewChange,
@@ -82,12 +90,20 @@ export const CyclePointFinder = ({
     const box = lngLatBoundsOfPoints(found)
     if (box) setResultFit((last) => ({ box, key: (last?.key ?? 0) + 1 }))
   }
-  const [openAt] = useState(() => {
+  // As the bus map: the saved Board's dock, else the nearest to a location
+  // already allowed, else a chosen dock, else the first listed dock.
+  const [fallbackView] = useState(() => {
     const first =
       initialPoints.find((point) => point.id === selectedId) ?? initialPoints[0]
     return first?.lat != null && first.lon != null
       ? { lat: first.lat, lon: first.lon, zoom: MAP_SELECTED_ZOOM }
-      : undefined
+      : CENTRAL_LONDON_STOPS_VIEW
+  })
+  const { view: openAt } = useExplorerStartView({
+    domain: "cycle",
+    points: initialPoints,
+    chosenId,
+    fallback: fallbackView,
   })
 
   const searchDocks = async (trimmed: string, preferId?: string | null) => {
@@ -201,23 +217,27 @@ export const CyclePointFinder = ({
       onSearchValueChange={setQuery}
       addedIds={addedIds}
       addable={addable}
-      renderMap={(props) => (
-        <ExplorerPointMapLazy
-          {...props}
-          points={mapPoints}
-          initialView={openAt}
-          followSelected={false}
-          onViewChange={onMapView}
-          flyToBounds={resultFit?.box}
-          flyToKey={resultFit?.key ?? 0}
-          onSearchHere={handleSearchHere}
-          searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
-          searchHereLoading={loading}
-          searchHereOptIn
-          fitSearchKey={fitSearchKey}
-          searchOrigin={searchOrigin}
-        />
-      )}
+      renderMap={(props) =>
+        openAt ? (
+          <ExplorerPointMapLazy
+            {...props}
+            points={mapPoints}
+            initialView={openAt}
+            followSelected={false}
+            onViewChange={onMapView}
+            flyToBounds={resultFit?.box}
+            flyToKey={resultFit?.key ?? 0}
+            onSearchHere={handleSearchHere}
+            searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
+            searchHereLoading={loading}
+            searchHereOptIn
+            fitSearchKey={fitSearchKey}
+            searchOrigin={searchOrigin}
+          />
+        ) : (
+          <MapSkeleton />
+        )
+      }
     />
   )
 }

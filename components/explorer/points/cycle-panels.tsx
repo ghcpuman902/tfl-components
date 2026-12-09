@@ -47,6 +47,7 @@ export const PointsCycleFind = ({
       lead={
         <CyclePointFinder
           selectedId={selected?.id ?? state.id}
+          chosenId={state.id}
           view={state.view}
           onViewChange={(view) =>
             pushExplorerHref(buildExplorerHref({ view }, state))

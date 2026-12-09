@@ -72,6 +72,7 @@ export const PointsBusFind = ({
       lead={
         <BusPointFinder
           selectedId={selected?.id ?? state.id}
+          chosenId={state.id}
           view={state.view}
           onViewChange={(view) =>
             pushExplorerHref(buildExplorerHref({ view }, state))
