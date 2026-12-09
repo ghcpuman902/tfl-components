@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import type { Metadata } from "next"
 import { describe, it } from "node:test"
 import {
   BOARD_HOME_TITLE,
@@ -17,6 +18,10 @@ import { DOCS_ENTRIES } from "./docs-catalog"
 import { COMPARE_ALTERNATIVES } from "./compare/alternatives"
 import { OG_IMAGE, OG_IMAGE_URL } from "./og/image"
 import { BOARD_VIEW_MANIFEST_PATH } from "./tfl/board-view-manifest"
+
+/** Next's Twitter metadata is a union; only some members carry `card`. */
+const twitterCard = (meta: Metadata) =>
+  meta.twitter && "card" in meta.twitter ? meta.twitter.card : undefined
 
 const REQUIRED_ROUTES = [
   "home",
@@ -68,7 +73,7 @@ describe("route metadata", () => {
       assert.equal(meta.openGraph?.url, expectedUrl, key)
       assert.equal(meta.twitter?.title, input.title, key)
       assert.equal(meta.twitter?.description, input.description, key)
-      assert.equal(meta.twitter?.card, "summary_large_image", key)
+      assert.equal(twitterCard(meta), "summary_large_image", key)
       assert.deepEqual(
         meta.openGraph?.images,
         [SOCIAL_IMAGE],
@@ -162,7 +167,7 @@ describe("route metadata", () => {
     })
     assert.equal(home.openGraph?.title, BOARD_HOME_TITLE)
     assert.equal(home.openGraph?.siteName, BOARD_SITE_NAME)
-    assert.equal(home.twitter?.card, "summary_large_image")
+    assert.equal(twitterCard(home), "summary_large_image")
     assert.deepEqual(home.title, { absolute: BOARD_HOME_TITLE })
   })
 
@@ -201,6 +206,6 @@ describe("route metadata", () => {
       `${SITE_URL}/docs/tube-rail-arrivals`
     )
     assert.equal(meta.openGraph?.url, `${SITE_URL}/docs/tube-rail-arrivals`)
-    assert.equal(meta.twitter?.card, "summary_large_image")
+    assert.equal(twitterCard(meta), "summary_large_image")
   })
 })

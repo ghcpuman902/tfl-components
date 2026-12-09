@@ -8,7 +8,7 @@
 import { createRequire } from "node:module"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { Renderer } from "@takumi-rs/core"
+import { Renderer, type Node } from "@takumi-rs/core"
 import { LINE_NAME_TIERS } from "../lib/tfl/line-names"
 
 const require = createRequire(import.meta.url)
@@ -17,8 +17,8 @@ const helpersRoot = createRequire(require.resolve("@takumi-rs/core")).resolve(
   "@takumi-rs/helpers"
 )
 const { container, text } = require(helpersRoot) as {
-  container: (p: object) => object
-  text: (p: object) => object
+  container: (p: object) => Node
+  text: (p: object) => Node
 }
 
 /** Must match `components/og/board-share-live-og-image.tsx` chip slots. */

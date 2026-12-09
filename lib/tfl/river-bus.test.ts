@@ -25,7 +25,8 @@ describe("RIVER_BUS_LINE_IDS", () => {
     assert.deepEqual(RIVER_BUS_LINE_IDS, fromSnapshot)
     assert.ok(RIVER_BUS_LINE_IDS.includes("rb1"))
     assert.ok(RIVER_BUS_LINE_IDS.includes("woolwich-ferry"))
-    assert.equal(RIVER_BUS_LINE_IDS.includes("rb2"), false)
+    const lineIds: readonly string[] = RIVER_BUS_LINE_IDS
+    assert.equal(lineIds.includes("rb2"), false)
   })
 })
 

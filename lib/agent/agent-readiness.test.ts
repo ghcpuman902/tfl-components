@@ -135,8 +135,9 @@ test("public catalogue describes the existing product routes", () => {
     ["board", "tfl-components", "tfl-ts"]
   )
   const tflTs = catalog.data.products.find((product) => product.id === "tfl-ts")
-  assert.ok(tflTs && "commands" in tflTs)
-  assert.match(tflTs.commands.mcp, /tfl-ts@latest mcp/)
+  const commands = tflTs && "commands" in tflTs ? tflTs.commands : undefined
+  assert.ok(commands)
+  assert.match(commands.mcp, /tfl-ts@latest mcp/)
   assert.ok(catalog.data.components.length >= 5)
   assert.ok(
     catalog.data.components.every(
@@ -213,7 +214,7 @@ test("machine-readable route handlers return the declared formats", async () => 
 })
 
 test("structured data identifies the real project without a fabricated organisation", () => {
-  const types = SITE_STRUCTURED_DATA["@graph"].map((node) => node["@type"])
+  const types: string[] = SITE_STRUCTURED_DATA["@graph"].map((node) => node["@type"])
   assert.ok(types.includes("WebSite"))
   // WebApplication is schema.org's SoftwareApplication subtype for web apps.
   assert.ok(types.includes("WebApplication"))

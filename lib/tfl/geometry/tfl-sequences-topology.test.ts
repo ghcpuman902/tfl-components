@@ -16,7 +16,7 @@ const stationsFromBundle = (bundle: {
     features?: {
       id?: string | number
       geometry?: { type?: string; coordinates?: number[] }
-      properties: { featureId?: string; name?: string; label?: string }
+      properties: { featureId?: string; name: string; label?: string }
     }[]
   }
 }): TrackStation[] =>

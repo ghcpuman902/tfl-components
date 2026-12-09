@@ -34,7 +34,9 @@ const idsOf = (rows: { arrival: RealtimePrediction }[]) =>
 const groupNames = (groups: { lineName: string }[]) =>
   groups.map((group) => group.lineName)
 
-const boundLabels = (groups: { bounds: { label: string | null }[] }[]) =>
+const boundLabels = (
+  groups: { lineName: string; bounds: { label: string | null }[] }[]
+) =>
   groups.flatMap((group) =>
     group.bounds.map((bound) => `${group.lineName}:${bound.label ?? "none"}`)
   )

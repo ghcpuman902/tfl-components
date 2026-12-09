@@ -107,14 +107,16 @@ describe("normaliseRouteSequence", () => {
   })
 
   it("ignores crowding-like fields and duplicate branches", () => {
+    // TfL sends fields the normaliser does not read, such as lineStrings.
+    const noisy = {
+      lineStrings: ["noisy"],
+      orderedLineRoutes: [
+        { name: "Walthamstow", naptanIds: ["A", "B"] },
+        { name: "Walthamstow", naptanIds: ["A", "B"] },
+      ],
+    }
     const first = routePayload(
-      normaliseRouteSequence("victoria", "inbound", {
-        lineStrings: ["noisy"],
-        orderedLineRoutes: [
-          { name: "Walthamstow", naptanIds: ["A", "B"] },
-          { name: "Walthamstow", naptanIds: ["A", "B"] },
-        ],
-      }).route
+      normaliseRouteSequence("victoria", "inbound", noisy).route
     )
     const second = routePayload(
       normaliseRouteSequence("victoria", "inbound", {

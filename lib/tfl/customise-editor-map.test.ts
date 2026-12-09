@@ -248,11 +248,13 @@ describe("customise editor map fit", () => {
   it("bounds every loaded pier and pads a single point", () => {
     const chelsea = { lat: 51.484, lon: -0.146 }
     const greenwich = { lat: 51.484, lon: -0.009 }
+    // A pier with no coordinates yet (only a name) is skipped.
+    const unplaced: { name: string; lat?: number; lon?: number } = { name: "skip" }
     const box = lngLatBoundsOfPoints([
       chelsea,
       { lat: 51.506, lon: -0.027 },
       greenwich,
-      { name: "skip" },
+      unplaced,
     ])
     assert.deepEqual(box, {
       west: -0.146,

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
+  },
+  "include": ["next-env.d.ts", "**/*.test.ts", "scripts/**/*.ts", "scripts/**/*.mts"],
+  "exclude": ["node_modules", "reference", "_*", "scripts/scratch"]
+}
