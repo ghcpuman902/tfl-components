@@ -6,7 +6,7 @@ import { PointsRiverFind } from "@/components/explorer/points/river-panels"
 import { LinesTubeRailPanel } from "@/components/explorer/lines/tube-rail-panels"
 import { LinesBusPanel } from "@/components/explorer/lines/bus-panels"
 import { LinesRiverPanel } from "@/components/explorer/lines/river-panels"
-import { ExploreBodySkeleton } from "@/components/tfl/page-skeletons"
+import { ExplorerPanelPending } from "@/components/explorer/explorer-panel-pending"
 import {
   domainsForKind,
   parseExplorerPath,
@@ -176,7 +176,7 @@ export function generateStaticParams() {
 
 export default function DocsExplorerPage({ params }: PageProps) {
   return (
-    <Suspense fallback={<ExploreBodySkeleton />}>
+    <Suspense fallback={<ExplorerPanelPending />}>
       <DocsExplorerFromParams params={params} />
     </Suspense>
   )
@@ -189,7 +189,7 @@ async function DocsExplorerFromParams({ params }: PageProps) {
   return (
     <Suspense
       key={`${state.kind}:${state.domain}`}
-      fallback={<ExploreBodySkeleton />}
+      fallback={<ExplorerPanelPending />}
     >
       <ExplorerActivePanel state={state} />
     </Suspense>

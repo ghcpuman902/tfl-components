@@ -1,7 +1,8 @@
 "use client"
 
-import type { ReactNode } from "react"
-import { useRouter } from "next/navigation"
+import { useOptimistic, useTransition, type ReactNode } from "react"
+import { useRouter, useSelectedLayoutSegments } from "next/navigation"
+import { ExplorerPanelPending } from "@/components/explorer/explorer-panel-pending"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DOMAIN_TAB_LIST_CLASS, DOMAIN_TILE_TRIGGER_CLASS } from "@/components/ui/folder-tabs"
 import {
@@ -14,6 +15,8 @@ import {
   domainLabel,
   domainsForKind,
   kindLabel,
+  parseExplorerPath,
+  DEFAULT_EXPLORER_STATE,
   type ExplorerDomain,
   type ExplorerKind,
   type ExplorerState,
@@ -44,6 +47,10 @@ const domainTilesForKind = (kind: ExplorerKind): readonly DomainTile[] => {
   return DOMAIN_TILES.filter((tile) => available.has(tile.value))
 }
 
+/** Stable elements: the chrome re-renders on URL changes, the artwork does not. */
+const POINTS_ART = <PointsSvgArt />
+const LINES_ART = <LinesKindArt />
+
 const KIND_TRIGGER_CLASS =
   "group relative flex aspect-[4/5] w-full cursor-pointer flex-col overflow-hidden rounded-(--explorer-radius) border-0 bg-muted p-0 text-left opacity-55 saturate-50 shadow-none transition-[opacity,filter,box-shadow] duration-300 hover:opacity-80 hover:saturate-75 hover:shadow-lg data-active:bg-muted data-active:opacity-100 data-active:saturate-100 data-active:shadow-xl data-active:hover:opacity-100 data-active:hover:saturate-100 sm:aspect-video dark:data-active:bg-muted [&_svg]:size-full [&_svg]:max-w-none [&_svg]:shrink-0"
 
@@ -66,19 +73,38 @@ const DomainTileLabel = ({
 )
 
 type ExplorerShellProps = {
-  state: ExplorerState
   children?: ReactNode
 }
 
-/**
- * Kind → Domain chrome. Path state comes from the server layout so this
- * client tree does not call `usePathname()` during prerender.
- */
-export const ExplorerShell = ({ state, children }: ExplorerShellProps) => {
-  const router = useRouter()
+type TabState = Pick<ExplorerState, "kind" | "domain">
 
-  const navigate = (next: Partial<ExplorerState>) => {
-    router.push(buildExplorerHref(next, state), { scroll: false })
+/**
+ * Kind → Domain chrome. It sits above the `[[...segments]]` route, whose key
+ * changes with every path, so the tabs stay mounted while the panel below is
+ * swapped. The selected tab flips on the click (`useOptimistic` inside the
+ * navigation transition); only the panel shows a loading state until the
+ * route arrives. The current kind and domain come from the router's own
+ * segments, so station and line clicks that only push the URL do not
+ * re-render the chrome.
+ */
+export const ExplorerShell = ({ children }: ExplorerShellProps) => {
+  const router = useRouter()
+  const [segment] = useSelectedLayoutSegments()
+  const routed = parseExplorerPath(segment ? segment.split("/") : [])
+  const [state, setOptimistic] = useOptimistic<TabState, TabState>(
+    { kind: routed.kind, domain: routed.domain },
+    (_current, next) => next
+  )
+  const [, startTransition] = useTransition()
+  const pending = state.kind !== routed.kind || state.domain !== routed.domain
+  const navigate = (next: TabState & Partial<ExplorerState>) => {
+    startTransition(() => {
+      setOptimistic({ kind: next.kind, domain: next.domain })
+      router.push(
+        buildExplorerHref(next, { ...DEFAULT_EXPLORER_STATE, ...state }),
+        { scroll: false }
+      )
+    })
   }
 
   const domainTiles = domainTilesForKind(state.kind)
@@ -111,7 +137,7 @@ export const ExplorerShell = ({ state, children }: ExplorerShellProps) => {
           >
             <TabsTrigger value="points" className={KIND_TRIGGER_CLASS}>
               <div className="absolute inset-0 size-full overflow-hidden rounded-[inherit]">
-                <PointsSvgArt />
+                {POINTS_ART}
               </div>
               <div className="absolute bottom-3 left-3 z-10 sm:bottom-4 sm:left-5">
                 <span className="text-xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-3xl">
@@ -122,7 +148,7 @@ export const ExplorerShell = ({ state, children }: ExplorerShellProps) => {
 
             <TabsTrigger value="lines" className={KIND_TRIGGER_CLASS}>
               <div className="absolute inset-0 size-full overflow-hidden rounded-[inherit]">
-                <LinesKindArt />
+                {LINES_ART}
               </div>
               <div className="absolute bottom-3 left-3 z-10 sm:bottom-4 sm:left-5">
                 <span className="text-xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-3xl">
@@ -139,6 +165,7 @@ export const ExplorerShell = ({ state, children }: ExplorerShellProps) => {
             const domain = value as ExplorerDomain
             if (domainsForKind(state.kind).includes(domain)) {
               navigate({
+                kind: state.kind,
                 domain,
                 id: undefined,
                 q: undefined,
@@ -167,7 +194,13 @@ export const ExplorerShell = ({ state, children }: ExplorerShellProps) => {
         </Tabs>
       </div>
 
-      {children}
+      {pending ? (
+        <ExplorerPanelPending
+          onRetry={() => navigate({ kind: state.kind, domain: state.domain })}
+        />
+      ) : (
+        children
+      )}
     </div>
   )
 }

@@ -26,8 +26,13 @@ export const LinesTubeRailPanel = ({
   detailsPromise,
 }: LinesTubeRailPanelProps) => {
   const state = useExplorerChromeState(pathState)
-  const { selectedLine, direction, handleSelectLine, handleDirectionChange } =
-    useOptimisticLine(lines, state)
+  const {
+    selectedLine,
+    direction,
+    detailsPending,
+    handleSelectLine,
+    handleDirectionChange,
+  } = useOptimisticLine(lines, state)
 
   const initialId =
     lines.find((line) => line.id.toLowerCase() === pathState.id?.toLowerCase())
@@ -79,7 +84,7 @@ export const LinesTubeRailPanel = ({
           direction={direction}
           domain="tube-rail"
           detailsPromise={currentDetails}
-          detailsPending={false}
+          detailsPending={detailsPending}
           shallowDirection
           onDirectionChange={handleDirectionChange}
         />
