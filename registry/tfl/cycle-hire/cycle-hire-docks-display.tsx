@@ -584,7 +584,7 @@ const usePageTrack = (pageCount: number) => {
   const goToPage = useCallback(
     (index: number) => {
       const safe = Math.min(Math.max(0, index), Math.max(0, pageCount - 1))
-      scrollTrackToSlide(containerRef.current, slideRefs.current[safe])
+      scrollTrackToSlide(containerRef.current, slideRefs.current[safe] ?? null)
       setActivePage(safe)
     },
     [pageCount]
@@ -794,8 +794,9 @@ export const CycleHireDocksDisplay = ({
     )
   }
 
-  if (data.length === 1) {
-    const dock = data[0]
+  const [onlyDock] = data
+  if (data.length === 1 && onlyDock) {
+    const dock = onlyDock
     return (
       <div className={cn("w-full overflow-hidden", className)} style={style}>
         {singleDockVariant === "stacked" ? (

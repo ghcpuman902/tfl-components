@@ -61,7 +61,8 @@ export const boundingBoxFromGeometries = (
   let minLat = Infinity
   let maxLon = -Infinity
   let maxLat = -Infinity
-  const consider = (lon: number, lat: number) => {
+  const consider = (lon: number | undefined, lat: number | undefined) => {
+    if (lon === undefined || lat === undefined) return
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return
     minLon = Math.min(minLon, lon)
     minLat = Math.min(minLat, lat)

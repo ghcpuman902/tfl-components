@@ -425,6 +425,13 @@ export const TOKEN_BY_ID = Object.fromEntries(
   TOKENS.map((token) => [token.id, token])
 ) as Record<string, LandingToken>
 
+/** A token every class mapping relies on; a missing one is a palette bug. */
+const tokenById = (id: string): LandingToken => {
+  const token = TOKEN_BY_ID[id]
+  if (!token) throw new Error(`missing landing token ${id}`)
+  return token
+}
+
 const SEMANTIC_CLASS: Readonly<Record<number, string>> = {
   1: "kicker",
   2: "kicker",
@@ -529,7 +536,7 @@ export const heroArtworkStyleSheet = (
   scope = ""
 ): string => {
   const prefix = scope === "" ? "" : `${scope} `
-  const colourOf = (tokenId: string) => tokenCss(TOKEN_BY_ID[tokenId], scheme)
+  const colourOf = (tokenId: string) => tokenCss(tokenById(tokenId), scheme)
   const rules: string[] = []
   for (const [clsRaw, tokenId] of Object.entries(CLASS_TO_TOKEN)) {
     const cls = Number(clsRaw)
@@ -568,10 +575,10 @@ export const heroArtworkThemeStyleSheet = (): string =>
     `html:has(.landing-home) body { background: ${LANDING_PAPER.light}; }`,
     `html.dark:has(.landing-home) body { background: ${LANDING_PAPER.dark}; }`,
     LANDING_TOUCH_CHROME_RULES,
-    `.landing-hero-wall-fill { background: ${tokenCss(TOKEN_BY_ID["wall-front"], "light")}; }`,
-    `.dark .landing-hero-wall-fill { background: ${tokenCss(TOKEN_BY_ID["wall-front"], "dark")}; }`,
-    `.landing-hero-floor-fill { background: ${tokenCss(TOKEN_BY_ID["floor"], "light")}; }`,
-    `.dark .landing-hero-floor-fill { background: ${tokenCss(TOKEN_BY_ID["floor"], "dark")}; }`,
+    `.landing-hero-wall-fill { background: ${tokenCss(tokenById("wall-front"), "light")}; }`,
+    `.dark .landing-hero-wall-fill { background: ${tokenCss(tokenById("wall-front"), "dark")}; }`,
+    `.landing-hero-floor-fill { background: ${tokenCss(tokenById("floor"), "light")}; }`,
+    `.dark .landing-hero-floor-fill { background: ${tokenCss(tokenById("floor"), "dark")}; }`,
     `.landing-hero-copy { color: #fff; }`,
     `.landing-hero-caption { color: #fff; text-shadow: 0 2px 20px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.55); }`,
   ].join("\n")

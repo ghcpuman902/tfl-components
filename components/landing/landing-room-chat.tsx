@@ -71,7 +71,7 @@ const BoardBeat = ({ onBoardClick }: { onBoardClick?: () => void }) => (
 const assistantBeats = (
   greeting: string,
   onBoardClick?: () => void
-): ChatLine[] => [
+): [ChatLine, ...ChatLine[]] => [
   { id: "intro", content: <IntroBeat greeting={greeting} /> },
   { id: "board", content: <BoardBeat onBoardClick={onBoardClick} /> },
   {

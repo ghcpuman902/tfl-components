@@ -27,7 +27,7 @@ describe("site navigation", () => {
     const desktop = primaryLinksForPlacement("desktop")
     assert.deepEqual(
       primaryLinksForPlacement("mobile").map((link) => link.label),
-      [desktop[0].label, desktop[desktop.length - 1].label]
+      [desktop[0]?.label, desktop.at(-1)?.label]
     )
     assert.equal(MORE_MENU_NAME, "More")
     assert.equal(showMoreForPlacement("mobile"), true)

@@ -11,7 +11,7 @@ const CONTRACT = [
 
 test.describe("board api v1 contract", () => {
   for (const { path, body, row, rows } of CONTRACT) {
-    test(path.split("?")[0], async ({ request }) => {
+    test(path.replace(/\?.*$/, ""), async ({ request }) => {
       const response = await request.get(`/api/board/v1/${path}`)
       expect(response.status()).toBe(200)
       expect(response.headers()["cache-control"]).toMatch(/^public, max-age=0, s-maxage=\d+, stale-while-revalidate=\d+$/)

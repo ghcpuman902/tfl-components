@@ -158,7 +158,8 @@ export const pickRailArrivals = (
   const usable = arrivals
     .filter((a) => a.lineId && (wanted.size === 0 || wanted.has(a.lineId)))
     .sort(byTime)
-  if (usable.length === 0) return null
+  const [earliest] = usable
+  if (!earliest) return null
 
   const lead = priority?.find((item) =>
     usable.some((a) => a.lineId === item.line)
@@ -166,7 +167,7 @@ export const pickRailArrivals = (
   const lineId =
     lead?.line ??
     lineIds.find((id) => usable.some((a) => a.lineId === id)) ??
-    usable[0].lineId ??
+    earliest.lineId ??
     ""
   const onLine = usable.filter((a) => a.lineId === lineId)
   const leadBound = lead?.bound
@@ -174,6 +175,7 @@ export const pickRailArrivals = (
     (leadBound
       ? onLine.find((a) => matchesPriorityBound(a.platformName, leadBound))
       : undefined) ?? onLine[0]
+  if (!first) return null
   const key = boundKey(first.platformName)
   const rows = onLine
     .filter((a) => boundKey(a.platformName) === key)

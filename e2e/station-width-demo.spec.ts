@@ -46,9 +46,9 @@ const visiblePaint = async (page: Page, width: number) =>
       r.left - boxRect.left,
       boxRect.right - r.right,
     ])
-    const sized = unique.length ? unique : []
-    const fontSize = sized.length
-      ? Number.parseFloat(getComputedStyle(sized[0]).fontSize)
+    const [firstText] = unique
+    const fontSize = firstText
+      ? Number.parseFloat(getComputedStyle(firstText).fontSize)
       : 0
     return {
       text: lines.join("\n"),

@@ -42,8 +42,9 @@ export const busArrivalsRequest = (
   raw: string | null | undefined
 ): { stopPointId: string; stopPointIds?: string[]; siteEachStop: boolean } => {
   const ids = parseBusStopIds(raw)
-  if (ids.length < 2) return { stopPointId: ids[0] ?? "", siteEachStop: false }
-  return { stopPointId: ids[0], stopPointIds: ids, siteEachStop: true }
+  const [first = ""] = ids
+  if (ids.length < 2) return { stopPointId: first, siteEachStop: false }
+  return { stopPointId: first, stopPointIds: ids, siteEachStop: true }
 }
 
 /**

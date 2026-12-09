@@ -49,6 +49,7 @@ describe("og line label map", () => {
         assert.equal(ogLineLabel(id, slot), expected)
         // Must be a real tier, never an ellipsis
         const tiers = LINE_NAME_TIERS[id]
+        assert.ok(tiers, `${id} has no LineName tiers`)
         assert.ok(
           [tiers.full, tiers.middle, tiers.short].includes(expected),
           `${id}/${slot} not a LineName tier`

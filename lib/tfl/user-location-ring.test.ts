@@ -11,9 +11,10 @@ import {
 
 describe("near me walk ring", () => {
   it("is a geographic circle of about 800 m", () => {
-    const ring = walkRingCollection(-0.0759, 51.5081).features[0]!.geometry
-    const north = ring.coordinates[0]![0]!
-    assert.ok(Math.abs((north[1] - 51.5081) * 111_320 - WALK_RING_METERS) < 1)
+    const ring = walkRingCollection(-0.0759, 51.5081).features[0]?.geometry
+    const northLat = ring?.coordinates[0]?.[0]?.[1]
+    assert.ok(northLat !== undefined)
+    assert.ok(Math.abs((northLat - 51.5081) * 111_320 - WALK_RING_METERS) < 1)
   })
   it("keeps oklch as the source and converts every colour to hex for MapLibre", () => {
     for (const tone of Object.values(USER_LOCATION_OKLCH))

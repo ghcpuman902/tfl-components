@@ -24,7 +24,8 @@ export type ColourFormatRow = {
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
 export const parseRgbChannels = (rgb: string): Srgb => {
-  const [r, g, b] = rgb.split(/\s+/).map(Number)
+  // A missing channel reads as Number(undefined), NaN, like a bad one.
+  const [r = Number.NaN, g = Number.NaN, b = Number.NaN] = rgb.split(/\s+/).map(Number)
   return { r, g, b }
 }
 

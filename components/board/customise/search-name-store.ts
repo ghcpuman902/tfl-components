@@ -49,9 +49,10 @@ const publish = () => {
  */
 export const linkStopIds = (ids: readonly string[]): string | undefined => {
   const all = [...new Set(ids.filter(Boolean).map(norm))]
-  if (all.length === 0) return undefined
+  const [first] = all
+  if (first === undefined) return undefined
   const keys = [...new Set(all.flatMap((id) => keyOf.get(id) ?? []))]
-  const root = keys[0] ?? all[0]
+  const root = keys[0] ?? first
   let changed = false
   for (const other of keys.slice(1)) {
     for (const [id, key] of keyOf) if (key === other) keyOf.set(id, root)

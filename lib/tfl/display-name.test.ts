@@ -62,7 +62,7 @@ describe("busStopDisplayName", () => {
       ["Oxford Circus Stn / Margaret Street", "Oxford Circus Station / Margaret Street"],
       ["Oxford Circus Station / Regent Street", "Oxford Circus Station / Regent Street"],
       ["Oxford Circus Station  / Great Titchfiel", "Oxford Circus Station / Great Titchfiel"],
-    ]) assert.equal(busStopDisplayName(raw), expected)
+    ] as const) assert.equal(busStopDisplayName(raw), expected)
   })
 })
 

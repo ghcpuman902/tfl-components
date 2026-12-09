@@ -249,6 +249,15 @@ type StopRoutesSectionProps = {
 }
 
 /** A route in the list: its chip, and where the next bus goes. */
+/** The timetable's destination for a route at this stop, tidied. */
+const timetableDestination = (
+  destinations: Readonly<Record<string, string>> | undefined,
+  route: string
+) => {
+  const destination = destinations?.[route.toLowerCase()]
+  return destination ? tidyDisplayName(destination) : undefined
+}
+
 const routeItem =
   (
     arrivals: readonly DestinationRow[],
@@ -262,9 +271,7 @@ const routeItem =
         {/* Wraps under itself, so the chip and the first line stay at the row's top. */}
         <span className="min-w-0 flex-1 text-sm leading-5 text-pretty text-muted-foreground">
           {arrivals.find((row) => sameRoute(row, route))?.destinationName ??
-            (destinations?.[route.toLowerCase()]
-              ? tidyDisplayName(destinations[route.toLowerCase()])
-              : undefined)}
+            timetableDestination(destinations, route)}
         </span>
       </>
     ),

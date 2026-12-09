@@ -111,8 +111,8 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  const short = pathname.match(/^\/b\/([^/]+)(?:\/og)?$/)
-  if (short && !decodeBoardShortSlug(short[1])) {
+  const shortSlug = pathname.match(/^\/b\/([^/]+)(?:\/og)?$/)?.[1]
+  if (shortSlug !== undefined && !decodeBoardShortSlug(shortSlug)) {
     // No page lives at `/b`, so this renders the 404 with a 404 status.
     const url = request.nextUrl.clone()
     url.pathname = "/b"

@@ -792,8 +792,8 @@ export const resolveHubStations = (
   config: BoardConfig,
   hubStationIds: Readonly<Record<string, string>>
 ): BoardConfig => {
-  const resolve = (id: string) =>
-    Object.hasOwn(hubStationIds, id) ? hubStationIds[id] : id
+  const resolve = (id: string): string =>
+    (Object.hasOwn(hubStationIds, id) ? hubStationIds[id] : undefined) ?? id
   const stop = config.stop === undefined ? undefined : resolve(config.stop)
   const more = config.arrivals.moreStops
   const resolvedMore = more?.map(resolve)

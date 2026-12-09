@@ -236,7 +236,8 @@ test("structured data identifies the real project without a fabricated organisat
     (node) => node.name === "tfl-ts"
   )
   assert.equal(tflTsNodes.length, 1)
-  const tflTs = tflTsNodes[0]
+  const [tflTs] = tflTsNodes
+  assert.ok(tflTs)
   assert.equal(tflTs["@id"], tflTsId)
   assert.ok("url" in tflTs && "sameAs" in tflTs)
   assert.equal(tflTs.url, "https://github.com/ghcpuman902/tfl-ts")
