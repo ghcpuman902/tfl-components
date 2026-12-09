@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
-import { Loader2, Search } from "lucide-react"
+import { Loader2, RotateCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { towardsText } from "@/lib/tfl/display-name"
@@ -159,6 +159,8 @@ const MARKER_Z_SELECTED = "4"
 const MARKER_Z_DEFAULT = "1"
 /** Show Search here once this share of the viewport sits outside the result circle. */
 const SEARCH_HERE_OUTSIDE_FRACTION = 0.4
+/** The opt-in pill gives up waiting on a search after this long. */
+const SEARCH_HERE_TIMEOUT_MS = 15_000
 const VIEWPORT_SAMPLE_GRID = 12
 
 /**
@@ -206,7 +208,14 @@ type ExplorerPointMapProps = {
   onSelect: (point: ExplorerPoint) => void
   className?: string
   /** Omit to hide the Search here control (Tube & rail catalog map). */
-  onSearchHere?: (center: { lat: number; lon: number }) => void
+  /**
+   * Resolves `false` when the search failed (the opt-in pill then offers it
+   * again); anything else counts as run.
+   */
+  onSearchHere?: (center: {
+    lat: number
+    lon: number
+  }) => void | boolean | Promise<void | boolean>
   searchRadiusMeters?: number
   searchHereLoading?: boolean
   /** Bump after a map-centre search so the camera fits the radius circle. */
@@ -305,8 +314,10 @@ type ExplorerPointMapProps = {
    */
   busTiers?: boolean
   /**
-   * The radius circle is an opt-in API call: a "Search the API here" button
-   * always shows, and the circle draws only round a search the user ran.
+   * The radius circle is an opt-in API call: a "Search the API here" pill at
+   * the top shows only once the user has panned or zoomed, and goes once it
+   * has run until the map moves again. The circle draws only round a search
+   * the user ran.
    */
   searchHereOptIn?: boolean
 }
@@ -2292,6 +2303,10 @@ export const ExplorerPointMap = ({
 }: ExplorerPointMapProps) => {
   const busTiersRef = useRef(busTiers)
   const searchHereOptInRef = useRef(searchHereOptIn)
+  // Opt-in pill: hidden on load; ready after the user moves the map.
+  const [pill, setPill] = useState<
+    "hidden" | "ready" | "loading" | "failed" | "timeout"
+  >("hidden")
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const stationCircleFillRef = useRef(stationCircleFill)
@@ -2563,6 +2578,8 @@ export const ExplorerPointMap = ({
         userGestureRef.current = false
         return
       }
+      if (userGestureRef.current && searchHereOptInRef.current)
+        setPill((last) => (last === "loading" ? last : "ready"))
       if (
         userGestureRef.current &&
         onSearchHereRef.current &&
@@ -3241,8 +3258,36 @@ export const ExplorerPointMap = ({
     const map = mapRef.current
     if (!map || !onSearchHere) return
     const centre = map.getCenter()
-    onSearchHere({ lat: centre.lat, lon: centre.lng })
+    const run = onSearchHere({ lat: centre.lat, lon: centre.lng })
+    if (!searchHereOptIn) return
+    setPill("loading")
+    let timer = 0
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = window.setTimeout(() => resolve("timeout"), SEARCH_HERE_TIMEOUT_MS)
+    })
+    void Promise.race([Promise.resolve(run), timeout])
+      .then(
+        (outcome) =>
+          outcome === "timeout"
+            ? "timeout"
+            : outcome === false
+              ? "failed"
+              : "hidden",
+        () => "failed" as const
+      )
+      .then((next) => {
+        window.clearTimeout(timer)
+        setPill(next)
+      })
   }
+
+  const pillLabel = {
+    hidden: "",
+    ready: "Search the API here",
+    loading: "Searching…",
+    failed: "Search failed. Try again",
+    timeout: "Search timed out. Try again",
+  }[pill]
 
   return (
     <div
@@ -3252,22 +3297,39 @@ export const ExplorerPointMap = ({
       )}
     >
       <div ref={containerRef} className="size-full" />
-      {onSearchHere && (showSearchHere || searchHereOptIn) ? (
+      {onSearchHere && searchHereOptIn && pill !== "hidden" ? (
+        // Over the map, so it shifts nothing; top centre, clear of the zoom buttons.
+        <Button
+          type="button"
+          size="lg"
+          variant="secondary"
+          data-search-here-pill={pill}
+          disabled={pill === "loading"}
+          aria-busy={pill === "loading"}
+          aria-live="polite"
+          onClick={handleSearchHereClick}
+          className="absolute top-3 left-1/2 z-1 -translate-x-1/2 rounded-full shadow-md"
+        >
+          {pill === "loading" ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : pill === "ready" ? (
+            <Search className="size-4" aria-hidden />
+          ) : (
+            <RotateCw className="size-4" aria-hidden />
+          )}
+          {pillLabel}
+        </Button>
+      ) : null}
+      {onSearchHere && !searchHereOptIn && showSearchHere ? (
         <Button
           type="button"
           size="lg"
           variant="secondary"
           disabled={searchHereLoading}
           aria-busy={searchHereLoading}
-          aria-label={searchHereOptIn ? "Search the API here" : "Search this area"}
+          aria-label="Search this area"
           onClick={handleSearchHereClick}
-          className={cn(
-            "absolute z-1 shadow-md",
-            // Opt-in: always there, so it sits clear of the pins and the credit.
-            searchHereOptIn
-              ? "top-3 left-3"
-              : "bottom-10 left-1/2 -translate-x-1/2"
-          )}
+          className="absolute bottom-10 left-1/2 z-1 -translate-x-1/2 shadow-md"
         >
           {searchHereLoading ? (
             <>
@@ -3277,7 +3339,7 @@ export const ExplorerPointMap = ({
           ) : (
             <>
               <Search className="size-4" aria-hidden />
-              {searchHereOptIn ? "Search the API here" : "Search here"}
+              Search here
             </>
           )}
         </Button>

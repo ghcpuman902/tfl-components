@@ -288,7 +288,8 @@ export const BusPointFinder = ({
         .filter((point): point is ExplorerPoint => point !== null)
     })
 
-    if (!result.ok) return
+    // A key prompt (gated) or a superseded call has run; only a real error offers it again.
+    if (!result.ok) return result.gated === true || result.stale === true
     setLivePoints(result.data)
     setSearchOrigin({ lat, lon })
     setFitSearchKey((key) => key + 1)

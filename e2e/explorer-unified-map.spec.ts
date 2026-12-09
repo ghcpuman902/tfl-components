@@ -27,6 +27,18 @@ const zoomBy = async (page: Page, steps: number) => {
   }
 }
 
+/** Drags the map by (dx, dy) px from its centre. */
+const panBy = async (page: Page, dx: number, dy: number) => {
+  const box = (await page.locator(`${MAP} canvas`).boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + dx, y + dy, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(800)
+}
+
 /** Centres of the bus pins drawn now, in page pixels. */
 const visiblePinCentres = (page: Page) =>
   page.locator(`${MAP} [data-point-id]`).evaluateAll((pins) =>
@@ -168,18 +180,65 @@ test.describe("Explorer bus map", () => {
     expect(tflCalls).toEqual([])
   })
 
-  test("the radius circle is off until the API search is asked for", async ({
+  test("the radius circle is off, and the API pill shows only after the map moves", async ({
     page,
   }) => {
     test.setTimeout(120_000)
     await openBusMap(page)
     const map = page.locator(MAP)
+    const pill = page.locator("[data-search-here-pill]")
+    await page.waitForTimeout(1_500)
+    await expect(pill).toHaveCount(0)
     await expect(map).not.toHaveAttribute("data-search-circle", /.*/)
-    await zoomBy(page, -2)
+    // A pan: the familiar "search this area" pill appears at the top centre.
+    await panBy(page, -160, -60)
+    await expect(pill).toHaveAttribute("data-search-here-pill", "ready")
+    await expect(pill).toHaveText("Search the API here")
+    const box = (await pill.boundingBox())!
+    const frame = (await map.boundingBox())!
+    expect(Math.abs(box.x + box.width / 2 - (frame.x + frame.width / 2))).toBeLessThan(2)
+    expect(box.y - frame.y).toBeLessThan(24)
+    await expect(map).not.toHaveAttribute("data-search-circle", /.*/)
+    // Run it (no key here: the key prompt is the answer), and it goes until the map moves.
+    await pill.click()
+    await expect(pill).toHaveCount(0, { timeout: 20_000 })
     await page.waitForTimeout(1_000)
-    await expect(map).not.toHaveAttribute("data-search-circle", /.*/)
-    await expect(
-      page.getByRole("button", { name: "Search the API here" })
-    ).toBeVisible()
+    await expect(pill).toHaveCount(0)
+    const keyPrompt = page.getByRole("dialog")
+    if (await keyPrompt.count()) await page.keyboard.press("Escape")
+    await expect(keyPrompt).toHaveCount(0)
+    await zoomBy(page, -1)
+    await expect(pill).toHaveAttribute("data-search-here-pill", "ready")
+  })
+})
+
+test.describe("Explorer cycle hire map", () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test("docks load for each view, with no TfL call from the page", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    const tflCalls: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("api.tfl.gov.uk")) tflCalls.push(request.url())
+    })
+    await page.goto("/docs/explorer/points/cycle?view=map")
+    const docks = page.locator(`${MAP} .maplibregl-marker button[aria-label]`)
+    await expect(docks.first()).toBeAttached({ timeout: 30_000 })
+    const names = () =>
+      docks.evaluateAll((buttons) =>
+        buttons.map((button) => button.getAttribute("aria-label") ?? "")
+      )
+    await page.waitForTimeout(2_000)
+    const before = new Set(await names())
+    await panBy(page, -170, -110)
+    await panBy(page, -170, -110)
+    await expect
+      .poll(async () => (await names()).filter((name) => !before.has(name)).length, {
+        timeout: 20_000,
+      })
+      .toBeGreaterThan(0)
+    expect(tflCalls).toEqual([])
   })
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { TfLPointPicker } from "@/components/explorer/tfl-point-picker"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrome"
@@ -13,7 +13,16 @@ import {
   type ExplorerPoint,
 } from "@/lib/tfl/explorer-point-normalise"
 import type { ExplorerView } from "@/lib/tfl/explorer-url-state"
-import { MAP_SEARCH_RADIUS_METERS, truncateLatLon } from "@/lib/tfl/geo"
+import {
+  MAP_SEARCH_RADIUS_METERS,
+  MAP_SELECTED_ZOOM,
+  truncateLatLon,
+} from "@/lib/tfl/geo"
+import {
+  useCycleDocksInView,
+  useSettledUserView,
+} from "@/components/board/customise/use-editor-map-points"
+import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
 
 type CyclePointFinderProps = {
   selectedId?: string | null
@@ -55,6 +64,31 @@ export const CyclePointFinder = ({
     lat: number
     lon: number
   } | null>(null)
+  // The docks in the settled view load per view, as in Customise (cached
+  // cells, no key); a result or Near me frames its docks once.
+  const { view: settledView, onViewChange: onMapView } =
+    useSettledUserView(true)
+  const inView = useCycleDocksInView(settledView)
+  const mapPoints = useMemo(() => {
+    const ids = new Set(points.map((point) => point.id))
+    const extra = inView.filter((point) => !ids.has(point.id))
+    return extra.length > 0 ? [...points, ...extra] : points
+  }, [points, inView])
+  const [resultFit, setResultFit] = useState<{
+    box: { west: number; east: number; south: number; north: number }
+    key: number
+  }>()
+  const frameResults = (found: readonly ExplorerPoint[]) => {
+    const box = lngLatBoundsOfPoints(found)
+    if (box) setResultFit((last) => ({ box, key: (last?.key ?? 0) + 1 }))
+  }
+  const [openAt] = useState(() => {
+    const first =
+      initialPoints.find((point) => point.id === selectedId) ?? initialPoints[0]
+    return first?.lat != null && first.lon != null
+      ? { lat: first.lat, lon: first.lon, zoom: MAP_SELECTED_ZOOM }
+      : undefined
+  })
 
   const searchDocks = async (trimmed: string, preferId?: string | null) => {
     const result = await runKeyed(async (client) => {
@@ -68,6 +102,7 @@ export const CyclePointFinder = ({
     if (!result.ok) return false
 
     setPoints(result.data)
+    frameResults(result.data)
     const match = preferId
       ? result.data.find((point) => point.id === preferId)
       : undefined
@@ -118,6 +153,7 @@ export const CyclePointFinder = ({
 
       if (result.ok) {
         setPoints(result.data)
+        frameResults(result.data)
         if (autoSelectFirst && result.data[0]) onSelect(result.data[0], query)
       }
     } catch (err) {
@@ -139,7 +175,8 @@ export const CyclePointFinder = ({
         .slice(0, 25)
     })
 
-    if (!result.ok) return
+    // A key prompt (gated) or a superseded call has run; only a real error offers it again.
+    if (!result.ok) return result.gated === true || result.stale === true
     setPoints(result.data)
     setSearchOrigin({ lat, lon })
     setFitSearchKey((key) => key + 1)
@@ -167,6 +204,12 @@ export const CyclePointFinder = ({
       renderMap={(props) => (
         <ExplorerPointMapLazy
           {...props}
+          points={mapPoints}
+          initialView={openAt}
+          followSelected={false}
+          onViewChange={onMapView}
+          flyToBounds={resultFit?.box}
+          flyToKey={resultFit?.key ?? 0}
           onSearchHere={handleSearchHere}
           searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
           searchHereLoading={loading}
