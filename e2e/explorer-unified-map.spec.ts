@@ -41,6 +41,28 @@ const visiblePinCentres = (page: Page) =>
       })
   )
 
+/** Chip rows drawn now: which tier, how many chips, and whether each sits wholly inside the map. */
+const shownChipRows = (page: Page) =>
+  page.locator(MAP).evaluate((map) => {
+    const frame = map.getBoundingClientRect()
+    return [...map.querySelectorAll<HTMLElement>("[data-bus-chips]")]
+      .filter((row) => getComputedStyle(row).display !== "none")
+      .map((row) => {
+        const box = row.getBoundingClientRect()
+        return {
+          kind: row.dataset.busChips,
+          chips: row.children.length,
+          text: row.textContent,
+          radius: getComputedStyle(row.children[0]!).borderRadius,
+          inside:
+            box.left >= frame.left &&
+            box.right <= frame.right &&
+            box.top >= frame.top &&
+            box.bottom <= frame.bottom,
+        }
+      })
+  })
+
 test.describe("Explorer bus map", () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
@@ -61,7 +83,7 @@ test.describe("Explorer bus map", () => {
         expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(10)
   })
 
-  test("arrows from zoom 16, square route chips from zoom 17", async ({
+  test("arrows from zoom 16, chips not before zoom 17", async ({
     page,
   }) => {
     test.setTimeout(120_000)
@@ -91,16 +113,34 @@ test.describe("Explorer bus map", () => {
 
     await zoomBy(page, 1)
     await expect(page.locator(MAP)).toHaveAttribute("data-bus-tier", "chips")
-    // Rows that would meet a name or a pin drop whole; one more step gives room.
-    await zoomBy(page, 1)
-    const placed = page.locator(`${MAP} [data-bus-chips][data-placed]`)
-    await expect(placed.first()).toBeAttached({ timeout: 15_000 })
-    const radius = await placed
-      .first()
-      .locator("span")
-      .first()
-      .evaluate((chip) => getComputedStyle(chip).borderRadius)
-    expect(radius).toBe("0px")
+  })
+
+  test.describe("chip rows at 1440", () => {
+    test.use({ viewport: { width: 1440, height: 900 } })
+
+    test("2 chips and a count at zoom 17, 3 from zoom 18, never past the map edge", async ({
+      page,
+    }) => {
+      test.setTimeout(120_000)
+      await openBusMap(page)
+      for (const [steps, tier, kind, most] of [
+        [2, "chips", "2", 3],
+        [1, "chips-wide", "3", 4],
+      ] as const) {
+        await zoomBy(page, steps)
+        await expect(page.locator(MAP)).toHaveAttribute("data-bus-tier", tier)
+        await expect
+          .poll(() => shownChipRows(page), { timeout: 15_000 })
+          .not.toEqual([])
+        const rows = await shownChipRows(page)
+        for (const row of rows) {
+          expect(row.kind).toBe(kind)
+          expect(row.chips).toBeLessThanOrEqual(most)
+          expect(row.radius).toBe("0px")
+          expect(row.inside, `row ${row.text} stays inside the map`).toBe(true)
+        }
+      }
+    })
   })
 
   test("stops in view load with no key and no TfL call", async ({ page }) => {

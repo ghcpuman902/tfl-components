@@ -116,8 +116,11 @@ const BUS_DOTS_SOURCE_ID = "explorer-bus-dots"
 /** Bus tiers: dots out wide, letter pins, then direction arrows, then route chips. */
 export const BUS_ARROW_MIN_ZOOM = 16
 export const BUS_CHIPS_MIN_ZOOM = 17
-/** Route chips under a pin: this many, then a "+n" count. */
-const BUS_CHIPS_MAX = 3
+/** From here a chip row has room for one more route. */
+export const BUS_CHIPS_WIDE_MIN_ZOOM = 18
+/** Route chips under a pin before the "+n" count: 2 at zoom 17, 3 from zoom 18. */
+const BUS_CHIPS_MAX = 2
+const BUS_CHIPS_WIDE_MAX = 3
 const BUS_TIER_ATTR = "busTier"
 /** Invisible boxes over bus pins (and their arrows), so names keep clear of them. */
 const BUS_COLLISION_LAYER_ID = "explorer-bus-collision"
@@ -126,6 +129,7 @@ const BUS_PIN_BOX_IMAGE_ID = "explorer-bus-pin-box"
 const BUS_ARROW_BOX_IMAGE_ID = "explorer-bus-arrow-box"
 /** Invisible chip rows, placed after the names: a row shows only where MapLibre placed it. */
 const BUS_CHIPS_LAYER_ID = "explorer-bus-chips-collision"
+const BUS_CHIPS_WIDE_LAYER_ID = "explorer-bus-chips-wide-collision"
 const busChipsImageId = (count: number) => `explorer-bus-chips-${count}`
 /** Map chip: 4ch wide at 10 px plus its gap, and 14 px tall. */
 const BUS_CHIP_W_PX = 26
@@ -352,8 +356,10 @@ type PointFeatureProperties = {
   thinned?: boolean
   /** A bus pin drawn at every zoom (alwaysPinIds), not only from the pin zoom. */
   pinned?: boolean
-  /** Route chips this bus pin shows from BUS_CHIPS_MIN_ZOOM (0: none). */
+  /** Route chips this bus pin shows at zoom 17 (0: none). */
   chipCount?: number
+  /** Route chips this bus pin shows from zoom 18 (0: none). */
+  chipCountWide?: number
 }
 
 const prefersReducedMotion = (): boolean => {
@@ -791,30 +797,34 @@ const busCollisionLayout = (): maplibregl.SymbolLayerSpecification["layout"] => 
  * before every name so names never run into a pin; and invisible chip rows
  * placed after the names, so a chip row yields to a name and drops whole.
  */
-const addBusTierLayers = (map: maplibregl.Map, pinMinZoom?: number) => {
-  addBlankImage(map, BUS_PIN_BOX_IMAGE_ID, BUS_PIN_BOX_PX, BUS_PIN_BOX_PX)
-  addBlankImage(
-    map,
-    BUS_ARROW_BOX_IMAGE_ID,
-    BUS_ARROW_BOX.width,
-    Math.ceil(BUS_ARROW_BOX.height)
-  )
-  for (let count = 1; count <= BUS_CHIPS_MAX + 1; count++)
+const BUS_ONLY: maplibregl.FilterSpecification = ["==", ["get", "marker"], "bus"]
+
+/**
+ * Invisible chip rows (Explorer), placed after the names so a row yields to a
+ * name and drops whole: one layer for zoom 17's row, one for zoom 18's.
+ */
+const addBusChipLayers = (map: maplibregl.Map) => {
+  for (let count = 1; count <= BUS_CHIPS_WIDE_MAX + 1; count++)
     addBlankImage(map, busChipsImageId(count), count * BUS_CHIP_W_PX, BUS_CHIP_H_PX)
-  const bus: maplibregl.FilterSpecification = ["==", ["get", "marker"], "bus"]
-  if (!map.getLayer(BUS_CHIPS_LAYER_ID)) {
+  const tiers = [
+    [BUS_CHIPS_LAYER_ID, "chipCount", BUS_CHIPS_MIN_ZOOM, BUS_CHIPS_WIDE_MIN_ZOOM],
+    [BUS_CHIPS_WIDE_LAYER_ID, "chipCountWide", BUS_CHIPS_WIDE_MIN_ZOOM, 24],
+  ] as const
+  for (const [id, count, minzoom, maxzoom] of tiers) {
+    if (map.getLayer(id)) continue
     map.addLayer(
       {
-        id: BUS_CHIPS_LAYER_ID,
+        id,
         type: "symbol",
         source: SOURCE_ID,
-        minzoom: BUS_CHIPS_MIN_ZOOM,
-        filter: ["all", bus, [">", ["coalesce", ["get", "chipCount"], 0], 0]],
+        minzoom,
+        maxzoom,
+        filter: ["all", BUS_ONLY, [">", ["coalesce", ["get", count], 0], 0]],
         layout: {
           "icon-image": [
             "concat",
             "explorer-bus-chips-",
-            ["to-string", ["get", "chipCount"]],
+            ["to-string", ["get", count]],
           ] as maplibregl.ExpressionSpecification,
           "icon-offset": [0, BUS_CHIPS_TOP_PX + BUS_CHIP_H_PX / 2],
           "icon-padding": 1,
@@ -829,6 +839,21 @@ const addBusTierLayers = (map: maplibregl.Map, pinMinZoom?: number) => {
       map.getLayer(LABEL_LAYER_ID) ? LABEL_LAYER_ID : undefined
     )
   }
+}
+
+/**
+ * Invisible boxes over each bus pin and its arrow, placed before every name,
+ * so a name never runs into a pin. On every map with bus pins.
+ */
+const addBusPinCollisionLayers = (map: maplibregl.Map, pinMinZoom?: number) => {
+  addBlankImage(map, BUS_PIN_BOX_IMAGE_ID, BUS_PIN_BOX_PX, BUS_PIN_BOX_PX)
+  addBlankImage(
+    map,
+    BUS_ARROW_BOX_IMAGE_ID,
+    BUS_ARROW_BOX.width,
+    Math.ceil(BUS_ARROW_BOX.height)
+  )
+  const bus = BUS_ONLY
   if (!map.getLayer(BUS_COLLISION_LAYER_ID)) {
     map.addLayer({
       id: BUS_COLLISION_LAYER_ID,
@@ -1039,7 +1064,8 @@ const addExplorerLayers = (
       paint: { "icon-opacity": 0 },
     })
   }
-  if (busTiers) addBusTierLayers(map, pinMinZoom)
+  addBusPinCollisionLayers(map, pinMinZoom)
+  if (busTiers) addBusChipLayers(map)
 }
 
 /**
@@ -1116,7 +1142,12 @@ const toExplorerGeojson = (
       }
       if (bus) {
         properties.pinned = alwaysPinIds?.has(point.id) === true
-        properties.chipCount = routeChips ? chipRow(point.lineIds).length : 0
+        properties.chipCount = routeChips
+          ? chipRow(point.lineIds, BUS_CHIPS_MAX).length
+          : 0
+        properties.chipCountWide = routeChips
+          ? chipRow(point.lineIds, BUS_CHIPS_WIDE_MAX).length
+          : 0
       }
       return {
         type: "Feature" as const,
@@ -1213,23 +1244,25 @@ const spreadBusPins = (
   for (const [id, { dx, dy }] of offsets) markers.get(id)?.setOffset([dx, dy])
 }
 
-/** Route codes in board order, then at most BUS_CHIPS_MAX of them plus a "+n" count. */
-const chipRow = (lineIds: readonly string[] | undefined): string[] => {
+/** Route codes in board order: at most `max` of them, then a "+n" count. */
+const chipRow = (
+  lineIds: readonly string[] | undefined,
+  max: number
+): string[] => {
   const routes = [...new Set(lineIds ?? [])]
     .map((id) => id.toUpperCase())
     .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
-  if (routes.length <= BUS_CHIPS_MAX + 1) return routes
-  return [
-    ...routes.slice(0, BUS_CHIPS_MAX),
-    `+${routes.length - BUS_CHIPS_MAX}`,
-  ]
+  if (routes.length <= max + 1) return routes
+  return [...routes.slice(0, max), `+${routes.length - max}`]
 }
 
 /** The zoom tier on the map container: CSS shows each pin's arrow and chips from it. */
 const applyBusTier = (map: maplibregl.Map, container: HTMLElement) => {
   const zoom = map.getZoom()
   const next =
-    zoom >= BUS_CHIPS_MIN_ZOOM
+    zoom >= BUS_CHIPS_WIDE_MIN_ZOOM
+      ? "chips-wide"
+      : zoom >= BUS_CHIPS_MIN_ZOOM
       ? "chips"
       : zoom >= BUS_ARROW_MIN_ZOOM
         ? "arrow"
@@ -1281,7 +1314,7 @@ const createBusStopMarkerElement = (
     // From BUS_ARROW_MIN_ZOOM only, at 60% of its first size.
     svg.setAttribute(
       "class",
-      "pointer-events-none absolute inset-0 hidden overflow-visible in-data-[bus-tier=arrow]:block in-data-[bus-tier=chips]:block"
+      "pointer-events-none absolute inset-0 hidden overflow-visible in-data-[bus-tier=arrow]:block in-data-[bus-tier=chips]:block in-data-[bus-tier=chips-wide]:block"
     )
     svg.dataset.busArrow = ""
     svg.style.transform = `rotate(${point.compassBearingDegrees}deg)`
@@ -1312,15 +1345,25 @@ const createBusStopMarkerElement = (
   )
   busPinRoots.set(button, root)
 
-  const chips = routeChips ? chipRow(point.lineIds) : []
-  if (chips.length > 0) {
-    // Square chips (never pills) under the pin, from BUS_CHIPS_MIN_ZOOM, and
-    // only where MapLibre placed the row clear of names and other pins.
+  // Square chips (never pills) under the pin: 2 and a count at zoom 17, 3 and a
+  // count from zoom 18, each row only where MapLibre placed it clear of names
+  // and pins, and kept inside the map (placeBusChips).
+  const rows = routeChips
+    ? ([
+        [BUS_CHIPS_MAX, "in-data-[bus-tier=chips]:data-placed:flex"],
+        [BUS_CHIPS_WIDE_MAX, "in-data-[bus-tier=chips-wide]:data-placed:flex"],
+      ] as const)
+    : []
+  for (const [max, shown] of rows) {
+    const chips = chipRow(point.lineIds, max)
+    if (chips.length === 0) continue
     const row = document.createElement("span")
-    row.dataset.busChips = ""
+    row.dataset.busChips = String(max)
     row.setAttribute("aria-hidden", "true")
-    row.className =
-      "pointer-events-none absolute left-1/2 hidden -translate-x-1/2 gap-0.5 in-data-[bus-tier=chips]:data-placed:flex"
+    row.className = cn(
+      "pointer-events-none absolute left-1/2 hidden -translate-x-1/2 gap-0.5",
+      shown
+    )
     row.style.top = `calc(50% + ${BUS_CHIPS_TOP_PX}px)`
     for (const route of chips) {
       const chip = document.createElement("span")
@@ -1744,18 +1787,50 @@ const placeBusChips = (
   markers: Map<string, maplibregl.Marker>
 ) => {
   if (!map.getLayer(BUS_CHIPS_LAYER_ID)) return
+  const zoom = map.getZoom()
+  const wide = zoom >= BUS_CHIPS_WIDE_MIN_ZOOM
+  const layer = wide ? BUS_CHIPS_WIDE_LAYER_ID : BUS_CHIPS_LAYER_ID
+  const max = String(wide ? BUS_CHIPS_WIDE_MAX : BUS_CHIPS_MAX)
   const placed = new Set(
-    map.getZoom() >= BUS_CHIPS_MIN_ZOOM
+    zoom >= BUS_CHIPS_MIN_ZOOM
       ? map
-          .queryRenderedFeatures({ layers: [BUS_CHIPS_LAYER_ID] })
+          .queryRenderedFeatures({ layers: [layer] })
           .map((feature) => String(feature.properties?.id ?? ""))
       : []
   )
+  // MapLibre places a symbol that hangs over the viewport edge (its
+  // symbol-avoid-edges is about tile edges), so a placed row is measured and
+  // slid sideways to sit wholly inside the map; one that cannot fit drops.
+  const frame = map.getContainer().getBoundingClientRect()
+  const inset = 2
   for (const [id, marker] of markers) {
-    const row = marker.getElement().querySelector<HTMLElement>("[data-bus-chips]")
-    if (!row) continue
-    if (placed.has(id)) row.dataset.placed = ""
-    else delete row.dataset.placed
+    for (const row of marker
+      .getElement()
+      .querySelectorAll<HTMLElement>("[data-bus-chips]")) {
+      row.style.marginLeft = ""
+      if (row.dataset.busChips !== max || !placed.has(id)) {
+        delete row.dataset.placed
+        continue
+      }
+      row.dataset.placed = ""
+      const box = row.getBoundingClientRect()
+      const fits =
+        box.width > 0 &&
+        box.width <= frame.width - inset * 2 &&
+        box.top >= frame.top + inset &&
+        box.bottom <= frame.bottom - inset
+      if (!fits) {
+        delete row.dataset.placed
+        continue
+      }
+      const shift =
+        box.left < frame.left + inset
+          ? frame.left + inset - box.left
+          : box.right > frame.right - inset
+            ? frame.right - inset - box.right
+            : 0
+      if (shift !== 0) row.style.marginLeft = `${shift}px`
+    }
   }
 }
 
