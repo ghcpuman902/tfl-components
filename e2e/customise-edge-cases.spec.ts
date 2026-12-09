@@ -155,6 +155,8 @@ test.describe("Buses", () => {
   test("zoomed in, the stops in view become lettered markers; zoomed out they stay dots", async ({
     page,
   }) => {
+    // Passing runs took 20-26 s under two workers, against the 30 s default; its own waits add up to over 75 s.
+    test.setTimeout(90_000)
     await openEditor(page, "Buses", "/board")
     const map = page
       .locator("[data-editor-sheet] [data-customise-editor-map]")
@@ -267,6 +269,8 @@ test.describe("Trains: the list follows the map", () => {
   test("after a pan, the nearby stations are the ones nearest the map's new centre", async ({
     page,
   }) => {
+    // Passing runs took 25-32 s under two workers, against the 30 s default; its own waits add up to 85 s.
+    test.setTimeout(90_000)
     await openEditor(page, "Trains", "/board")
     const map = page
       .locator("[data-editor-sheet] [data-customise-editor-map]")
