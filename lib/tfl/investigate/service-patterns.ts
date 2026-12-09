@@ -138,7 +138,7 @@ const classifyRelation = (
 
   if (isOrderedSubsequence(candidateSpanKeys, dominantSpanKeys)) {
     const skippedIds = dominantSpanIds.filter(
-      (id, index) => !candidateSpanKeys.includes(dominantSpanKeys[index]!)
+      (_id, index) => !candidateSpanKeys.includes(dominantSpanKeys[index]!)
     )
     return {
       relation: "skip-variant",

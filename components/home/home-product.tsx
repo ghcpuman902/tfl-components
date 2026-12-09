@@ -37,7 +37,6 @@ import {
   homepageServingLines,
   stationArrivalsFromSnapshot,
 } from "@/lib/tfl/homepage-live/board-arrivals"
-import { type PlaceHit } from "@/lib/tfl/homepage-live/search"
 import { useLandingBoardUrl } from "@/components/home/use-landing-board-url"
 import {
   arrivalsLineEmptyCopy,

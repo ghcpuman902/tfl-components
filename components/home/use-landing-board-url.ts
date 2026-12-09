@@ -73,9 +73,9 @@ export const useLandingBoardUrl = ({
   const selection = useMemo(() => {
     if (!ready) return defaultHit
     return (
-      selectionFromLandingHash(hash, stations, defaultStationId) ?? defaultHit
+      selectionFromLandingHash(hash, stations) ?? defaultHit
     )
-  }, [defaultHit, defaultStationId, hash, ready, stations])
+  }, [defaultHit, hash, ready, stations])
 
   const select = useCallback(
     (hit: PlaceHit) => {

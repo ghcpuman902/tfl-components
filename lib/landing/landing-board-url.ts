@@ -41,8 +41,7 @@ export const isDefaultLandingSelection = (
 /** Resolve a Board hash to a landing selection. Bare or `#space` is default. */
 export const selectionFromLandingHash = (
   hash: string,
-  stations: readonly ExplorerTubeRailPoint[],
-  defaultStationId: string
+  stations: readonly ExplorerTubeRailPoint[]
 ): PlaceHit | null => {
   if (!hash || hasLandingSpaceHash(hash) || !hashHasBoardConfig(hash)) {
     return null
