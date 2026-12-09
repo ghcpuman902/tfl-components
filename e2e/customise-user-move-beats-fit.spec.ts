@@ -7,11 +7,44 @@ import { revealEditor, waitForMapSettled } from "./support/customise"
  * the fit must not undo it. With no move, the fit still happens.
  */
 
-const NEARBY_DELAY_MS = 4_000
+/** A safety cap only: the test releases the stops itself, well before this. */
+const NEARBY_CAP_MS = 4_000
 
-/** Holds back the nearby-stops server action (a POST with two numbers). */
-const delayNearbyStops = async (page: Page) => {
-  const state = { held: 0, released: 0 }
+type NearbyGate = {
+  held: number
+  released: number
+  capped: boolean
+  /** Lets the held nearby stops through. */
+  release: () => void
+  /** Starts the cap; it lets the stops through if the test never does. */
+  startCap: () => void
+}
+
+/**
+ * Holds the nearby-stops server action (a POST with two numbers) until the
+ * test releases it, so the person's move always lands first.
+ */
+const holdNearbyStops = async (page: Page): Promise<NearbyGate> => {
+  let open = () => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  let cap: ReturnType<typeof setTimeout> | undefined
+  const gate: NearbyGate = {
+    held: 0,
+    released: 0,
+    capped: false,
+    release: () => {
+      clearTimeout(cap)
+      open()
+    },
+    startCap: () => {
+      cap = setTimeout(() => {
+        gate.capped = true
+        open()
+      }, NEARBY_CAP_MS)
+    },
+  }
   await page.route(
     (url) => url.pathname.startsWith("/board"),
     async (route) => {
@@ -27,13 +60,13 @@ const delayNearbyStops = async (page: Page) => {
         await route.fallback()
         return
       }
-      state.held += 1
-      await new Promise((resolve) => setTimeout(resolve, NEARBY_DELAY_MS))
-      state.released += 1
+      gate.held += 1
+      await opened
+      gate.released += 1
       await route.continue()
     }
   )
-  return state
+  return gate
 }
 
 const openBusEditor = async (page: Page) => {
@@ -53,10 +86,7 @@ const zoomOfMap = async (map: ReturnType<Page["locator"]>) =>
   Number(await map.getAttribute("data-map-zoom"))
 
 /** The nearby stops have come back and the editor lists them. */
-const nearbyArrived = async (
-  page: Page,
-  state: { held: number; released: number }
-) => {
+const nearbyArrived = async (page: Page, state: NearbyGate) => {
   await expect.poll(() => state.held, { timeout: 30_000 }).toBeGreaterThan(0)
   await expect
     .poll(() => state.released >= state.held, { timeout: 30_000 })
@@ -72,20 +102,24 @@ test.describe("Customise bus map: the person's move beats the opening fit", () =
   test("a zoom out made while the nearby stops load holds after they arrive", async ({
     page,
   }) => {
-    const state = await delayNearbyStops(page)
+    const gate = await holdNearbyStops(page)
     const map = await openBusEditor(page)
+    gate.startCap()
     const zoomOut = page
       .locator("[data-editor-sheet] .maplibregl-ctrl-zoom-out")
       .first()
-    await zoomOut.waitFor({ timeout: 30_000 })
     const start = await zoomOfMap(map)
     await zoomOut.click()
-    // The click lands inside the delay: the stops have not come back yet.
-    expect(state.released).toBe(0)
     await waitForMapSettled(map)
     const zoomedOut = await zoomOfMap(map)
+    expect(zoomedOut).toBeLessThan(start - 0.5)
+    // The stops are still held: only now do they come back.
+    await expect.poll(() => gate.held, { timeout: 30_000 }).toBeGreaterThan(0)
+    expect(gate.capped).toBe(false)
+    expect(gate.released).toBe(0)
+    gate.release()
 
-    await nearbyArrived(page, state)
+    await nearbyArrived(page, gate)
     // Long enough for the fit (it runs once, with no animation) to have happened.
     await page.waitForTimeout(1_500)
     await waitForMapSettled(map)
@@ -97,18 +131,17 @@ test.describe("Customise bus map: the person's move beats the opening fit", () =
   test("with no move, the map still fits once to the nearby stops", async ({
     page,
   }) => {
-    const state = await delayNearbyStops(page)
+    const gate = await holdNearbyStops(page)
     const map = await openBusEditor(page)
-    await page
-      .locator("[data-editor-sheet] .maplibregl-ctrl-zoom-out")
-      .first()
-      .waitFor({
-        timeout: 30_000,
-      })
+    gate.startCap()
+    await waitForMapSettled(map)
     const start = await zoomOfMap(map)
-    expect(state.released).toBe(0)
+    await expect.poll(() => gate.held, { timeout: 30_000 }).toBeGreaterThan(0)
+    expect(gate.capped).toBe(false)
+    expect(gate.released).toBe(0)
+    gate.release()
 
-    await nearbyArrived(page, state)
+    await nearbyArrived(page, gate)
     await expect
       .poll(async () => Math.abs((await zoomOfMap(map)) - start), {
         timeout: 10_000,
