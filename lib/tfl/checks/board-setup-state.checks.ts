@@ -27,6 +27,8 @@ const reload = (impl: Impl, stored: unknown) =>
 export const boardDraftLegacyChecks: readonly Check<Impl>[] = [
   {
     name: "a stage saved as a string is read as saved, not worked out from the finished stages",
+    fix:
+      "in migrateStage (lib/tfl/board-setup-state.ts), read a string stage with Number() before falling back to the finished stages, so the saved stage wins.",
     run: (impl) => {
       for (const stage of [1, 2, 3, 4, 5]) {
         const parsed = reload(impl, { ...OLD_DRAFT, stage: String(stage) })

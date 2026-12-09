@@ -1,5 +1,6 @@
 import * as boardPanelHold from "./board-panel-hold"
 import { boardPanelHoldChecks } from "./checks/board-panel-hold.checks"
+import { runCheck } from "./checks/check"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
@@ -96,6 +97,6 @@ describe("board panel height hold", () => {
 
 describe("ported probe checks: board panel hold", () => {
   for (const check of boardPanelHoldChecks) {
-    it(check.name, () => check.run(boardPanelHold))
+    it(check.name, () => runCheck(check, boardPanelHold))
   }
 })

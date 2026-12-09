@@ -7,6 +7,8 @@ type Impl = typeof StationAbbreviations
 export const headingLadderChecks: readonly Check<Impl>[] = [
   {
     name: "every direction steps full, then DBound · Plat, then D · P",
+    fix:
+      "keep all four directions in ARRIVALS_HEADING_ABBREVIATION_ENTRIES at tier 2 (NBound) and tier 3 (NB), and let Platform N join its number at tier 3 (lib/tfl/station-abbreviations.ts).",
     run: (impl) => {
       for (const [full, middle, short] of [
         ["Northbound", "NBound", "NB"],

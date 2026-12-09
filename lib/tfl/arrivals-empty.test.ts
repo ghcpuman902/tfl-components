@@ -1,5 +1,6 @@
 import * as arrivalsEmpty from "./arrivals-empty"
 import { arrivalsHeldChecks } from "./checks/arrivals-empty.checks"
+import { runCheck } from "./checks/check"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import type { RealtimePrediction } from "tfl-ts"
@@ -1434,6 +1435,6 @@ describe("held rail board", () => {
 
 describe("ported probe checks: held rail board", () => {
   for (const check of arrivalsHeldChecks) {
-    it(check.name, () => check.run(arrivalsEmpty))
+    it(check.name, () => runCheck(check, arrivalsEmpty))
   }
 })
