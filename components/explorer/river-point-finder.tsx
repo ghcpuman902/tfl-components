@@ -1,12 +1,22 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { TfLPointPicker } from "@/components/explorer/tfl-point-picker"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrome"
 import { getGeolocation } from "@/hooks/use-explorer-keyed-query"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { ExplorerView } from "@/lib/tfl/explorer-url-state"
+import {
+  RIVER_EDITOR_OPEN_BOUNDS,
+  RIVER_EDITOR_OPEN_PADDING,
+  RIVER_EDITOR_OPEN_VIEW,
+  RIVER_SERVICES_HEX,
+} from "@/lib/tfl/customise-editor-map"
+import {
+  buildRiverRouteLines,
+  riverPierLabelRanks,
+} from "@/lib/tfl/river-route-map"
 import {
   filterExplorerRiverPoints,
   nearbyExplorerRiverPoints,
@@ -38,6 +48,19 @@ export const RiverPointFinder = ({
   const [nearbyPoints, setNearbyPoints] = useState<ExplorerPoint[] | null>(null)
   const [locating, setLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The river's service routes and pier marks, as in Customise.
+  const routeLines = useMemo(
+    () => buildRiverRouteLines(initialPoints),
+    [initialPoints]
+  )
+  const pierRanks = useMemo(
+    () => riverPierLabelRanks(initialPoints),
+    [initialPoints]
+  )
+  const pierLabelRank = useCallback(
+    (point: ExplorerPoint) => pierRanks.get(point.id),
+    [pierRanks]
+  )
 
   const points = useMemo(() => {
     if (nearbyPoints !== null) return nearbyPoints
@@ -86,7 +109,19 @@ export const RiverPointFinder = ({
       searchPlaceholder="Search river bus piers"
       searchValue={query}
       onSearchValueChange={handleSearchValueChange}
-      renderMap={(props) => <ExplorerPointMapLazy {...props} />}
+      renderMap={(props) => (
+        <ExplorerPointMapLazy
+          {...props}
+          // Opens on the central Thames; a pick never moves the camera.
+          initialView={RIVER_EDITOR_OPEN_VIEW}
+          fitBounds={RIVER_EDITOR_OPEN_BOUNDS}
+          fitPadding={RIVER_EDITOR_OPEN_PADDING}
+          followSelected={false}
+          stationCircleFill={RIVER_SERVICES_HEX}
+          routeLines={routeLines}
+          pointLabelRank={pierLabelRank}
+        />
+      )}
     />
   )
 }

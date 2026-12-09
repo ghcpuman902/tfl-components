@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { TfLPointPicker } from "@/components/explorer/tfl-point-picker"
 import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
 import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrome"
@@ -14,7 +14,18 @@ import {
   mapStopsFromGeoResponse,
 } from "@/lib/tfl/bus-stop-shape"
 import type { ExplorerView } from "@/lib/tfl/explorer-url-state"
-import { MAP_SEARCH_RADIUS_METERS, truncateLatLon } from "@/lib/tfl/geo"
+import {
+  MAP_SEARCH_RADIUS_METERS,
+  MAP_SELECTED_ZOOM,
+  truncateLatLon,
+} from "@/lib/tfl/geo"
+import {
+  BUS_PINS_MIN_ZOOM,
+  useAllBusStopDots,
+  useBusStopsInView,
+  useSettledUserView,
+} from "@/components/board/customise/use-editor-map-points"
+import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
 import type TflClient from "tfl-ts"
 
 type BusPointFinderProps = {
@@ -108,8 +119,47 @@ export const BusPointFinder = ({
     lon: number
   } | null>(null)
   const restoredRef = useRef(false)
+  // A result or Near me frames its stops once; a pick never moves the camera.
+  const [resultFit, setResultFit] = useState<{
+    box: { west: number; east: number; south: number; north: number }
+    key: number
+  }>()
+  const frameResults = (found: readonly ExplorerPoint[]) => {
+    const box = lngLatBoundsOfPoints(found)
+    if (box) setResultFit((last) => ({ box, key: (last?.key ?? 0) + 1 }))
+  }
 
-  const points = livePoints ?? initialPoints
+  const listed = livePoints ?? initialPoints
+  // Every stop is a dot from the bundled index, and from the pin zoom every
+  // stop in view is a pin, with no key and no request per pan.
+  const allDots = useAllBusStopDots()
+  const { view: settledView, onViewChange: onMapView } =
+    useSettledUserView(true)
+  const { points: inView, routes: inViewRoutes } =
+    useBusStopsInView(settledView)
+  const points = useMemo(() => {
+    const ids = new Set(listed.map((point) => point.id))
+    const extra = inView
+      .filter((point) => !ids.has(point.id))
+      .map((point) => ({ ...point, lineIds: [...(inViewRoutes.get(point.id) ?? [])] }))
+    return extra.length > 0 ? [...listed, ...extra] : listed
+  }, [listed, inView, inViewRoutes])
+  // Listed and chosen stops stay pins when zoomed out; those that would touch drop to dots.
+  const pinnedIds = useMemo(
+    () =>
+      new Set([
+        ...listed.map((point) => point.id),
+        ...(selectedId ? [selectedId] : []),
+      ]),
+    [listed, selectedId]
+  )
+  const [openAt] = useState(() => {
+    const first =
+      listed.find((point) => point.id === selectedId) ?? listed[0]
+    return first?.lat != null && first.lon != null
+      ? { lat: first.lat, lon: first.lon, zoom: MAP_SELECTED_ZOOM }
+      : undefined
+  })
 
   const hydratePointById = async (id: string) => {
     const result = await runKeyed(async (client) => {
@@ -150,6 +200,7 @@ export const BusPointFinder = ({
     if (!result.ok) return false
 
     setLivePoints(result.data)
+    frameResults(result.data)
     const match = preferId
       ? result.data.find((point) => point.id === preferId)
       : undefined
@@ -214,6 +265,7 @@ export const BusPointFinder = ({
 
       if (result.ok) {
         setLivePoints(result.data)
+        frameResults(result.data)
         if (result.data[0]) onSelect(result.data[0], query)
       }
     } catch (err) {
@@ -246,7 +298,7 @@ export const BusPointFinder = ({
 
   return (
     <TfLPointPicker
-      points={points}
+      points={listed}
       selectedId={selectedId}
       onSelect={onSelect}
       onSearchSubmit={handleSearchSubmit}
@@ -263,6 +315,17 @@ export const BusPointFinder = ({
       renderMap={(props) => (
         <ExplorerPointMapLazy
           {...props}
+          points={points}
+          initialView={openAt}
+          followSelected={false}
+          onViewChange={onMapView}
+          busDots={allDots}
+          pinMinZoom={BUS_PINS_MIN_ZOOM}
+          alwaysPinIds={pinnedIds}
+          busTiers
+          flyToBounds={resultFit?.box}
+          flyToKey={resultFit?.key ?? 0}
+          searchHereOptIn
           onSearchHere={handleSearchHere}
           searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
           searchHereLoading={loading}

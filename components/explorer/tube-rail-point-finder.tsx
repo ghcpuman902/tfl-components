@@ -7,6 +7,7 @@ import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrom
 import { getGeolocation } from "@/hooks/use-explorer-keyed-query"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import type { ExplorerView } from "@/lib/tfl/explorer-url-state"
+import { MAP_SELECTED_ZOOM } from "@/lib/tfl/geo"
 import {
   filterExplorerTubeRailPoints,
   nearbyExplorerTubeRailPoints,
@@ -38,6 +39,14 @@ export const TubeRailPointFinder = ({
   const [nearbyPoints, setNearbyPoints] = useState<ExplorerPoint[] | null>(null)
   const [locating, setLocating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Opens on the chosen station; a pick never moves the camera.
+  const [openAt] = useState(() => {
+    const first =
+      initialPoints.find((point) => point.id === selectedId) ?? initialPoints[0]
+    return first?.lat != null && first.lon != null
+      ? { lat: first.lat, lon: first.lon, zoom: MAP_SELECTED_ZOOM }
+      : undefined
+  })
 
   const points = useMemo(() => {
     if (nearbyPoints !== null) return nearbyPoints
@@ -87,7 +96,15 @@ export const TubeRailPointFinder = ({
       searchPlaceholder="Search Tube & rail stations"
       searchValue={query}
       onSearchValueChange={handleSearchValueChange}
-      renderMap={(props) => <ExplorerPointMapLazy {...props} />}
+      renderMap={(props) => (
+        <ExplorerPointMapLazy
+          {...props}
+          // The Tube and rail lines at full colour, as on the landing search.
+          railLines
+          initialView={openAt}
+          followSelected={false}
+        />
+      )}
     />
   )
 }

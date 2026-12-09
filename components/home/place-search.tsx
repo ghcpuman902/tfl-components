@@ -56,7 +56,6 @@ import {
   browseRows,
   stationsInFrame,
   busStopDots,
-  dotKey,
   PIN_MIN_ZOOM,
   fitFor,
   frameMatches,
@@ -1005,15 +1004,10 @@ export const PlaceSearch = ({
   const busDots = useMemo(() => {
     const kit = index?.kit
     if (!open || !drawsDots || zoom >= PIN_MIN_ZOOM || !kit) return []
-    const skip = typed
-      ? new Set(
-          rows
-            .filter((row) => row.kind === "bus" && row.lat != null && row.lon != null)
-            .map((row) => dotKey(row.lon!, row.lat!))
-        )
-      : undefined
-    return busStopDots(kit, frame, skip)
-  }, [open, drawsDots, zoom, index, typed, frame, rows])
+    // Result stops keep their dot under the pin: a result pin that would touch
+    // another drops to that dot instead of piling up.
+    return busStopDots(kit, frame)
+  }, [open, drawsDots, zoom, index, frame])
 
   const close = () => {
     if (!contained) onOpenChange?.(false)

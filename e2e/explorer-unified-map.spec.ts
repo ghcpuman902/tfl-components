@@ -1,0 +1,145 @@
+import { expect, test, type Page } from "@playwright/test"
+
+/**
+ * Explorer's bus map behaves like the landing search and Customise: every stop
+ * is a dot from the bundled index when zoomed out, letter pins near in, arrows
+ * from zoom 16 and square route chips from zoom 17. No key, no radius circle.
+ */
+
+const MAP = ".maplibregl-map"
+
+const openBusMap = async (page: Page) => {
+  await page.goto("/docs/explorer/points/bus?view=map")
+  await expect(page.locator(`${MAP} [data-point-id]`).first()).toBeAttached({
+    timeout: 30_000,
+  })
+  // The opening camera (zoom 15) has settled.
+  await expect(page.locator(MAP)).toHaveAttribute("data-bus-tier", "pin")
+}
+
+const zoomBy = async (page: Page, steps: number) => {
+  const button = page.locator(
+    steps > 0 ? ".maplibregl-ctrl-zoom-in" : ".maplibregl-ctrl-zoom-out"
+  )
+  for (let step = 0; step < Math.abs(steps); step++) {
+    await button.click()
+    await page.waitForTimeout(400)
+  }
+}
+
+/** Centres of the bus pins drawn now, in page pixels. */
+const visiblePinCentres = (page: Page) =>
+  page.locator(`${MAP} [data-point-id]`).evaluateAll((pins) =>
+    pins
+      .filter((pin) => {
+        const marker = pin.closest(".maplibregl-marker") as HTMLElement | null
+        return (marker ?? pin).style.display !== "none" && pin.isConnected
+      })
+      .map((pin) => {
+        const box = pin.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      })
+  )
+
+test.describe("Explorer bus map", () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test("zoomed out, stops are dots and the listed pins never pile up", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await openBusMap(page)
+    await zoomBy(page, -3)
+    await expect
+      .poll(async () => (await visiblePinCentres(page)).length, {
+        timeout: 15_000,
+      })
+      .toBeLessThan(12)
+    const pins = await visiblePinCentres(page)
+    for (const [index, a] of pins.entries())
+      for (const b of pins.slice(index + 1))
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(10)
+  })
+
+  test("arrows from zoom 16, square route chips from zoom 17", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await openBusMap(page)
+    const arrows = page.locator(`${MAP} [data-bus-arrow]`)
+    await expect(arrows.first()).toBeAttached()
+    await expect(arrows.first()).toBeHidden()
+
+    await zoomBy(page, 1)
+    await expect(page.locator(MAP)).toHaveAttribute("data-bus-tier", "arrow")
+    await expect(arrows.first()).toBeVisible()
+    await expect(page.locator(`${MAP} [data-bus-chips]`).first()).toBeHidden()
+    // About 60% of the first arrow: the tip stays within about 21 px of the pin centre.
+    const reach = await arrows.first().evaluate((svg) => {
+      const pin = svg.closest("[data-point-id]")!.getBoundingClientRect()
+      const box = svg.querySelector("g")!.getBoundingClientRect()
+      const cx = pin.x + pin.width / 2
+      const cy = pin.y + pin.height / 2
+      return Math.max(
+        Math.abs(box.left - cx),
+        Math.abs(box.right - cx),
+        Math.abs(box.top - cy),
+        Math.abs(box.bottom - cy)
+      )
+    })
+    expect(reach).toBeLessThanOrEqual(24)
+
+    await zoomBy(page, 1)
+    await expect(page.locator(MAP)).toHaveAttribute("data-bus-tier", "chips")
+    // Rows that would meet a name or a pin drop whole; one more step gives room.
+    await zoomBy(page, 1)
+    const placed = page.locator(`${MAP} [data-bus-chips][data-placed]`)
+    await expect(placed.first()).toBeAttached({ timeout: 15_000 })
+    const radius = await placed
+      .first()
+      .locator("span")
+      .first()
+      .evaluate((chip) => getComputedStyle(chip).borderRadius)
+    expect(radius).toBe("0px")
+  })
+
+  test("stops in view load with no key and no TfL call", async ({ page }) => {
+    test.setTimeout(120_000)
+    const tflCalls: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("api.tfl.gov.uk")) tflCalls.push(request.url())
+    })
+    await openBusMap(page)
+    const listed = await page.locator(`${MAP} [data-point-id]`).count()
+    // Pan well away from the listed stops, then zoom to the pin tier.
+    const map = page.locator(`${MAP} canvas`)
+    const box = (await map.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 20, box.y + 20, { steps: 8 })
+    await page.mouse.up()
+    await zoomBy(page, 1)
+    await expect
+      .poll(() => page.locator(`${MAP} [data-point-id]`).count(), {
+        timeout: 15_000,
+      })
+      .toBeGreaterThan(listed)
+    await expect(page.getByText("TfL API key", { exact: false })).toHaveCount(0)
+    expect(tflCalls).toEqual([])
+  })
+
+  test("the radius circle is off until the API search is asked for", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    await openBusMap(page)
+    const map = page.locator(MAP)
+    await expect(map).not.toHaveAttribute("data-search-circle", /.*/)
+    await zoomBy(page, -2)
+    await page.waitForTimeout(1_000)
+    await expect(map).not.toHaveAttribute("data-search-circle", /.*/)
+    await expect(
+      page.getByRole("button", { name: "Search the API here" })
+    ).toBeVisible()
+  })
+})

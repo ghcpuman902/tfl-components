@@ -170,6 +170,7 @@ export const CyclePointFinder = ({
           onSearchHere={handleSearchHere}
           searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
           searchHereLoading={loading}
+          searchHereOptIn
           fitSearchKey={fitSearchKey}
           searchOrigin={searchOrigin}
         />

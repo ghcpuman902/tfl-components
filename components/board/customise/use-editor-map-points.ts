@@ -161,8 +161,11 @@ export const useNearbyBusMapPoints = (
 const NO_POINTS: ExplorerPoint[] = []
 const NO_ROUTES: ReadonlyMap<string, readonly string[]> = new Map()
 
-/** The map's view once it has stopped moving for SETTLE_MS; only views the user moved to. */
-export const useSettledUserView = () => {
+/**
+ * The map's view once it has stopped moving for SETTLE_MS; only views the user
+ * moved to, unless `everyView` (Explorer loads stops for its opening view too).
+ */
+export const useSettledUserView = (everyView = false) => {
   const [moving, setMoving] = useState<MapView>()
   const [settled, setSettled] = useState<MapView>()
   useEffect(() => {
@@ -171,9 +174,12 @@ export const useSettledUserView = () => {
     return () => window.clearTimeout(timer)
   }, [moving])
   // Programmatic moves (the first fit, results, Near me) load nothing: the user's pans and zooms do.
-  const onViewChange = useCallback((view: MapView) => {
-    if (view.byUser) setMoving(view)
-  }, [])
+  const onViewChange = useCallback(
+    (view: MapView) => {
+      if (view.byUser || everyView) setMoving(view)
+    },
+    [everyView]
+  )
   return { view: settled, onViewChange }
 }
 
