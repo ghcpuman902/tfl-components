@@ -5,6 +5,7 @@ import {
   bodsActivitiesToVehicles,
   boundingBoxFromGeometries,
   buildBodsDatafeedUrl,
+  fetchBodsVehicleActivities,
   matchBodsLine,
   parseSiriVm,
   resolveBusPositionSource,
@@ -53,12 +54,46 @@ describe("parseSiriVm", () => {
     const [row] = parseSiriVm(SAMPLE)
     assert.ok(row)
     assert.equal(row.vehicleRef, "LTZ1234")
-    assert.equal(row.lineRef, "296")
+    assert.equal(row.lineRef, "24")
     assert.equal(row.publishedLineName, "24")
     assert.equal(row.destinationName, "Hampstead Heath")
     assert.equal(row.latitude, 51.508)
     assert.equal(row.longitude, -0.128)
     assert.equal(row.bearing, 180)
+    assert.equal(matchBodsLine(row, "296"), false)
+  })
+})
+
+describe("fetchBodsVehicleActivities", () => {
+  it("reuses the provider and retains old fixes for downstream filtering", async () => {
+    const originalFetch = globalThis.fetch
+    let requests = 0
+    globalThis.fetch = async () => {
+      requests++
+      return new Response(SAMPLE)
+    }
+    try {
+      const first = await fetchBodsVehicleActivities({ apiKey: "adapter-test" })
+      const second = await fetchBodsVehicleActivities({ apiKey: "adapter-test" })
+      assert.equal(requests, 1)
+      assert.equal(first[0]?.lineRef, "24")
+      assert.deepEqual(second, first)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it("does not expose credentials when a read fails", async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => { throw new Error("secret-key") }
+    try {
+      await assert.rejects(
+        fetchBodsVehicleActivities({ apiKey: "secret-key" }),
+        { message: "BODS datafeed failed (unavailable)." }
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })
 

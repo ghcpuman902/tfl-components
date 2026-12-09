@@ -193,6 +193,31 @@ describe("combined search", () => {
     assert.equal(again.rows, once)
   })
 
+  it("fills the list when the index arrives after an empty TfL answer", async () => {
+    // A station search asks TfL nothing, so its answer is empty and quick: the
+    // index may still be loading then. Its rows must still reach the list.
+    let loaded = false
+    let state: CombinedState = initialCombinedState
+    const clock = fakeTimers()
+    const search = createLiveSearch({
+      timers: clock.timers,
+      instantFor: (query) => (loaded ? kit.searchStops(kit.index, query) : []),
+      merge: () => kit.mergeLiveResults,
+      fetchLive: async () => [],
+      dispatch: (action) => {
+        state = combinedReducer(state, action)
+      },
+    })
+    search.type("oxford circus")
+    clock.advance(180)
+    await new Promise<void>((done) => setImmediate(done))
+    assert.equal(state.status, "ok")
+    assert.equal(state.rows.length, 0)
+    loaded = true
+    search.indexReady()
+    assert.ok(state.rows.some((row) => /^Oxford Circus/.test(row.name)))
+  })
+
   it("does not ask TfL for one character", () => {
     const h = harness()
     h.search.type("k")

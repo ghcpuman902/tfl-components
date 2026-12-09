@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test"
-import { revealEditor } from "./support/customise"
+import { revealEditor, waitForMapSettled } from "./support/customise"
 
 /**
  * Edge cases found by trying to break Customise and the Board with old links,
@@ -190,30 +190,43 @@ test.describe("Buses", () => {
     const card = page.locator("[data-editor-sheet] [data-pin-preview]")
     const add = card.getByRole("button", { name: "Add", exact: true })
     await expect(async () => {
-      const spots = await page.evaluate(() => {
-        const found: { x: number; y: number }[] = []
-        for (const marker of document.querySelectorAll(
-          "[data-editor-sheet] [data-customise-editor-map] .maplibregl-marker"
-        )) {
+      await waitForMapSettled(map)
+      const spot = await map.evaluate((mapEl) => {
+        const selected = new Set(
+          [...document.querySelectorAll(
+            "[data-editor-sheet] section[aria-labelledby=customise-bus-stops] [data-search-id]"
+          )].map((el) => el.getAttribute("data-search-id"))
+        )
+        const mapBox = mapEl.getBoundingClientRect()
+        for (const marker of mapEl.querySelectorAll(".maplibregl-marker")) {
+          const point = marker.matches("[data-point-id]")
+            ? marker
+            : marker.querySelector("[data-point-id]")
+          const id = point?.getAttribute("data-point-id")
+          if (!id || selected.has(id)) continue
           const box = marker.getBoundingClientRect()
           const x = box.x + box.width / 2
           const y = box.y + box.height / 2
-          if (box.width && marker.contains(document.elementFromPoint(x, y)))
-            found.push({ x, y })
+          if (
+            box.width && box.height &&
+            x >= mapBox.left && x <= mapBox.right &&
+            y >= mapBox.top && y <= mapBox.bottom &&
+            marker.contains(document.elementFromPoint(x, y))
+          )
+            return { x, y }
         }
-        return found
+        return null
       })
-      let added = false
-      for (const at of spots) {
-        await page.mouse.click(at.x, at.y)
+      try {
+        if (!spot) throw new Error("No unchosen marker in view")
+        await page.mouse.click(spot.x, spot.y)
         await expect(card).toBeVisible({ timeout: 3_000 })
-        if (await add.isVisible()) {
-          added = true
-          break
-        }
-        await card.getByRole("button", { name: "Close preview" }).click()
+        await expect(add).toBeVisible({ timeout: 3_000 })
+      } catch (error) {
+        const close = card.getByRole("button", { name: "Close preview" })
+        if (await close.isVisible()) await close.click()
+        throw error
       }
-      expect(added).toBe(true)
     }).toPass({ timeout: 30_000 })
   })
 })

@@ -79,8 +79,13 @@ export const LinesBusPanel = ({
   const listPaneRef = useRef<HTMLDivElement>(null)
   const selectedChipRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState(state.q ?? "")
-  const { selectedLine, direction, handleSelectLine, handleDirectionChange } =
-    useOptimisticLine(lines, state)
+  const {
+    selectedLine,
+    direction,
+    detailsPending,
+    handleSelectLine,
+    handleDirectionChange,
+  } = useOptimisticLine(lines, state)
   const initialId =
     lines.find((line) => line.id.toLowerCase() === pathState.id?.toLowerCase())
       ?.id ?? lines[0]?.id
@@ -201,6 +206,7 @@ export const LinesBusPanel = ({
             direction={direction}
             domain="bus"
             detailsPromise={currentDetails}
+            detailsPending={detailsPending}
             shallowDirection
             onDirectionChange={handleDirectionChange}
           />

@@ -1,5 +1,20 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
+/** Waits for the map bounds and zoom to stop changing. */
+export const waitForMapSettled = async (map: Locator) => {
+  await expect(async () => {
+    const read = () => map.evaluate((el) => [
+      el.getAttribute("data-map-bounds"),
+      el.getAttribute("data-map-zoom"),
+    ])
+    const before = await read()
+    expect(before[0]).not.toBeNull()
+    expect(before[1]).not.toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await read()).toEqual(before)
+  }).toPass({ timeout: 10_000 })
+}
+
 /**
  * Brings a Customise part button into view. The phone opens Customise by itself a
  * moment after load, and a click before hydration does nothing, so: give the

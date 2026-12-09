@@ -66,7 +66,9 @@ export const combinedReducer = (
   switch (action.type) {
     case "instant":
       // The index arrived after the keystroke; only a list with no TfL rows yet may be replaced.
-      return state.rows.some((row) => row.liveOnly) || state.status === "ok"
+      // An empty list may always be filled: no row moves, and TfL may have answered with nothing.
+      return state.rows.some((row) => row.liveOnly) ||
+        (state.status === "ok" && state.rows.length > 0)
         ? state
         : { ...state, rows: action.rows }
     case "slow":
