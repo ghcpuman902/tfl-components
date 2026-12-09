@@ -10,7 +10,7 @@ Stack: **Next.js 16** (App Router) + **TypeScript** + **Tailwind CSS 4** + **sha
 
 ## Styling
 
-- Prefer semantic Tailwind tokens (`bg-background`, `text-foreground`, `text-primary`) over hardcoded hex values.
+- Hex colour classes: enforced by `house/no-hardcoded-hex-class`.
 - Design mobile-first; verify layouts at narrow widths before desktop polish.
 - Match default font sizes used elsewhere in the project for consistency.
 
