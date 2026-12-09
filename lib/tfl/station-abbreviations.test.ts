@@ -1,3 +1,5 @@
+import * as stationAbbreviations from "./station-abbreviations"
+import { headingLadderChecks } from "./checks/station-abbreviations.checks"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { diagramAtomMetrics } from "./diagram-atoms.ts"
@@ -257,4 +259,10 @@ describe("arrivalsHeadingLadder", () => {
       "Inner Rail · P1",
     ])
   })
+})
+
+describe("ported probe checks: heading ladder", () => {
+  for (const check of headingLadderChecks) {
+    it(check.name, () => check.run(stationAbbreviations))
+  }
 })

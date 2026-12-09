@@ -1,3 +1,5 @@
+import * as boardSetupState from "./board-setup-state"
+import { boardDraftLegacyChecks } from "./checks/board-setup-state.checks"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { LINE_ORDER } from "tfl-ts"
@@ -331,4 +333,10 @@ describe("status list migrations", () => {
     assert.equal(allDefault.statusTab, "all")
     assert.equal(allDefault.statusAllLines, null)
   })
+})
+
+describe("ported probe checks: older saved drafts", () => {
+  for (const check of boardDraftLegacyChecks) {
+    it(check.name, () => check.run(boardSetupState))
+  }
 })

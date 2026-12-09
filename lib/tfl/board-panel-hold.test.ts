@@ -1,3 +1,5 @@
+import * as boardPanelHold from "./board-panel-hold"
+import { boardPanelHoldChecks } from "./checks/board-panel-hold.checks"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
@@ -90,4 +92,10 @@ describe("board panel height hold", () => {
     assert.equal(keys.includes("k0"), false)
     assert.equal(keys.at(-1), `k${BOARD_PANEL_HEIGHTS_LIMIT + 4}`)
   })
+})
+
+describe("ported probe checks: board panel hold", () => {
+  for (const check of boardPanelHoldChecks) {
+    it(check.name, () => check.run(boardPanelHold))
+  }
 })

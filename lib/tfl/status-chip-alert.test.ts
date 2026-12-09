@@ -1,3 +1,5 @@
+import * as statusChipAlert from "@/lib/tfl/status-chip-alert"
+import { statusChipAlertChecks } from "./checks/status-chip-alert.checks"
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import {
@@ -58,4 +60,10 @@ describe("statusChipAlertFor", () => {
     )
     assert.equal(statusChipAlertForLine([]), undefined)
   })
+})
+
+describe("ported probe checks: status chip alert", () => {
+  for (const check of statusChipAlertChecks) {
+    it(check.name, () => check.run(statusChipAlert))
+  }
 })
