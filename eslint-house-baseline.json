@@ -1,0 +1,266 @@
+{
+  "app/docs/apple-homeview/page.tsx": {
+    "house/no-dash-in-copy": 6
+  },
+  "app/docs/colors/page.tsx": {
+    "house/no-dash-in-copy": 7
+  },
+  "app/docs/component-dependencies/graph-view.tsx": {
+    "house/no-placeholder-text": 1,
+    "house/no-stroke-opacity": 1,
+    "house/stroke-width-token": 2
+  },
+  "app/docs/component-dependencies/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/drawing-the-line/diagnostic-primitives.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/drawing-the-line/page.tsx": {
+    "house/no-dash-in-copy": 8
+  },
+  "app/docs/icons/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/line-topology/junction-cases-view.tsx": {
+    "house/stroke-width-token": 4,
+    "house/min-input-font-size": 1,
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/line-topology/route-pattern-inspector.tsx": {
+    "house/stroke-width-token": 3
+  },
+  "app/docs/line-topology/track-topology-view.tsx": {
+    "house/no-stroke-opacity": 2,
+    "house/no-dash-in-copy": 1,
+    "house/stroke-width-token": 2
+  },
+  "app/docs/live-bus-vehicles/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/map-bus-geo/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/docs/map-geographic/page.tsx": {
+    "house/no-dash-in-copy": 3
+  },
+  "app/docs/tfl-dashboard/page.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "app/docs/tfl-licensing/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/drafts/board-glance/workspace.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/drafts/bus-disruption-band/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/drafts/diagram-atoms/atoms.tsx": {
+    "house/stroke-width-token": 6
+  },
+  "app/drafts/diagram-atoms/workspace.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "app/drafts/junction-candidates/candidate-matrix.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/drafts/junction-candidates/candidate-tree.tsx": {
+    "house/stroke-width-token": 1
+  },
+  "app/drafts/junction-candidates/explorer.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "app/drafts/vertex-scenarios/catalogue.tsx": {
+    "house/no-eyebrow-caps": 1,
+    "house/min-input-font-size": 1
+  },
+  "app/drafts/vertex-scenarios/diagrams.tsx": {
+    "house/stroke-width-token": 1
+  },
+  "app/drafts/vertex-scenarios/movement-matrix.tsx": {
+    "house/stroke-width-token": 3
+  },
+  "app/labs/page.tsx": {
+    "house/stroke-width-token": 2
+  },
+  "app/temp/landing-hero/ipad-aim-cursor.tsx": {
+    "house/stroke-width-token": 2
+  },
+  "app/temp/landing-hero/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/temp/landing-hero/post-hero-placeholder.tsx": {
+    "house/no-eyebrow-caps": 1,
+    "house/no-dash-in-copy": 1
+  },
+  "app/temp/landing-palette/compare-view.tsx": {
+    "house/no-eyebrow-caps": 1,
+    "house/no-dash-in-copy": 1
+  },
+  "app/temp/og-preview/page.tsx": {
+    "house/no-hardcoded-hex-class": 1
+  },
+  "app/temp/placeholder-roundel-spin/lab-client.tsx": {
+    "house/no-eyebrow-caps": 1,
+    "house/no-dash-in-copy": 2
+  },
+  "app/temp/placeholder-roundel-spin/page.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "app/temp/station-neighbour-clearance/page.tsx": {
+    "house/no-eyebrow-caps": 1,
+    "house/no-dash-in-copy": 7
+  },
+  "app/temp/tfl-go-colours/compare-view.tsx": {
+    "house/no-dash-in-copy": 5
+  },
+  "components/board/board-config-form.tsx": {
+    "house/min-input-font-size": 1,
+    "house/no-placeholder-text": 4
+  },
+  "components/board/board-place-search.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/board/board-share-button.tsx": {
+    "house/no-hardcoded-hex-class": 3
+  },
+  "components/board/board-share-card.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/board/board-station-search.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/board/board-view-recovery.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/board/customise/bus-editor.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/board/customise/chosen-mark.tsx": {
+    "house/stroke-width-token": 1
+  },
+  "components/board/customise/editors.tsx": {
+    "house/no-placeholder-text": 2
+  },
+  "components/board/customise/trains-editor.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/board/tfl-api-key-walkthrough.tsx": {
+    "house/stroke-width-token": 1
+  },
+  "components/docs/colour-formats-grid.tsx": {
+    "house/no-eyebrow-caps": 3
+  },
+  "components/docs/demos/branch-strip-demo-controls.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/docs/demos/line-badge-demo.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "components/docs/demos/line-strip-demo-controls.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/docs/demos/line-strip-demo.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "components/docs/demos/typography-explainer.tsx": {
+    "house/no-dash-in-copy": 4
+  },
+  "components/docs/docs-search.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/docs/feedback-dialog.tsx": {
+    "house/no-placeholder-text": 5
+  },
+  "components/docs/section-hub.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "components/docs/vendor-maps/google-maps-example.tsx": {
+    "house/no-dash-in-copy": 1,
+    "house/no-stroke-opacity": 1
+  },
+  "components/docs/vendor-maps/mapbox-example.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "components/explorer/entity-inspector/entity-inspector.tsx": {
+    "house/no-eyebrow-caps": 4
+  },
+  "components/explorer/entity-inspector/point-inspector.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "components/explorer/explorer-kind-cards.tsx": {
+    "house/stroke-width-token": 4
+  },
+  "components/explorer/lines/bus-panels.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/explorer/lines/river-panels.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/labs/branch-atlas.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/labs/network-rings.tsx": {
+    "house/no-stroke-opacity": 1,
+    "house/stroke-width-token": 2
+  },
+  "components/landing/landing-mobile-ipad-hint.tsx": {
+    "house/stroke-width-token": 2
+  },
+  "components/landing/landing-warm-transition.tsx": {
+    "house/no-hardcoded-hex-class": 1
+  },
+  "components/og/open-graph-card.tsx": {
+    "house/no-hardcoded-hex-class": 3
+  },
+  "components/site-more-about.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "components/tfl-api-key-field.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/tfl-api-key-walkthrough-overlay.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "components/tfl/station-typography-lab.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "components/ui/chart.tsx": {
+    "house/no-stroke-opacity": 1
+  },
+  "components/ui/native-select.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "components/ui/textarea.tsx": {
+    "house/min-input-font-size": 1
+  },
+  "registry/tfl/arrivals/arrivals-board-view.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "registry/tfl/arrivals/arrivals-bound-group.tsx": {
+    "house/no-dash-in-copy": 1
+  },
+  "registry/tfl/arrivals/bus-arrivals.tsx": {
+    "house/no-placeholder-text": 1
+  },
+  "registry/tfl/brand/line-badge.tsx": {
+    "house/stroke-width-token": 3
+  },
+  "registry/tfl/brand/tfl-roundel-trademark-modal.tsx": {
+    "house/no-dash-in-copy": 2
+  },
+  "registry/tfl/cycle-hire/cycle-hire-dock-marker.tsx": {
+    "house/stroke-width-token": 1
+  },
+  "registry/tfl/cycle-hire/cycle-hire-docks-detail.tsx": {
+    "house/no-eyebrow-caps": 1
+  },
+  "registry/tfl/cycle-hire/cycle-hire-docks-display.tsx": {
+    "house/no-dash-in-copy": 1,
+    "house/no-eyebrow-caps": 1
+  },
+  "registry/tfl/cycle-hire/cycle-hire-docks-map.tsx": {
+    "house/no-dash-in-copy": 1
+  }
+}

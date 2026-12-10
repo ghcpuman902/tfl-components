@@ -62,7 +62,7 @@ describe("busStopDisplayName", () => {
       ["Oxford Circus Stn / Margaret Street", "Oxford Circus Station / Margaret Street"],
       ["Oxford Circus Station / Regent Street", "Oxford Circus Station / Regent Street"],
       ["Oxford Circus Station  / Great Titchfiel", "Oxford Circus Station / Great Titchfiel"],
-    ]) assert.equal(busStopDisplayName(raw), expected)
+    ] as const) assert.equal(busStopDisplayName(raw), expected)
   })
 })
 
@@ -91,7 +91,7 @@ describe("tidyTowards", () => {
   it("tidies each arrival row's towards and keeps untouched rows as they are", () => {
     const joined = { lineId: "18", towards: "Baker Street Or Great Portand Street" }
     const plain = { lineId: "205", towards: "Euston" }
-    const none = { lineId: "27" }
+    const none: { lineId: string; towards?: string } = { lineId: "27" }
     const [a, b, c] = withTidyTowards([joined, plain, none])
     assert.equal(a?.towards, "Baker Street or Great Portand Street")
     assert.equal(a?.lineId, "18")

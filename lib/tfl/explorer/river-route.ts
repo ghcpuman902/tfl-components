@@ -41,7 +41,7 @@ export const stopsFromRiverOrderedRoutes = (sequence: {
   const routes = sequence.orderedLineRoutes ?? []
   if (routes.length === 0) return null
   const [longest] = [...routes].sort(spineOrder)
-  const ids = longest.naptanIds ?? []
+  const ids = longest?.naptanIds ?? []
   if (ids.length === 0) return null
   const names = indexStopNames(sequence)
   return ids.map((id) => ({ id, name: names.get(id) ?? id }))

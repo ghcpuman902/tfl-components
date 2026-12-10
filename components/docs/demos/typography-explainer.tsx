@@ -1,5 +1,6 @@
 "use client"
 
+import { ICON_STROKE_BOLD } from "@/lib/icon-stroke"
 import { useCallback, useState, type ReactNode } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
 import { DocsResizeFrame } from "@/components/docs/docs-resize-frame"
@@ -38,9 +39,9 @@ const Verdict = ({
       aria-hidden
     >
       {good ? (
-        <CheckIcon className="size-3.5" strokeWidth={3} />
+        <CheckIcon className="size-3.5" strokeWidth={ICON_STROKE_BOLD} />
       ) : (
-        <XIcon className="size-3.5" strokeWidth={3} />
+        <XIcon className="size-3.5" strokeWidth={ICON_STROKE_BOLD} />
       )}
     </span>
     <div className="min-w-0 flex-1 space-y-2">
@@ -237,12 +238,12 @@ const MinSizeRow = ({
         {verdict.good ? (
           <CheckIcon
             className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-            strokeWidth={3}
+            strokeWidth={ICON_STROKE_BOLD}
           />
         ) : (
           <XIcon
             className="mt-0.5 size-3.5 shrink-0 text-destructive"
-            strokeWidth={3}
+            strokeWidth={ICON_STROKE_BOLD}
           />
         )}
         <span>{verdict.text}</span>

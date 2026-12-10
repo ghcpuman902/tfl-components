@@ -386,7 +386,8 @@ describe("mapStopsFromGeoResponse", () => {
 describe("findStopPointNode", () => {
   it("picks the stop out of the hub TfL answers with", async () => {
     const { findStopPointNode } = await import("./bus-stop-shape")
-    const hub = {
+    type Node = { id: string; commonName?: string; stopLetter?: string; children?: Node[] }
+    const hub: Node = {
       id: "HUBKGX",
       commonName: "King's Cross & St Pancras International",
       children: [

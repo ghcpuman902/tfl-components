@@ -63,6 +63,8 @@ test.describe("Customise desktop behaviours", () => {
   })
 
   test("Reset to nearest restores the original bus stops", async ({ page }) => {
+    // Its waits for the stops (30 s each) cannot finish inside the 30 s default when the nearby lookup is slow.
+    test.setTimeout(90_000)
     await openPart(page, /^(Edit )?Buses$/)
     const configured = page.locator(`${sheet} section[aria-labelledby="customise-bus-stops"] li[data-search-id]`)
     await expect(configured.first()).toBeVisible({ timeout: 30_000 })

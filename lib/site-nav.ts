@@ -34,25 +34,25 @@ export const DOCS_SIDEBAR_TRIGGER_LABEL = "Open documentation navigation"
  * Desktop order stays Docs first and Board last (frozen J6).
  * Active item uses an underline — no filled/outline button chrome.
  */
+const DOCS_LINK: SiteNavLink = {
+  href: "/docs",
+  label: "Docs",
+  match: "docs",
+  ariaLabel: DOCS_NAV_ARIA_LABEL,
+  mobileSubtext: DOCS_NAV_MOBILE_SUBTEXT,
+}
+const BOARD_LINK: SiteNavLink = { href: "/board", label: "Board", match: "board" }
+
 export const DESKTOP_PRIMARY_LINKS: readonly SiteNavLink[] = [
-  {
-    href: "/docs",
-    label: "Docs",
-    match: "docs",
-    ariaLabel: DOCS_NAV_ARIA_LABEL,
-    mobileSubtext: DOCS_NAV_MOBILE_SUBTEXT,
-  },
+  DOCS_LINK,
   { href: "/docs/components", label: "Components", match: "components" },
   { href: "/docs/explorer", label: "Explorer", match: "explorer" },
   { href: "/labs", label: "Labs", match: "labs" },
-  { href: "/board", label: "Board", match: "board" },
+  BOARD_LINK,
 ]
 
 /** Mobile keeps the desktop first and last items. More follows them. */
-export const MOBILE_PRIMARY_LINKS: readonly SiteNavLink[] = [
-  DESKTOP_PRIMARY_LINKS[0],
-  DESKTOP_PRIMARY_LINKS[DESKTOP_PRIMARY_LINKS.length - 1],
-]
+export const MOBILE_PRIMARY_LINKS: readonly SiteNavLink[] = [DOCS_LINK, BOARD_LINK]
 
 export const MORE_MENU_NAME = "More"
 

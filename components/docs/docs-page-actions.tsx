@@ -1,3 +1,4 @@
+import { ICON_STROKE } from "@/lib/icon-stroke"
 import Link from "next/link"
 import type { DocsEntry } from "@/lib/docs-catalog"
 import { LinkPendingHint } from "@/components/link-pending-hint"
@@ -17,7 +18,7 @@ const ChevronLeftIcon = ({ className }: { className?: string }) => (
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth={ICON_STROKE}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
@@ -33,7 +34,7 @@ const ChevronRightIcon = ({ className }: { className?: string }) => (
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth={ICON_STROKE}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
@@ -49,7 +50,7 @@ const CopyIcon = ({ className }: { className?: string }) => (
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth={ICON_STROKE}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}
@@ -66,7 +67,7 @@ const CheckIcon = ({ className }: { className?: string }) => (
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth={ICON_STROKE}
     strokeLinecap="round"
     strokeLinejoin="round"
     className={className}

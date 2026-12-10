@@ -50,11 +50,11 @@ describe("normaliseLines", () => {
 
 describe("normaliseStops", () => {
   it("uses NaPTAN ids and ignores listing order", () => {
-    const first = normaliseStops("district", [
+    const first = normaliseStops([
       { naptanId: "940GZZLUEMB", commonName: "Embankment" },
       { id: "940GZZLUVIC", commonName: "Victoria" },
     ])
-    const second = normaliseStops("district", [
+    const second = normaliseStops([
       { id: "940GZZLUVIC", commonName: "Victoria" },
       { id: "940GZZLUEMB", name: "Embankment" },
     ])
@@ -67,7 +67,7 @@ describe("normaliseStops", () => {
   })
 
   it("drops stops without an identifier", () => {
-    const { stops, dropped } = normaliseStops("district", [
+    const { stops, dropped } = normaliseStops([
       { commonName: "Nameless" },
       { id: "940GZZLUVIC", commonName: "Victoria" },
     ])
@@ -107,14 +107,16 @@ describe("normaliseRouteSequence", () => {
   })
 
   it("ignores crowding-like fields and duplicate branches", () => {
+    // TfL sends fields the normaliser does not read, such as lineStrings.
+    const noisy = {
+      lineStrings: ["noisy"],
+      orderedLineRoutes: [
+        { name: "Walthamstow", naptanIds: ["A", "B"] },
+        { name: "Walthamstow", naptanIds: ["A", "B"] },
+      ],
+    }
     const first = routePayload(
-      normaliseRouteSequence("victoria", "inbound", {
-        lineStrings: ["noisy"],
-        orderedLineRoutes: [
-          { name: "Walthamstow", naptanIds: ["A", "B"] },
-          { name: "Walthamstow", naptanIds: ["A", "B"] },
-        ],
-      }).route
+      normaliseRouteSequence("victoria", "inbound", noisy).route
     )
     const second = routePayload(
       normaliseRouteSequence("victoria", "inbound", {

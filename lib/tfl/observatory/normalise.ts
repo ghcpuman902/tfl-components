@@ -78,7 +78,6 @@ export type NormaliseStopsResult = {
 }
 
 export const normaliseStops = (
-  lineId: string,
   raw: readonly RawStopPoint[] | null | undefined
 ): NormaliseStopsResult => {
   const source = raw ?? []

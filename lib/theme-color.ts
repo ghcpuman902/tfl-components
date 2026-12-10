@@ -54,10 +54,11 @@ export const resolvedThemeFromPreference = (
 export const shouldLockThemeColor = (preference: ThemePreference) =>
   preference !== "system"
 
-type ThemeColorDocument = {
-  querySelectorAll: (selectors: string) => Iterable<ThemeColorMeta>
-  createElement: (tagName: "meta") => ThemeColorMeta
-  head: { appendChild: (node: ThemeColorMeta) => void }
+/** The slice of `document` used here; `M` lets a test pass its own meta type. */
+type ThemeColorDocument<M extends ThemeColorMeta = ThemeColorMeta> = {
+  querySelectorAll: (selectors: string) => Iterable<M>
+  createElement: (tagName: "meta") => M
+  head: { appendChild: (node: M) => void }
 }
 
 type ThemeColorMeta = {
@@ -65,8 +66,8 @@ type ThemeColorMeta = {
   setAttribute: (name: string, value: string) => void
 }
 
-const insertThemeColorMeta = (
-  doc: ThemeColorDocument,
+const insertThemeColorMeta = <M extends ThemeColorMeta>(
+  doc: ThemeColorDocument<M>,
   color: string,
   media?: string
 ) => {
@@ -80,9 +81,9 @@ const insertThemeColorMeta = (
 }
 
 /** Update React-owned metadata in place; removing it breaks route commits. See docs/client-navigation.md. */
-export const applyThemeColorMeta = (
+export const applyThemeColorMeta = <M extends ThemeColorMeta = ThemeColorMeta>(
   color: string,
-  doc: ThemeColorDocument = document as unknown as ThemeColorDocument
+  doc: ThemeColorDocument<M> = document as unknown as ThemeColorDocument<M>
 ) => {
   let hasLight = false
   let hasDark = false

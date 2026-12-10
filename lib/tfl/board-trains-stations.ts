@@ -31,10 +31,10 @@ export const draftWithStationToggled = (
     return { ...current, moreStopIds: [...current.moreStopIds, stop], lineIds }
   }
   const rest = all.filter((id) => id !== stop)
-  if (rest.length === 0) return null
+  const [first, ...more] = rest
+  if (first === undefined) return null
   const served = new Set(rest.flatMap((id) => linesOf(id)))
   const lineIds = current.lineIds.filter((id) => served.has(id))
-  const [first, ...more] = rest
   return {
     ...current,
     stopId: first,

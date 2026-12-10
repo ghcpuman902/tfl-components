@@ -2,9 +2,9 @@ import { formatStationName } from "@/lib/tfl/diagram-station"
 
 const qualifierFromRaw = (name: string): string | null => {
   if (/\bH\s*&\s*C\b/i.test(name)) return "H&C"
-  const paren = name.match(/\(([^)]+)\)/)
-  if (!paren) return null
-  const inner = paren[1]
+  const raw = name.match(/\(([^)]+)\)/)?.[1]
+  if (raw === undefined) return null
+  const inner = raw
     .replace(/\s*Line-?Underground.*$/i, "")
     .replace(/\s*Lines?\b.*$/i, "")
     .trim()

@@ -33,7 +33,7 @@ for (const width of [390, 1440]) {
     if (!urlBox || !copyBox || !qrBox || !shareBox) return
 
     const close = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThanOrEqual(1)
-    for (const [left, right] of [[urlBox, copyBox], [qrBox, shareBox]]) {
+    for (const [left, right] of [[urlBox, copyBox], [qrBox, shareBox]] as const) {
       close(left.y, right.y)
       close(left.y + left.height, right.y + right.height)
       expect(left.x + left.width).toBeLessThanOrEqual(right.x)

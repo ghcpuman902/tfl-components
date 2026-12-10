@@ -321,8 +321,8 @@ test("board keeps the URL order after loading", async ({ page }) => {
   // A saved All lines order in the opposite direction must not change it.
   await page.goto("about:blank")
   await page.addInitScript(
-    ([key, value]) => localStorage.setItem(key, value),
-    [STORAGE_KEY, JSON.stringify([...baseline].reverse())]
+    ({ key, value }) => localStorage.setItem(key, value),
+    { key: STORAGE_KEY, value: JSON.stringify([...baseline].reverse()) }
   )
   await page.goto(view)
   await expect.poll(statusOrder, { timeout: 60_000 }).toEqual(baseline)

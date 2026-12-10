@@ -16,7 +16,7 @@ export type HomeHeroSlide = {
   objectClassName: string
 }
 
-export const HOME_HERO_SLIDES: readonly HomeHeroSlide[] = [
+export const HOME_HERO_SLIDES: readonly [HomeHeroSlide, ...HomeHeroSlide[]] = [
   {
     src: "/images/home/wapping-station.jpg",
     alt: "Rotherhithe station platform, viewed from inside the station",

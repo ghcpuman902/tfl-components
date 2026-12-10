@@ -280,7 +280,10 @@ const nearestOnLine = (
         ? 0
         : Math.min(
             1,
-            Math.max(0, ((target[0] - ax) * dx + (target[1] - ay) * dy) / denom)
+            Math.max(
+              0,
+              (((target[0] ?? 0) - ax) * dx + ((target[1] ?? 0) - ay) * dy) / denom
+            )
           )
     const px = ax + dx * t
     const py = ay + dy * t

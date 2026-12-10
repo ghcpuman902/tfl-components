@@ -47,11 +47,11 @@ for (const width of [390, 1440]) {
     ))
     for (const [index, result] of searchDetails.entries()) {
       // Same routes, in the same order, and the same +N overflow count — not just the same towards.
-      expect(result.chips, `visible chips and +N for ${oxfordStops[index]}`).toEqual(nearbyDetails[index].chips)
-      expect(result.towards, `towards for ${oxfordStops[index]}`).toBe(nearbyDetails[index].towards)
-      expect(result.towards).toBe(configuredDetails[index].towards)
+      expect(result.chips, `visible chips and +N for ${oxfordStops[index]}`).toEqual(nearbyDetails[index]?.chips)
+      expect(result.towards, `towards for ${oxfordStops[index]}`).toBe(nearbyDetails[index]?.towards)
+      expect(result.towards).toBe(configuredDetails[index]?.towards)
       const overflow = (chips: string[]) => chips.find((chip) => chip.startsWith("+")) ?? ""
-      expect(overflow(result.chips), `+N overflow for ${oxfordStops[index]}`).toBe(overflow(nearbyDetails[index].chips))
+      expect(overflow(result.chips), `+N overflow for ${oxfordStops[index]}`).toBe(overflow(nearbyDetails[index]?.chips ?? []))
     }
   })
 }

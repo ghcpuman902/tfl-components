@@ -422,7 +422,7 @@ const useArrivalsPageTrack = (pageCount: number) => {
   const goToPage = useCallback(
     (index: number) => {
       const safe = Math.min(Math.max(0, index), Math.max(0, pageCount - 1))
-      scrollArrivalsTrackToSlide(containerRef.current, slideRefs.current[safe])
+      scrollArrivalsTrackToSlide(containerRef.current, slideRefs.current[safe] ?? null)
       setActivePage(safe)
     },
     [pageCount]

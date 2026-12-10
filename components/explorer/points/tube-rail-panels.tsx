@@ -57,6 +57,7 @@ export const PointsTubeRailFind = ({
       lead={
         <TubeRailPointFinder
           selectedId={selected?.id ?? state.id}
+          chosenId={state.id}
           view={state.view}
           onViewChange={(view) =>
             pushExplorerHref(buildExplorerHref({ view }, state))

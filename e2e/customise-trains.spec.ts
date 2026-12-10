@@ -52,7 +52,8 @@ test.describe("Trains map camera at 1440px", () => {
     const raw = await page
       .locator("[data-editor-map-slot] [data-customise-editor-map]")
       .getAttribute("data-map-center")
-    const [lat, lon] = (raw ?? "0,0").split(",").map(Number)
+    // A missing part reads as Number(undefined), NaN, and fails the checks.
+    const [lat = Number.NaN, lon = Number.NaN] = (raw ?? "0,0").split(",").map(Number)
     return { lat, lon }
   }
   const zoomOf = async (page: Page) =>

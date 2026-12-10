@@ -18,7 +18,9 @@ type GeometryFeature = {
 }
 
 const toLngLat = (points: number[][]): LngLat[] =>
-  points.map((point) => [point[0], point[1]] as const)
+  points.flatMap(([lng, lat]) =>
+    lng === undefined || lat === undefined ? [] : [[lng, lat] as const]
+  )
 
 /** Every line's track as flat segments, from the vendored geometry bundles. */
 export const networkSegmentsOf = (

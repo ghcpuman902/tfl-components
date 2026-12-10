@@ -41,7 +41,7 @@ for (const root of SCAN_ROOTS) {
   for (const file of walk(join(ROOT, root))) {
     const source = readFileSync(file, "utf8")
     // Docs snippets may contain `"use server"` inside template strings.
-    const withoutTemplates = source.replace(/`(?:\\.|[^`\\])*`/gs, "")
+    const withoutTemplates = source.replace(/`(?:\\[\s\S]|[^`\\])*`/g, "")
     if (!USE_SERVER_RE.test(withoutTemplates)) continue
     const lines = withoutTemplates.split("\n")
     lines.forEach((text, index) => {

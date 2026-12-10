@@ -37,11 +37,13 @@ for (const theme of ["light", "dark"] as const) {
       const bg = read(getComputedStyle(root).backgroundColor)
       if (bg[3] !== 255) return 0
       const fg = read(getComputedStyle(heading).color)
-      const luminance = (c: number[]) =>
-        0.2126 * Math.pow(c[0] / 255, 2.2) +
-        0.7152 * Math.pow(c[1] / 255, 2.2) +
-        0.0722 * Math.pow(c[2] / 255, 2.2)
-      const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a)
+      // getImageData always returns four channels: red, green, blue, alpha.
+      const luminance = ([r = 0, g = 0, b = 0]: number[]) =>
+        0.2126 * Math.pow(r / 255, 2.2) +
+        0.7152 * Math.pow(g / 255, 2.2) +
+        0.0722 * Math.pow(b / 255, 2.2)
+      const hi = Math.max(luminance(fg), luminance(bg))
+      const lo = Math.min(luminance(fg), luminance(bg))
       return (hi + 0.05) / (lo + 0.05)
     })
     expect(ratio).toBeGreaterThanOrEqual(4.5)

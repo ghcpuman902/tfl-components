@@ -79,12 +79,13 @@ export const lngLatBoundsOfPoints = (
     (point): point is { lat: number; lon: number } =>
       typeof point.lat === "number" && typeof point.lon === "number"
   )
-  if (coords.length === 0) return null
-  let west = coords[0].lon
-  let east = coords[0].lon
-  let south = coords[0].lat
-  let north = coords[0].lat
-  for (const point of coords.slice(1)) {
+  const [first, ...rest] = coords
+  if (!first) return null
+  let west = first.lon
+  let east = first.lon
+  let south = first.lat
+  let north = first.lat
+  for (const point of rest) {
     west = Math.min(west, point.lon)
     east = Math.max(east, point.lon)
     south = Math.min(south, point.lat)

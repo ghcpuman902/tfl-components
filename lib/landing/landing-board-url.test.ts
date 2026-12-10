@@ -38,8 +38,8 @@ describe("landing board URL", () => {
     assert.equal(kx.id, KX_ID)
     assert.equal(isDefaultLandingSelection(kx, KX_ID), true)
     assert.equal(landingHashFromSelection(kx, KX_ID), "")
-    assert.equal(selectionFromLandingHash("", stations, KX_ID), null)
-    assert.equal(selectionFromLandingHash("#space", stations, KX_ID), null)
+    assert.equal(selectionFromLandingHash("", stations), null)
+    assert.equal(selectionFromLandingHash("#space", stations), null)
   })
 
   it("writes and reads a Tube stop with the Board's stop and stopName params", () => {
@@ -52,7 +52,7 @@ describe("landing board URL", () => {
     }
     const hash = landingHashFromSelection(blackhorse, KX_ID)
     assert.equal(hash, "#stop=940GZZLUBKH&stopName=Blackhorse+Road")
-    const read = selectionFromLandingHash(hash, stations, KX_ID)
+    const read = selectionFromLandingHash(hash, stations)
     assert.ok(read)
     assert.equal(read.kind, "station")
     assert.equal(read.id, BH_ID)
@@ -71,7 +71,7 @@ describe("landing board URL", () => {
     assert.match(hash, /b\.stop=490000129E/)
     assert.match(hash, /p1=bus/)
     assert.match(hash, /stopName=Pentonville\+Road/)
-    const read = selectionFromLandingHash(hash, stations, KX_ID)
+    const read = selectionFromLandingHash(hash, stations)
     assert.ok(read)
     assert.equal(read.kind, "bus")
     assert.equal(read.id, "490000129E")
@@ -89,7 +89,7 @@ describe("landing board URL", () => {
       },
       KX_ID
     )
-    const again = selectionFromLandingHash(hash, stations, KX_ID)
+    const again = selectionFromLandingHash(hash, stations)
     assert.equal(again?.id, BH_ID)
     assert.equal(landingHashFromSelection(again!, KX_ID), hash)
   })

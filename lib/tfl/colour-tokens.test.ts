@@ -61,7 +61,7 @@ describe("colour tokens generator", () => {
       cssVars.dark["tfl-line-central"],
       cssVars.light["tfl-line-central"]
     )
-    assert.ok(cssVars.dark["tfl-line-central"].startsWith("oklch("))
+    assert.match(cssVars.dark["tfl-line-central"] ?? "", /^oklch\(/)
     assert.equal(
       cssVars.light["tfl-diagram-cable-car"],
       cssVars.light["tfl-line-central"]

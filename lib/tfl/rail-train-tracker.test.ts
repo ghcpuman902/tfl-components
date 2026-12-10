@@ -13,7 +13,7 @@ import {
   trainDistanceAt,
   trainRoutes,
 } from "./rail-train-tracker"
-import { vehiclesToCarriageGeoJSON } from "./map-vehicles"
+import { vehiclesToCarriageGeoJSON, type VehiclePosition } from "./map-vehicles"
 import { railPolylinesForLine } from "./rail-vehicle-geometry"
 
 const now = Date.parse("2026-10-12T12:00:00Z")
@@ -285,7 +285,7 @@ describe("downstream prediction schedules", () => {
     assert.equal(trainDistanceAt(motion, now + 49000), target)
     assert.ok(trainDistanceAt(motion, now + 60000) > target)
     assert.ok(trainDistanceAt(motion, now + 85000) <= followingTarget)
-    let displayed = { ...vehicle!, trainMotion: motion }
+    let displayed: VehiclePosition = { ...vehicle!, trainMotion: motion }
     for (let t = now; t <= now + 85000; t += 250) {
       const next = advanceTrainDisplay(
         { ...vehicle!, trainMotion: motion },

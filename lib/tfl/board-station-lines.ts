@@ -111,7 +111,7 @@ const SHARED_TRACK_NAPTAN_IDS = new Set(
 
 const attachSafeAliases = <T>(table: Record<string, T>): void => {
   const catalog = getStationCatalog()
-  for (const key of Object.keys(table)) {
+  for (const [key, value] of Object.entries(table)) {
     const station = catalog.find(
       (row) => row.id === key || row.aliasIds.includes(key)
     )
@@ -119,7 +119,7 @@ const attachSafeAliases = <T>(table: Record<string, T>): void => {
     for (const alias of [station.id, ...station.aliasIds]) {
       if (alias in table) continue
       if (SHARED_TRACK_NAPTAN_IDS.has(alias)) continue
-      table[alias] = table[key]
+      table[alias] = value
     }
   }
 }

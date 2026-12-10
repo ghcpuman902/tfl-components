@@ -930,7 +930,7 @@ export function BendSafetyAtom({
   overlay?: boolean
 }) {
   const metrics = m()
-  const recipe = STEM_RECIPES[0]! // y-return — the recipe ConnectedYInterchange joins.
+  const recipe = STEM_RECIPES[0] // y-return — the recipe ConnectedYInterchange joins.
   const layout = stemLayout(travel, recipe, metrics.ringRadius)
   const horizontal = layout.horizontal
   const stub = metrics.stub
@@ -1162,7 +1162,7 @@ export function ConnectedYInterchange({
   maxWidth?: number
 }) {
   const metrics = m()
-  const recipe = STEM_RECIPES[0]!
+  const recipe = STEM_RECIPES[0]
   // The stem's own box must have room for the ring that lands at each exit,
   // not just a plain stroke — otherwise the ring pokes past the SVG's own
   // declared edge and visually overlaps the clearance meant to sit above it.

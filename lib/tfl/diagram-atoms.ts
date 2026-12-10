@@ -884,7 +884,7 @@ export const stemReturnRadius = (
   return Math.min(tfl, Math.max(metrics.x * 1.3, usable / (2 * k)))
 }
 
-export const STEM_RECIPES: readonly StemRecipe[] = [
+export const STEM_RECIPES: readonly [StemRecipe, StemRecipe, ...StemRecipe[]] = [
   {
     id: "y-return",
     title: "Y · both return to travel",

@@ -73,8 +73,12 @@ for (const mode of ["Trains", "Buses"] as const) {
           const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
           // The taps go to a point, not an element: make sure this result is what lies there.
           expect(await result.evaluate((row, at) => row.contains(document.elementFromPoint(at.x, at.y)), point)).toBe(true)
-          await page.touchscreen.tap(point.x, point.y)
-          await page.touchscreen.tap(point.x, point.y)
+          // Both taps are queued at once, so the gap between them is the browser's, not the test runner's:
+          // awaiting each tap lets a busy machine stretch it past the app's half-second double-tap window.
+          const cdp = await page.context().newCDPSession(page)
+          const touch = (type: "touchStart" | "touchEnd") =>
+            cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [point] : [] })
+          await Promise.all([touch("touchStart"), touch("touchEnd"), touch("touchStart"), touch("touchEnd")])
           await page.locator('[data-editor-sheet="add"]').getByRole("button", { name: "Done" }).click()
         } else {
           await result.dblclick()

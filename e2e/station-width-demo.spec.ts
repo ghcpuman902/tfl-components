@@ -46,9 +46,9 @@ const visiblePaint = async (page: Page, width: number) =>
       r.left - boxRect.left,
       boxRect.right - r.right,
     ])
-    const sized = unique.length ? unique : []
-    const fontSize = sized.length
-      ? Number.parseFloat(getComputedStyle(sized[0]).fontSize)
+    const [firstText] = unique
+    const fontSize = firstText
+      ? Number.parseFloat(getComputedStyle(firstText).fontSize)
       : 0
     return {
       text: lines.join("\n"),
@@ -71,7 +71,10 @@ const openSection = async (page: Page, theme: "light" | "dark") => {
     document.documentElement.style.colorScheme = t
   }, theme)
   await page.evaluate(() => document.fonts.ready)
-  await page.locator("#width").scrollIntoViewIfNeeded()
+  // The section can be swapped in as the page finishes loading; scroll to whichever copy is attached.
+  await expect(async () => {
+    await page.locator("#width").scrollIntoViewIfNeeded({ timeout: 3_000 })
+  }).toPass({ timeout: 30_000 })
 }
 
 test("88 and 120 px boxes use typography short forms at full size with clearance", async ({

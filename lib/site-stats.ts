@@ -25,7 +25,7 @@ export type SiteStats = {
   stars: number | null
 }
 
-const parseCount = (value: string | null): number => {
+const parseCount = (value: string | null | undefined): number => {
   if (!value) return 0
   const n = Number.parseInt(value, 10)
   return Number.isFinite(n) && n >= 0 ? n : 0

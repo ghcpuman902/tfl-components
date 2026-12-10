@@ -1,24 +1,39 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { TfLPointPicker } from "@/components/explorer/tfl-point-picker"
-import { ExplorerPointMapLazy } from "@/components/explorer/explorer-point-map-lazy"
+import {
+  ExplorerPointMapLazy,
+  MapSkeleton,
+} from "@/components/explorer/explorer-point-map-lazy"
+import { useExplorerStartView } from "@/components/explorer/use-explorer-start-view"
 import { readExplorerQueryParam } from "@/components/explorer/use-explorer-chrome"
 import {
   getGeolocation,
   useExplorerKeyedQuery,
 } from "@/hooks/use-explorer-keyed-query"
 import { type ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
-import {
-  mapStopPoint,
-  mapStopsFromGeoResponse,
-} from "@/lib/tfl/bus-stop-shape"
+import { mapStopPoint, mapStopsFromGeoResponse } from "@/lib/tfl/bus-stop-shape"
 import type { ExplorerView } from "@/lib/tfl/explorer-url-state"
-import { MAP_SEARCH_RADIUS_METERS, truncateLatLon } from "@/lib/tfl/geo"
+import {
+  MAP_SEARCH_RADIUS_METERS,
+  MAP_SELECTED_ZOOM,
+  truncateLatLon,
+} from "@/lib/tfl/geo"
+import {
+  BUS_PINS_MIN_ZOOM,
+  useAllBusStopDots,
+  useBusStopsInView,
+  useSettledUserView,
+} from "@/components/board/customise/use-editor-map-points"
+import { lngLatBoundsOfPoints } from "@/lib/tfl/customise-editor-map"
+import { CENTRAL_LONDON_STOPS_VIEW } from "@/lib/tfl/explorer-start-view"
 import type TflClient from "tfl-ts"
 
 type BusPointFinderProps = {
   selectedId?: string | null
+  /** A stop picked by link or click; the default first row is not one. */
+  chosenId?: string | null
   onSelect: (point: ExplorerPoint, query?: string) => void
   view: ExplorerView
   onViewChange: (view: ExplorerView) => void
@@ -89,6 +104,7 @@ const enrichBoardableStops = async (
 
 export const BusPointFinder = ({
   selectedId,
+  chosenId,
   onSelect,
   view,
   onViewChange,
@@ -108,8 +124,58 @@ export const BusPointFinder = ({
     lon: number
   } | null>(null)
   const restoredRef = useRef(false)
+  // A result or Near me frames its stops once; a pick never moves the camera.
+  const [resultFit, setResultFit] = useState<{
+    box: { west: number; east: number; south: number; north: number }
+    key: number
+  }>()
+  const frameResults = (found: readonly ExplorerPoint[]) => {
+    const box = lngLatBoundsOfPoints(found)
+    if (box) setResultFit((last) => ({ box, key: (last?.key ?? 0) + 1 }))
+  }
 
-  const points = livePoints ?? initialPoints
+  const listed = livePoints ?? initialPoints
+  // Every stop is a dot from the bundled index, and from the pin zoom every
+  // stop in view is a pin, with no key and no request per pan.
+  const allDots = useAllBusStopDots()
+  const { view: settledView, onViewChange: onMapView } =
+    useSettledUserView(true)
+  const { points: inView, routes: inViewRoutes } =
+    useBusStopsInView(settledView)
+  const points = useMemo(() => {
+    const ids = new Set(listed.map((point) => point.id))
+    const extra = inView
+      .filter((point) => !ids.has(point.id))
+      .map((point) => ({
+        ...point,
+        lineIds: [...(inViewRoutes.get(point.id) ?? [])],
+      }))
+    return extra.length > 0 ? [...listed, ...extra] : listed
+  }, [listed, inView, inViewRoutes])
+  // Listed and chosen stops stay pins when zoomed out; those that would touch drop to dots.
+  const pinnedIds = useMemo(
+    () =>
+      new Set([
+        ...listed.map((point) => point.id),
+        ...(selectedId ? [selectedId] : []),
+      ]),
+    [listed, selectedId]
+  )
+  // Opens on the saved Board's stop, else the nearest listed stop to a location
+  // already allowed, else a chosen stop, else the first listed stop (a central
+  // one), with every stop around it as a dot. A pick never moves the camera.
+  const [fallbackView] = useState(() => {
+    const first = listed.find((point) => point.id === selectedId) ?? listed[0]
+    return first?.lat != null && first.lon != null
+      ? { lat: first.lat, lon: first.lon, zoom: MAP_SELECTED_ZOOM }
+      : CENTRAL_LONDON_STOPS_VIEW
+  })
+  const { view: openAt } = useExplorerStartView({
+    domain: "bus",
+    points: initialPoints,
+    chosenId,
+    fallback: fallbackView,
+  })
 
   const hydratePointById = async (id: string) => {
     const result = await runKeyed(async (client) => {
@@ -150,6 +216,7 @@ export const BusPointFinder = ({
     if (!result.ok) return false
 
     setLivePoints(result.data)
+    frameResults(result.data)
     const match = preferId
       ? result.data.find((point) => point.id === preferId)
       : undefined
@@ -214,6 +281,7 @@ export const BusPointFinder = ({
 
       if (result.ok) {
         setLivePoints(result.data)
+        frameResults(result.data)
         if (result.data[0]) onSelect(result.data[0], query)
       }
     } catch (err) {
@@ -221,7 +289,10 @@ export const BusPointFinder = ({
     }
   }
 
-  const handleSearchHere = async (center: { lat: number; lon: number }) => {
+  const handleSearchHere = async (center: {
+    lat: number
+    lon: number
+  }): Promise<boolean> => {
     const { lat, lon } = truncateLatLon(center.lat, center.lon)
     const result = await runKeyed(async (client) => {
       const response = await client.stopPoint.getByGeoPoint({
@@ -236,17 +307,19 @@ export const BusPointFinder = ({
         .filter((point): point is ExplorerPoint => point !== null)
     })
 
-    if (!result.ok) return
+    // A key prompt (gated) or a superseded call has run; only a real error offers it again.
+    if (!result.ok) return result.gated === true || result.stale === true
     setLivePoints(result.data)
     setSearchOrigin({ lat, lon })
     setFitSearchKey((key) => key + 1)
     if (result.data[0]) onSelect(result.data[0], query)
     else setError("No bus stops in this area.")
+    return true
   }
 
   return (
     <TfLPointPicker
-      points={points}
+      points={listed}
       selectedId={selectedId}
       onSelect={onSelect}
       onSearchSubmit={handleSearchSubmit}
@@ -260,16 +333,31 @@ export const BusPointFinder = ({
       searchValue={query}
       onSearchValueChange={handleSearchValueChange}
       showDistance={false}
-      renderMap={(props) => (
-        <ExplorerPointMapLazy
-          {...props}
-          onSearchHere={handleSearchHere}
-          searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
-          searchHereLoading={loading}
-          fitSearchKey={fitSearchKey}
-          searchOrigin={searchOrigin}
-        />
-      )}
+      renderMap={(props) =>
+        openAt ? (
+          <ExplorerPointMapLazy
+            {...props}
+            points={points}
+            initialView={openAt}
+            followSelected={false}
+            onViewChange={onMapView}
+            busDots={allDots}
+            pinMinZoom={BUS_PINS_MIN_ZOOM}
+            alwaysPinIds={pinnedIds}
+            busTiers
+            flyToBounds={resultFit?.box}
+            flyToKey={resultFit?.key ?? 0}
+            searchHereOptIn
+            onSearchHere={handleSearchHere}
+            searchRadiusMeters={MAP_SEARCH_RADIUS_METERS}
+            searchHereLoading={loading}
+            fitSearchKey={fitSearchKey}
+            searchOrigin={searchOrigin}
+          />
+        ) : (
+          <MapSkeleton />
+        )
+      }
     />
   )
 }

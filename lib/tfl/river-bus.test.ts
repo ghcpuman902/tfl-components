@@ -25,7 +25,8 @@ describe("RIVER_BUS_LINE_IDS", () => {
     assert.deepEqual(RIVER_BUS_LINE_IDS, fromSnapshot)
     assert.ok(RIVER_BUS_LINE_IDS.includes("rb1"))
     assert.ok(RIVER_BUS_LINE_IDS.includes("woolwich-ferry"))
-    assert.equal(RIVER_BUS_LINE_IDS.includes("rb2"), false)
+    const lineIds: readonly string[] = RIVER_BUS_LINE_IDS
+    assert.equal(lineIds.includes("rb2"), false)
   })
 })
 
@@ -145,6 +146,7 @@ describe("RB1/RB6 branch-schematic fixtures (TfL route change, 19 Nov 2026)", ()
     // BSP ↔ Barking Riverside route splits the east end at Greenwich and
     // Greenland Surrey Quays.
     for (const schematic of strips("rb1")) {
+      assert.ok(schematic, "rb1 fixture missing")
       const names = schematic.branches.map((branch) => branch.name)
       assert.equal(
         names.includes("Barking Riverside Pier → Bankside Pier"),

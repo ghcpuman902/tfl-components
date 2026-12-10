@@ -60,6 +60,12 @@ export const PanelRoundel = ({ kind }: { kind: BoardPanelKind }) => (
 
 export const lineName = (lineId: string) => getLineNameTiers(lineId).full
 
+/** The first line's name, or null when there are none. */
+const firstLineName = (lineIds: readonly string[]) => {
+  const [first] = lineIds
+  return first ? lineName(first) : null
+}
+
 /** One line, no wrapping: what this panel shows (see panelSummaryText). */
 export const panelSummary = (
   api: CustomiseController,
@@ -76,9 +82,7 @@ export const panelSummary = (
       ? api.railLines
       : api.servingLines.map((line) => line.lineId)
     ).map(lineName),
-    firstStatusLineName: statusOnBoard(api)[0]
-      ? lineName(statusOnBoard(api)[0])
-      : null,
+    firstStatusLineName: firstLineName(statusOnBoard(api)),
     hiddenRow: options.hiddenRow,
   })
 

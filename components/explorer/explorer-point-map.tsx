@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
-import { Loader2, Search } from "lucide-react"
+import { Loader2, RotateCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { towardsText } from "@/lib/tfl/display-name"
@@ -113,6 +113,31 @@ const ROUTE_ARROW_LAYER_ID = "explorer-river-routes-arrows"
 /** The map's bus pin: the registry StopLetterBadge at `sm` (16 px), a little smaller than a station circle. */
 const BUS_PIN_RADIUS = 8
 const BUS_DOTS_SOURCE_ID = "explorer-bus-dots"
+/** Bus tiers: dots out wide, letter pins, then direction arrows, then route chips. */
+export const BUS_ARROW_MIN_ZOOM = 16
+export const BUS_CHIPS_MIN_ZOOM = 17
+/** From here a chip row has room for one more route. */
+export const BUS_CHIPS_WIDE_MIN_ZOOM = 18
+/** Route chips under a pin before the "+n" count: 2 at zoom 17, 3 from zoom 18. */
+const BUS_CHIPS_MAX = 2
+const BUS_CHIPS_WIDE_MAX = 3
+const BUS_TIER_ATTR = "busTier"
+/** Invisible boxes over bus pins (and their arrows), so names keep clear of them. */
+const BUS_COLLISION_LAYER_ID = "explorer-bus-collision"
+const BUS_COLLISION_PINNED_LAYER_ID = "explorer-bus-collision-pinned"
+const BUS_PIN_BOX_IMAGE_ID = "explorer-bus-pin-box"
+const BUS_ARROW_BOX_IMAGE_ID = "explorer-bus-arrow-box"
+/** Invisible chip rows, placed after the names: a row shows only where MapLibre placed it. */
+const BUS_CHIPS_LAYER_ID = "explorer-bus-chips-collision"
+const BUS_CHIPS_WIDE_LAYER_ID = "explorer-bus-chips-wide-collision"
+const busChipsImageId = (count: number) => `explorer-bus-chips-${count}`
+/** Map chip: 4ch wide at 10 px plus its gap, and 14 px tall. */
+const BUS_CHIP_W_PX = 26
+const BUS_CHIP_H_PX = 14
+/** The chip row's top, below the pin centre: the 16 px badge and its ring, plus a gap. */
+const BUS_CHIPS_TOP_PX = 11
+/** Arrow tip from the pin centre at the arrow tier (60% of the earlier 34 px). */
+const BUS_ARROW_TIP_PX = 21
 const BUS_DOTS_LAYER_ID = "explorer-bus-dots-circle"
 /**
  * Bus dot radii, px. Fixed sizes: the station circle is now derived from the
@@ -134,6 +159,8 @@ const MARKER_Z_SELECTED = "4"
 const MARKER_Z_DEFAULT = "1"
 /** Show Search here once this share of the viewport sits outside the result circle. */
 const SEARCH_HERE_OUTSIDE_FRACTION = 0.4
+/** The opt-in pill gives up waiting on a search after this long. */
+const SEARCH_HERE_TIMEOUT_MS = 15_000
 const VIEWPORT_SAMPLE_GRID = 12
 
 /**
@@ -181,7 +208,14 @@ type ExplorerPointMapProps = {
   onSelect: (point: ExplorerPoint) => void
   className?: string
   /** Omit to hide the Search here control (Tube & rail catalog map). */
-  onSearchHere?: (center: { lat: number; lon: number }) => void
+  /**
+   * Resolves `false` when the search failed (the opt-in pill then offers it
+   * again); anything else counts as run.
+   */
+  onSearchHere?: (center: {
+    lat: number
+    lon: number
+  }) => void | boolean | Promise<void | boolean>
   searchRadiusMeters?: number
   searchHereLoading?: boolean
   /** Bump after a map-centre search so the camera fits the radius circle. */
@@ -274,6 +308,18 @@ type ExplorerPointMapProps = {
    * Read once at mount.
    */
   zoomControlsAt?: "top-right" | "bottom-right"
+  /**
+   * Explorer bus tiers: route chips under each pin from BUS_CHIPS_MIN_ZOOM, and
+   * names kept clear of pins and arrows. Arrows follow the bearing data alone.
+   */
+  busTiers?: boolean
+  /**
+   * The radius circle is an opt-in API call: a "Search the API here" pill at
+   * the top shows only once the user has panned or zoomed, and goes once it
+   * has run until the map moves again. The circle draws only round a search
+   * the user ran.
+   */
+  searchHereOptIn?: boolean
 }
 
 export type MapView = {
@@ -319,6 +365,12 @@ type PointFeatureProperties = {
   labelRank: number
   /** A cycle dock thinned out of a crowded zoomed-out view: no name either. */
   thinned?: boolean
+  /** A bus pin drawn at every zoom (alwaysPinIds), not only from the pin zoom. */
+  pinned?: boolean
+  /** Route chips this bus pin shows at zoom 17 (0: none). */
+  chipCount?: number
+  /** Route chips this bus pin shows from zoom 18 (0: none). */
+  chipCountWide?: number
 }
 
 const prefersReducedMotion = (): boolean => {
@@ -365,11 +417,15 @@ const setSearchCircleData = (
   const source = map.getSource(SEARCH_SOURCE_ID) as
     maplibregl.GeoJSONSource | undefined
   if (!source) return
+  // For tests: whether a radius circle is drawn; nothing reads it to paint.
+  const container = map.getContainer()
   if (lon == null || lat == null) {
     source.setData(emptyCollection)
+    delete container.dataset.searchCircle
     return
   }
   source.setData(searchCircleCollection(lon, lat, radiusMeters))
+  container.dataset.searchCircle = ""
 }
 
 const paintSearchCircle = (
@@ -377,6 +433,8 @@ const paintSearchCircle = (
   options: {
     enabled: boolean
     previewAtCenter: boolean
+    /** Opt-in maps: a circle only round a search the user ran. */
+    optIn?: boolean
     searchOrigin: { lat: number; lon: number } | null | undefined
     points: readonly ExplorerPoint[]
     radiusMeters: number
@@ -384,6 +442,12 @@ const paintSearchCircle = (
 ) => {
   if (!options.enabled) {
     setSearchCircleData(map, null, null, options.radiusMeters)
+    return
+  }
+  if (options.optIn) {
+    const origin = options.searchOrigin
+    if (origin) setSearchCircleData(map, origin.lon, origin.lat, options.radiusMeters)
+    else setSearchCircleData(map, null, null, options.radiusMeters)
     return
   }
   if (options.previewAtCenter) {
@@ -529,7 +593,7 @@ const stationMarksZoomScaled = (stationFill?: string) =>
  * Which labels win when they would overlap: lower keys place first.
  * Stations first, interchanges before single-line stations (more lines and
  * modes rank higher), then cycle docks, then bus stops. The selected label has
- * its own layer and ignores collisions.
+ * its own layer: it always shows, and the other names keep clear of it.
  */
 
 const LABEL_SORT_KEY = [
@@ -609,7 +673,8 @@ const LABEL_CURVE = labelZoomCurve(STATION_LABEL_PX)
 const labelLayout = (
   selected: boolean,
   avoidEdges = false,
-  zoomScaled = false
+  zoomScaled = false,
+  chosenOutranksChips = false
 ): maplibregl.SymbolLayerSpecification["layout"] => ({
   "text-field": ["coalesce", ["get", "name"], ""],
   "text-font": ["Noto Sans Regular"],
@@ -655,8 +720,11 @@ const labelLayout = (
   "text-max-width": 8,
   "text-padding": 1,
   "text-optional": !selected,
+  // The chosen name always shows. It still takes its place in the collision
+  // index, so every other name keeps clear of it, except on the bus map, where
+  // route chips sit by the stop and must not give way to its name.
   "text-allow-overlap": selected,
-  "text-ignore-placement": selected,
+  "text-ignore-placement": selected && chosenOutranksChips,
 })
 
 const searchCirclePaint = (dark: boolean) => {
@@ -692,13 +760,147 @@ const addStationCollisionImage = (map: maplibregl.Map) => {
   })
 }
 
+/** A transparent image: a collision box only. */
+const addBlankImage = (
+  map: maplibregl.Map,
+  id: string,
+  width: number,
+  height: number
+) => {
+  if (map.hasImage(id)) return
+  map.addImage(id, {
+    width,
+    height,
+    data: new Uint8Array(width * height * 4),
+  })
+}
+
+const BUS_PIN_BOX_PX = BUS_PIN_RADIUS * 2 + 3
+const BUS_ARROW_BOX = { width: 18, height: BUS_ARROW_TIP_PX + BUS_PIN_BOX_PX / 2 }
+
+/** Bus pins in view at this zoom: every one from the pin zoom, else the pinned ones. */
+const busCollisionLayout = (): maplibregl.SymbolLayerSpecification["layout"] => ({
+  // The badge, and from the arrow zoom the badge plus its arrow, turned to the bearing.
+  "icon-image": [
+    "step",
+    ["zoom"],
+    BUS_PIN_BOX_IMAGE_ID,
+    BUS_ARROW_MIN_ZOOM,
+    ["case", ["has", "bearing"], BUS_ARROW_BOX_IMAGE_ID, BUS_PIN_BOX_IMAGE_ID],
+  ] as maplibregl.ExpressionSpecification,
+  "icon-offset": [
+    "step",
+    ["zoom"],
+    ["literal", [0, 0]],
+    BUS_ARROW_MIN_ZOOM,
+    [
+      "case",
+      ["has", "bearing"],
+      ["literal", [0, BUS_PIN_BOX_PX / 2 - BUS_ARROW_BOX.height / 2]],
+      ["literal", [0, 0]],
+    ],
+  ] as maplibregl.ExpressionSpecification,
+  "icon-rotate": ["coalesce", ["get", "bearing"], 0],
+  "icon-rotation-alignment": "map",
+  "icon-padding": 0,
+  "icon-allow-overlap": true,
+  "icon-ignore-placement": false,
+})
+
+/**
+ * Bus tiers (Explorer): invisible boxes over each pin and its arrow, placed
+ * before every name so names never run into a pin; and invisible chip rows
+ * placed after the names, so a chip row yields to a name and drops whole.
+ */
+const BUS_ONLY: maplibregl.FilterSpecification = ["==", ["get", "marker"], "bus"]
+
+/**
+ * Invisible chip rows (Explorer), placed after the names so a row yields to a
+ * name and drops whole: one layer for zoom 17's row, one for zoom 18's.
+ */
+const addBusChipLayers = (map: maplibregl.Map) => {
+  for (let count = 1; count <= BUS_CHIPS_WIDE_MAX + 1; count++)
+    addBlankImage(map, busChipsImageId(count), count * BUS_CHIP_W_PX, BUS_CHIP_H_PX)
+  const tiers = [
+    [BUS_CHIPS_LAYER_ID, "chipCount", BUS_CHIPS_MIN_ZOOM, BUS_CHIPS_WIDE_MIN_ZOOM],
+    [BUS_CHIPS_WIDE_LAYER_ID, "chipCountWide", BUS_CHIPS_WIDE_MIN_ZOOM, 24],
+  ] as const
+  for (const [id, count, minzoom, maxzoom] of tiers) {
+    if (map.getLayer(id)) continue
+    map.addLayer(
+      {
+        id,
+        type: "symbol",
+        source: SOURCE_ID,
+        minzoom,
+        maxzoom,
+        filter: ["all", BUS_ONLY, [">", ["coalesce", ["get", count], 0], 0]],
+        layout: {
+          "icon-image": [
+            "concat",
+            "explorer-bus-chips-",
+            ["to-string", ["get", count]],
+          ] as maplibregl.ExpressionSpecification,
+          "icon-offset": [0, BUS_CHIPS_TOP_PX + BUS_CHIP_H_PX / 2],
+          "icon-padding": 1,
+          "symbol-avoid-edges": true,
+          "icon-allow-overlap": false,
+          "icon-ignore-placement": false,
+          "symbol-sort-key": ["case", ["boolean", ["get", "selected"], false], 0, 1],
+        },
+        // The image is clear; a visible layer is what queryRenderedFeatures reports as placed.
+        paint: { "icon-opacity": 1 },
+      },
+      map.getLayer(LABEL_LAYER_ID) ? LABEL_LAYER_ID : undefined
+    )
+  }
+}
+
+/**
+ * Invisible boxes over each bus pin and its arrow, placed before every name,
+ * so a name never runs into a pin. On every map with bus pins.
+ */
+const addBusPinCollisionLayers = (map: maplibregl.Map, pinMinZoom?: number) => {
+  addBlankImage(map, BUS_PIN_BOX_IMAGE_ID, BUS_PIN_BOX_PX, BUS_PIN_BOX_PX)
+  addBlankImage(
+    map,
+    BUS_ARROW_BOX_IMAGE_ID,
+    BUS_ARROW_BOX.width,
+    Math.ceil(BUS_ARROW_BOX.height)
+  )
+  const bus = BUS_ONLY
+  if (!map.getLayer(BUS_COLLISION_LAYER_ID)) {
+    map.addLayer({
+      id: BUS_COLLISION_LAYER_ID,
+      type: "symbol",
+      source: SOURCE_ID,
+      ...(pinMinZoom !== undefined ? { minzoom: pinMinZoom } : {}),
+      filter: bus,
+      layout: busCollisionLayout(),
+      paint: { "icon-opacity": 0 },
+    })
+  }
+  if (pinMinZoom !== undefined && !map.getLayer(BUS_COLLISION_PINNED_LAYER_ID)) {
+    map.addLayer({
+      id: BUS_COLLISION_PINNED_LAYER_ID,
+      type: "symbol",
+      source: SOURCE_ID,
+      maxzoom: pinMinZoom,
+      filter: ["all", bus, ["boolean", ["get", "pinned"], false]],
+      layout: busCollisionLayout(),
+      paint: { "icon-opacity": 0 },
+    })
+  }
+}
+
 const addExplorerLayers = (
   map: maplibregl.Map,
   dark: boolean,
   busLabels = true,
   pinMinZoom?: number,
   avoidEdges = false,
-  stationFill?: string
+  stationFill?: string,
+  busTiers = false
 ) => {
   if (!map.getSource(SEARCH_SOURCE_ID)) {
     map.addSource(SEARCH_SOURCE_ID, {
@@ -844,7 +1046,7 @@ const addExplorerLayers = (
       filter: busLabels
         ? ["boolean", ["get", "selected"], false]
         : ["all", STATION_ONLY, ["boolean", ["get", "selected"], false]],
-      layout: labelLayout(true, avoidEdges, zoomScaled),
+      layout: labelLayout(true, avoidEdges, zoomScaled, busTiers),
       paint: {
         ...stationLabelPaint(dark),
         "text-halo-width": 2,
@@ -877,6 +1079,8 @@ const addExplorerLayers = (
       paint: { "icon-opacity": 0 },
     })
   }
+  addBusPinCollisionLayers(map, pinMinZoom)
+  if (busTiers) addBusChipLayers(map)
 }
 
 /**
@@ -927,7 +1131,9 @@ const toExplorerGeojson = (
   points: readonly ExplorerPoint[],
   marks: PinMarks,
   pointLabel?: (point: ExplorerPoint) => string,
-  pointLabelRank?: (point: ExplorerPoint) => number | undefined
+  pointLabelRank?: (point: ExplorerPoint) => number | undefined,
+  alwaysPinIds?: ReadonlySet<string>,
+  routeChips = false
 ) => ({
   type: "FeatureCollection" as const,
   features: points
@@ -948,6 +1154,15 @@ const toExplorerGeojson = (
       }
       if (bus && point.compassBearingDegrees !== undefined) {
         properties.bearing = point.compassBearingDegrees
+      }
+      if (bus) {
+        properties.pinned = alwaysPinIds?.has(point.id) === true
+        properties.chipCount = routeChips
+          ? chipRow(point.lineIds, BUS_CHIPS_MAX).length
+          : 0
+        properties.chipCountWide = routeChips
+          ? chipRow(point.lineIds, BUS_CHIPS_WIDE_MAX).length
+          : 0
       }
       return {
         type: "Feature" as const,
@@ -1044,10 +1259,38 @@ const spreadBusPins = (
   for (const [id, { dx, dy }] of offsets) markers.get(id)?.setOffset([dx, dy])
 }
 
+/** Route codes in board order: at most `max` of them, then a "+n" count. */
+const chipRow = (
+  lineIds: readonly string[] | undefined,
+  max: number
+): string[] => {
+  const routes = [...new Set(lineIds ?? [])]
+    .map((id) => id.toUpperCase())
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+  if (routes.length <= max + 1) return routes
+  return [...routes.slice(0, max), `+${routes.length - max}`]
+}
+
+/** The zoom tier on the map container: CSS shows each pin's arrow and chips from it. */
+const applyBusTier = (map: maplibregl.Map, container: HTMLElement) => {
+  const zoom = map.getZoom()
+  const next =
+    zoom >= BUS_CHIPS_WIDE_MIN_ZOOM
+      ? "chips-wide"
+      : zoom >= BUS_CHIPS_MIN_ZOOM
+      ? "chips"
+      : zoom >= BUS_ARROW_MIN_ZOOM
+        ? "arrow"
+        : "pin"
+  if (container.dataset[BUS_TIER_ATTR] !== next)
+    container.dataset[BUS_TIER_ATTR] = next
+}
+
 const createBusStopMarkerElement = (
   point: ExplorerPoint,
   marks: PinMarks,
-  onSelect: (point: ExplorerPoint, event: MouseEvent) => void
+  onSelect: (point: ExplorerPoint, event: MouseEvent) => void,
+  routeChips = false
 ): HTMLButtonElement => {
   const selected = marks.selected.has(point.id)
   const button = document.createElement("button")
@@ -1083,13 +1326,15 @@ const createBusStopMarkerElement = (
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
     svg.setAttribute("viewBox", "0 0 24 24")
     svg.setAttribute("aria-hidden", "true")
+    // From BUS_ARROW_MIN_ZOOM only, at 60% of its first size.
     svg.setAttribute(
       "class",
-      "pointer-events-none absolute inset-0 overflow-visible"
+      "pointer-events-none absolute inset-0 hidden overflow-visible in-data-[bus-tier=arrow]:block in-data-[bus-tier=chips]:block in-data-[bus-tier=chips-wide]:block"
     )
+    svg.dataset.busArrow = ""
     svg.style.transform = `rotate(${point.compassBearingDegrees}deg)`
     svg.innerHTML = `
-      <g transform="translate(12,12) rotate(-45) scale(1.45) translate(-10,-14)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(12,12) rotate(-45) scale(0.87) translate(-10,-14)" fill="none" stroke-linecap="round" stroke-linejoin="round">
         <g stroke="#ffffff" stroke-width="3.25">${LUCIDE_MARS_ARROW_PATHS}</g>
         <g stroke="${BUS_RED}" stroke-width="2">${LUCIDE_MARS_ARROW_PATHS}</g>
       </g>
@@ -1114,6 +1359,39 @@ const createBusStopMarkerElement = (
     />
   )
   busPinRoots.set(button, root)
+
+  // Square chips (never pills) under the pin: 2 and a count at zoom 17, 3 and a
+  // count from zoom 18, each row only where MapLibre placed it clear of names
+  // and pins, and kept inside the map (placeBusChips).
+  const rows = routeChips
+    ? ([
+        [BUS_CHIPS_MAX, "in-data-[bus-tier=chips]:data-placed:flex"],
+        [BUS_CHIPS_WIDE_MAX, "in-data-[bus-tier=chips-wide]:data-placed:flex"],
+      ] as const)
+    : []
+  for (const [max, shown] of rows) {
+    const chips = chipRow(point.lineIds, max)
+    if (chips.length === 0) continue
+    const row = document.createElement("span")
+    row.dataset.busChips = String(max)
+    row.setAttribute("aria-hidden", "true")
+    row.className = cn(
+      "pointer-events-none absolute left-1/2 hidden -translate-x-1/2 gap-0.5",
+      shown
+    )
+    row.style.top = `calc(50% + ${BUS_CHIPS_TOP_PX}px)`
+    for (const route of chips) {
+      const chip = document.createElement("span")
+      chip.className =
+        "inline-flex h-3.5 w-[4ch] items-center justify-center rounded-none text-[10px] leading-none font-bold text-white tabular-nums shadow-[0_0_0_1px_white] dark:shadow-[0_0_0_1px_black]"
+      chip.style.backgroundColor = route.startsWith("+")
+        ? "oklch(0.45 0 0)"
+        : BUS_RED
+      chip.textContent = route
+      row.append(chip)
+    }
+    button.append(row)
+  }
 
   button.addEventListener("click", (event) => {
     event.stopPropagation()
@@ -1476,18 +1754,144 @@ const paintBusDots = (
   source?.setData(busDotsData(dots) as unknown as GeoJSON.FeatureCollection)
 }
 
-/** Below the pin zoom the bus pins give way to the dots. */
+/** Below this gap, px, two listed pins under the pin zoom would touch: the later one drops to its dot. */
+const PIN_TOUCH_PX = BUS_PIN_RADIUS * 2 + 2
+
+/**
+ * Below the pin zoom the bus pins give way to the dots. Listed pins
+ * (alwaysPinIds) stay pins, but one that would touch another drops to its dot,
+ * chosen pins first, so a wide view never piles pins into a blob. A pin that
+ * is hidden takes its name with it.
+ */
 const showBusPins = (
   map: maplibregl.Map,
   markers: Map<string, maplibregl.Marker>,
   pinMinZoom: number | undefined,
-  alwaysPinIds?: ReadonlySet<string>
+  alwaysPinIds?: ReadonlySet<string>,
+  selected?: ReadonlySet<string>
 ) => {
   const low = pinMinZoom !== undefined && map.getZoom() < pinMinZoom
-  for (const [id, marker] of markers) {
-    marker.getElement().style.display =
-      low && !alwaysPinIds?.has(id) ? "none" : ""
+  // Only at wide zoom: closer in, touching pins are nudged apart (spreadBusPins).
+  const thin = low && map.getZoom() < BUS_ARROW_MIN_ZOOM
+  const kept: { x: number; y: number }[] = []
+  const scale = markerScaleAtZoom(map.getZoom())
+  const gap = PIN_TOUCH_PX * scale
+  const order = [...markers].sort(
+    ([a], [b]) =>
+      Number(selected?.has(b) === true) - Number(selected?.has(a) === true)
+  )
+  const hasSource = Boolean(map.getSource(SOURCE_ID))
+  for (const [id, marker] of order) {
+    let show = !low || alwaysPinIds?.has(id) === true
+    if (show && thin && selected?.has(id) !== true) {
+      const at = map.project(marker.getLngLat())
+      show = !kept.some((other) => Math.hypot(other.x - at.x, other.y - at.y) < gap)
+      if (show) kept.push(at)
+    } else if (show && thin) {
+      kept.push(map.project(marker.getLngLat()))
+    }
+    marker.getElement().style.display = show ? "" : "none"
+    if (hasSource)
+      map.setFeatureState({ source: SOURCE_ID, id }, { [THINNED_STATE]: !show })
   }
+}
+
+/** Show each pin's chip row only where MapLibre placed its invisible box. */
+const placeBusChips = (
+  map: maplibregl.Map,
+  markers: Map<string, maplibregl.Marker>
+) => {
+  if (!map.getLayer(BUS_CHIPS_LAYER_ID)) return
+  const zoom = map.getZoom()
+  const wide = zoom >= BUS_CHIPS_WIDE_MIN_ZOOM
+  const layer = wide ? BUS_CHIPS_WIDE_LAYER_ID : BUS_CHIPS_LAYER_ID
+  const max = String(wide ? BUS_CHIPS_WIDE_MAX : BUS_CHIPS_MAX)
+  const placed = new Set(
+    zoom >= BUS_CHIPS_MIN_ZOOM
+      ? map
+          .queryRenderedFeatures({ layers: [layer] })
+          .map((feature) => String(feature.properties?.id ?? ""))
+      : []
+  )
+  // MapLibre places a symbol that hangs over the viewport edge (its
+  // symbol-avoid-edges is about tile edges), so a placed row is measured and
+  // slid sideways to sit wholly inside the map; one that cannot fit drops.
+  const frame = map.getContainer().getBoundingClientRect()
+  const inset = 2
+  for (const [id, marker] of markers) {
+    for (const row of marker
+      .getElement()
+      .querySelectorAll<HTMLElement>("[data-bus-chips]")) {
+      row.style.marginLeft = ""
+      if (row.dataset.busChips !== max || !placed.has(id)) {
+        delete row.dataset.placed
+        continue
+      }
+      row.dataset.placed = ""
+      const box = row.getBoundingClientRect()
+      const fits =
+        box.width > 0 &&
+        box.width <= frame.width - inset * 2 &&
+        box.top >= frame.top + inset &&
+        box.bottom <= frame.bottom - inset
+      if (!fits) {
+        delete row.dataset.placed
+        continue
+      }
+      const shift =
+        box.left < frame.left + inset
+          ? frame.left + inset - box.left
+          : box.right > frame.right - inset
+            ? frame.right - inset - box.right
+            : 0
+      if (shift !== 0) row.style.marginLeft = `${shift}px`
+    }
+  }
+}
+
+/**
+ * What a bus pin's button draws and reads aloud. While this is unchanged the
+ * button is kept, so adding one stop does not rebuild every other pin.
+ */
+const busPinLook = (
+  point: ExplorerPoint,
+  marks: PinMarks,
+  routeChips: boolean
+): string =>
+  JSON.stringify([
+    point.id,
+    point.name,
+    point.stopLetter,
+    point.towards,
+    point.compassBearingDegrees,
+    point.lineIds,
+    routeChips,
+    marks.selected.has(point.id),
+    marks.multi,
+    pinMarkClass(point.id, marks),
+  ])
+
+/** The latest point and pick handler a kept bus pin's click reads. */
+type BusPinLive = {
+  look: string
+  point: ExplorerPoint
+  pick: (point: ExplorerPoint, event: MouseEvent) => void
+}
+
+const busPinLive = new WeakMap<HTMLElement, BusPinLive>()
+
+/** Pins stack in list order; a kept pin only moves when a new one would otherwise sit out of order. */
+const keepBusMarkerOrder = (elements: readonly HTMLElement[]) => {
+  const parent = elements[0]?.parentElement
+  if (!parent) return
+  const outOfOrder = elements.findIndex(
+    (element, i) =>
+      i > 0 &&
+      (elements[i - 1]?.compareDocumentPosition(element) ?? 0) &
+        Node.DOCUMENT_POSITION_PRECEDING
+  )
+  if (outOfOrder < 0) return
+  for (const element of elements.slice(outOfOrder - 1)) parent.append(element)
 }
 
 const syncBusMarkers = (
@@ -1497,7 +1901,8 @@ const syncBusMarkers = (
   onSelect: (point: ExplorerPoint) => void,
   markers: Map<string, maplibregl.Marker>,
   pinMinZoom?: number,
-  alwaysPinIds?: ReadonlySet<string>
+  alwaysPinIds?: ReadonlySet<string>,
+  routeChips = false
 ) => {
   const busPoints = points.filter(
     (point) =>
@@ -1523,19 +1928,41 @@ const syncBusMarkers = (
     onSelect(busPoints.find((entry) => entry.id === id) ?? point)
   }
   for (const point of busPoints) {
+    const selected = marks.selected.has(point.id)
     const existing = markers.get(point.id)
+    const live = existing ? busPinLive.get(existing.getElement()) : undefined
+    const look = busPinLook(point, marks, routeChips)
+    if (existing && live && live.look === look) {
+      // Nothing it draws has changed: keep the button, only follow its position and latest handlers.
+      live.point = point
+      live.pick = pick
+      existing.setLngLat([point.lon!, point.lat!])
+      setMarkerZIndex(existing.getElement(), selected)
+      continue
+    }
     if (existing) removeBusMarker(existing)
+    const state: BusPinLive = { look, point, pick }
     const marker = new maplibregl.Marker({
-      element: createBusStopMarkerElement(point, marks, pick),
+      element: createBusStopMarkerElement(
+        point,
+        marks,
+        (_, event) => state.pick(state.point, event),
+        routeChips
+      ),
       anchor: "center",
     })
       .setLngLat([point.lon!, point.lat!])
       .addTo(map)
-    setMarkerZIndex(marker.getElement(), marks.selected.has(point.id))
+    busPinLive.set(marker.getElement(), state)
+    setMarkerZIndex(marker.getElement(), selected)
     markers.set(point.id, marker)
   }
-  showBusPins(map, markers, pinMinZoom, alwaysPinIds)
+  keepBusMarkerOrder(
+    busPoints.flatMap((point) => markers.get(point.id)?.getElement() ?? [])
+  )
+  showBusPins(map, markers, pinMinZoom, alwaysPinIds, marks.selected)
   spreadBusPins(map, markers, points)
+  placeBusChips(map, markers)
 }
 
 const toCycleDock = (point: ExplorerPoint): CycleHireDock => {
@@ -1941,7 +2368,15 @@ export const ExplorerPointMap = ({
   routeLines,
   onRouteLineHover,
   onRouteLineSelect,
+  busTiers = false,
+  searchHereOptIn = false,
 }: ExplorerPointMapProps) => {
+  const busTiersRef = useRef(busTiers)
+  const searchHereOptInRef = useRef(searchHereOptIn)
+  // Opt-in pill: hidden on load; ready after the user moves the map.
+  const [pill, setPill] = useState<
+    "hidden" | "ready" | "loading" | "failed" | "timeout"
+  >("hidden")
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const stationCircleFillRef = useRef(stationCircleFill)
@@ -1982,6 +2417,8 @@ export const ExplorerPointMap = ({
   const userGestureRef = useRef(false)
   const skipFollowSelectedRef = useRef(false)
   const userMovedSinceFitRef = useRef(false)
+  // Set by the person's own pan, zoom or drag: the opening fit then never runs.
+  const userTookCameraRef = useRef(false)
   const lastFitKeyRef = useRef(0)
   const showSearchHereRef = useRef(false)
   const searchOriginRef = useRef(searchOrigin)
@@ -2055,8 +2492,16 @@ export const ExplorerPointMap = ({
   }, [routeLines, mapEpoch, dark])
 
   const geojson = useMemo(
-    () => toExplorerGeojson(points, marks, pointLabel, pointLabelRank),
-    [points, marks, pointLabel, pointLabelRank]
+    () =>
+      toExplorerGeojson(
+        points,
+        marks,
+        pointLabel,
+        pointLabelRank,
+        alwaysPinIds,
+        busTiers
+      ),
+    [points, marks, pointLabel, pointLabelRank, alwaysPinIds, busTiers]
   )
 
   useEffect(() => {
@@ -2071,7 +2516,8 @@ export const ExplorerPointMap = ({
         map,
         busMarkersRef.current,
         pinMinZoomRef.current,
-        alwaysPinIds
+        alwaysPinIds,
+        marksRef.current.selected
       )
       spreadBusPins(map, busMarkersRef.current, pointsRef.current)
     }
@@ -2158,6 +2604,7 @@ export const ExplorerPointMap = ({
     const handleMoveStart = (event: maplibregl.MapLibreEvent) => {
       if (!event.originalEvent) return
       userGestureRef.current = true
+      userTookCameraRef.current = true
       // The user has taken the camera: a camera call that never moved (already there) no longer counts.
       if (programmaticMoveRef.current) {
         programmaticMoveRef.current = false
@@ -2166,6 +2613,7 @@ export const ExplorerPointMap = ({
     }
 
     const handleMove = () => {
+      if (searchHereOptInRef.current) return
       if (!showSearchHereRef.current || !onSearchHereRef.current) return
       const centre = map.getCenter()
       setSearchCircleData(map, centre.lng, centre.lat, searchRadiusRef.current)
@@ -2203,7 +2651,13 @@ export const ExplorerPointMap = ({
         userGestureRef.current = false
         return
       }
-      if (userGestureRef.current && onSearchHereRef.current) {
+      if (userGestureRef.current && searchHereOptInRef.current)
+        setPill((last) => (last === "loading" ? last : "ready"))
+      if (
+        userGestureRef.current &&
+        onSearchHereRef.current &&
+        !searchHereOptInRef.current
+      ) {
         const origin = resultCircleOrigin(
           searchOriginRef.current,
           pointsRef.current
@@ -2236,7 +2690,8 @@ export const ExplorerPointMap = ({
         busStopLabelsRef.current,
         pinMinZoomRef.current,
         symbolAvoidEdgesRef.current,
-        stationCircleFillRef.current
+        stationCircleFillRef.current,
+        busTiersRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
       syncRouteLines(map, routeLinesRef.current, dark)
@@ -2257,7 +2712,8 @@ export const ExplorerPointMap = ({
         onSelectRef.current,
         busMarkers,
         pinMinZoomRef.current,
-        alwaysPinRef.current
+        alwaysPinRef.current,
+        busTiersRef.current
       )
       syncCycleMarkers(
         map,
@@ -2274,6 +2730,7 @@ export const ExplorerPointMap = ({
       )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
+        optIn: searchHereOptInRef.current,
         previewAtCenter: false,
         searchOrigin: searchOriginRef.current,
         points: pointsRef.current,
@@ -2316,6 +2773,9 @@ export const ExplorerPointMap = ({
       map.on("move", handleMove)
       map.on("moveend", handleMoveEnd)
       applyMarkerScale(map, container)
+      applyBusTier(map, container)
+      if (busTiersRef.current)
+        map.on("idle", () => placeBusChips(map, busMarkers))
       map.on("zoomend", () => {
         thinCycleMarkers(
           map,
@@ -2326,11 +2786,13 @@ export const ExplorerPointMap = ({
       })
       map.on("zoom", () => {
         applyMarkerScale(map, container)
+        applyBusTier(map, container)
         showBusPins(
           map,
           busMarkers,
           pinMinZoomRef.current,
-          alwaysPinRef.current
+          alwaysPinRef.current,
+          marksRef.current.selected
         )
         spreadBusPins(map, busMarkers, pointsRef.current)
       })
@@ -2338,6 +2800,11 @@ export const ExplorerPointMap = ({
     })
 
     mapRef.current = map
+    // Test seam: a spec that sets window.__tflMapTest receives each live map.
+    const testSeam = (
+      window as unknown as { __tflMapTest?: { maps: unknown[] } }
+    ).__tflMapTest
+    testSeam?.maps.push(map)
 
     if (railLines) {
       void loadRailLines().then((lines) => {
@@ -2356,6 +2823,7 @@ export const ExplorerPointMap = ({
         disposeCycleMarker(entry)
       }
       cycleMarkers.clear()
+      if (testSeam) testSeam.maps = testSeam.maps.filter((m) => m !== map)
       map.remove()
       mapRef.current = null
     }
@@ -2379,7 +2847,8 @@ export const ExplorerPointMap = ({
         busStopLabelsRef.current,
         pinMinZoomRef.current,
         symbolAvoidEdgesRef.current,
-        stationCircleFillRef.current
+        stationCircleFillRef.current,
+        busTiersRef.current
       )
       addRailLines(map, railLinesRef.current, dark)
       syncRouteLines(map, routeLinesRef.current, dark)
@@ -2400,7 +2869,8 @@ export const ExplorerPointMap = ({
         onSelectRef.current,
         busMarkersRef.current,
         pinMinZoomRef.current,
-        alwaysPinRef.current
+        alwaysPinRef.current,
+        busTiersRef.current
       )
       syncCycleMarkers(
         map,
@@ -2417,6 +2887,7 @@ export const ExplorerPointMap = ({
       )
       paintSearchCircle(map, {
         enabled: Boolean(onSearchHereRef.current),
+        optIn: searchHereOptInRef.current,
         previewAtCenter: showSearchHereRef.current,
         searchOrigin: searchOriginRef.current,
         points: pointsRef.current,
@@ -2453,7 +2924,8 @@ export const ExplorerPointMap = ({
         onSelectRef.current,
         busMarkersRef.current,
         pinMinZoomRef.current,
-        alwaysPinRef.current
+        alwaysPinRef.current,
+        busTiersRef.current
       )
       syncCycleMarkers(
         map,
@@ -2499,12 +2971,20 @@ export const ExplorerPointMap = ({
     if (!map || !map.isStyleLoaded()) return
     paintSearchCircle(map, {
       enabled: Boolean(onSearchHere),
+      optIn: searchHereOptIn,
       previewAtCenter: showSearchHere,
       searchOrigin,
       points,
       radiusMeters: searchRadiusMeters,
     })
-  }, [points, searchOrigin, searchRadiusMeters, onSearchHere, showSearchHere])
+  }, [
+    points,
+    searchOrigin,
+    searchRadiusMeters,
+    onSearchHere,
+    showSearchHere,
+    searchHereOptIn,
+  ])
 
   useEffect(() => {
     const map = mapRef.current
@@ -2519,7 +2999,10 @@ export const ExplorerPointMap = ({
       return fitPadding ?? defaultFitPadding(box.clientWidth, box.clientHeight)
     }
     const apply = () => {
+      // The opening fit waits for its points; a pan or zoom made meanwhile wins.
+      const opening = !lastFitSignatureRef.current
       lastFitSignatureRef.current = signature
+      if (opening && userTookCameraRef.current) return
       skipFollowSelectedRef.current = true
       programmaticMoveRef.current = true
       if (fitBounds) fitMapToBoundsBox(map, fitBounds, paddingForMap())
@@ -2857,8 +3340,36 @@ export const ExplorerPointMap = ({
     const map = mapRef.current
     if (!map || !onSearchHere) return
     const centre = map.getCenter()
-    onSearchHere({ lat: centre.lat, lon: centre.lng })
+    const run = onSearchHere({ lat: centre.lat, lon: centre.lng })
+    if (!searchHereOptIn) return
+    setPill("loading")
+    let timer = 0
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = window.setTimeout(() => resolve("timeout"), SEARCH_HERE_TIMEOUT_MS)
+    })
+    void Promise.race([Promise.resolve(run), timeout])
+      .then(
+        (outcome) =>
+          outcome === "timeout"
+            ? "timeout"
+            : outcome === false
+              ? "failed"
+              : "hidden",
+        () => "failed" as const
+      )
+      .then((next) => {
+        window.clearTimeout(timer)
+        setPill(next)
+      })
   }
+
+  const pillLabel = {
+    hidden: "",
+    ready: "Search the API here",
+    loading: "Searching…",
+    failed: "Search failed. Try again",
+    timeout: "Search timed out. Try again",
+  }[pill]
 
   return (
     <div
@@ -2868,7 +3379,30 @@ export const ExplorerPointMap = ({
       )}
     >
       <div ref={containerRef} className="size-full" />
-      {onSearchHere && showSearchHere ? (
+      {onSearchHere && searchHereOptIn && pill !== "hidden" ? (
+        // Over the map, so it shifts nothing; top centre, clear of the zoom buttons.
+        <Button
+          type="button"
+          size="lg"
+          variant="secondary"
+          data-search-here-pill={pill}
+          disabled={pill === "loading"}
+          aria-busy={pill === "loading"}
+          aria-live="polite"
+          onClick={handleSearchHereClick}
+          className="absolute top-3 left-1/2 z-1 -translate-x-1/2 rounded-full shadow-md"
+        >
+          {pill === "loading" ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+          ) : pill === "ready" ? (
+            <Search className="size-4" aria-hidden />
+          ) : (
+            <RotateCw className="size-4" aria-hidden />
+          )}
+          {pillLabel}
+        </Button>
+      ) : null}
+      {onSearchHere && !searchHereOptIn && showSearchHere ? (
         <Button
           type="button"
           size="lg"

@@ -20,8 +20,8 @@ import { hopGraphFromOrderedStops } from "@/lib/tfl/vehicle-hop-graph"
 
 const bundle = tube as TransitGeometryBundle
 
-const hopBetween = (
-  segments: readonly { fromStationId: string; toStationId: string }[],
+const hopBetween = <T extends { fromStationId: string; toStationId: string }>(
+  segments: readonly T[],
   left: string,
   right: string
 ) =>

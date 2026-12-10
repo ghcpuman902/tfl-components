@@ -154,7 +154,7 @@ const readStops = async (
 ): Promise<ObservedValue> => {
   try {
     const raw: RawStopPoint[] = await fetcher.getStopPoints(lineId)
-    const normalised = normaliseStops(lineId, raw)
+    const normalised = normaliseStops(raw)
     return {
       payload: stopsPayload(lineId, normalised.stops),
       rawCount: normalised.rawCount,

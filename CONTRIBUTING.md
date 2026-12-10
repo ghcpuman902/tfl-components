@@ -20,3 +20,10 @@ with the secret in it. Email manglekuo@gmail.com. See [SECURITY.md](./SECURITY.m
 Open a pull request against `main`. Prefer small, focused changes. Follow
 [AGENTS.md](./AGENTS.md) and the frozen IA docs if you touch navigation or
 page classification.
+
+## Checks
+
+Before opening a pull request, run `pnpm typecheck`, `pnpm lint` and
+`pnpm test`. CI runs the same checks. `pnpm test:e2e` runs the Playwright
+suite against a server that is already running, at `PLAYWRIGHT_BASE_URL`
+(default `http://localhost:3000`), for example a preview deployment.

@@ -137,14 +137,14 @@ export type OvergroundBWStyle = {
   motif: "dash" | "short" | "dense"
 }
 
-export const OVERGROUND_BW: Record<string, OvergroundBWStyle> = {
+export const OVERGROUND_BW = {
   liberty: { tone: "light", motif: "dash" },
   lioness: { tone: "dark", motif: "dash" },
   mildmay: { tone: "light", motif: "short" },
   suffragette: { tone: "dark", motif: "short" },
   weaver: { tone: "light", motif: "dense" },
   windrush: { tone: "dark", motif: "dense" },
-}
+} satisfies Record<string, OvergroundBWStyle>
 
 /** Squished centre inside the middle third (~55% of a third). */
 const OG_CENTRE = THIRD * 0.55 // ≈ 1.47
@@ -170,7 +170,7 @@ const TL_BLOCK = (NON_UG * 17) / 8 // 17
 const thirdDashedCentre = (colour: string): StrokeLayer[] =>
   thirdWith(colour, THIRD, `${TL_BLOCK} ${TL_BLOCK}`)
 
-export const bwLineStyles: Record<string, StrokeLayer[]> = {
+export const bwLineStyles = {
   // Solid bars in the thin UG channel.
   bakerloo: railWith(DARK, UG_CHANNEL, "5 4"),
 
@@ -259,7 +259,7 @@ export const bwLineStyles: Record<string, StrokeLayer[]> = {
   suffragette: overgroundLayers(OVERGROUND_BW.suffragette),
   weaver: overgroundLayers(OVERGROUND_BW.weaver),
   windrush: overgroundLayers(OVERGROUND_BW.windrush),
-}
+} satisfies Record<string, StrokeLayer[]>
 
 export type BwLineStyleKey = keyof typeof bwLineStyles
 

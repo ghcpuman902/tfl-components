@@ -6,7 +6,7 @@ const stops = [
   { id: "490000173RF", letter: "RF" },
   { id: "490000173RC", letter: "RC" },
   { id: "490000173RG", letter: "RG" },
-]
+] as const
 const hash = `#stop=940GZZLUOXC&p1=bus&b.stop=${stops.map(({ id }) => id).join(",")}`
 
 const paintedName = async (name: Locator) => {
@@ -160,11 +160,11 @@ for (const width of [390, 1440]) {
       ))
       const chosen = await Promise.all(stops.map(({ id }) => painted(configured(id))))
       const summaries = await Promise.all(stops.map(({ id }) => painted(summary(id))))
-      for (const index of stops.keys()) {
-        expect(chosen[index], `chosen row ${stops[index].id}`).toBe(first[index])
-        expect(nearby[index], `nearby row ${stops[index].id}`).toBe(first[index])
-        expect(results[index], `search row ${stops[index].id}`).toBe(first[index])
-        expect(summaries[index], `summary ${stops[index].id}`).toBe(first[index])
+      for (const [index, stop] of stops.entries()) {
+        expect(chosen[index], `chosen row ${stop.id}`).toBe(first[index])
+        expect(nearby[index], `nearby row ${stop.id}`).toBe(first[index])
+        expect(results[index], `search row ${stop.id}`).toBe(first[index])
+        expect(summaries[index], `summary ${stop.id}`).toBe(first[index])
       }
 
       await closeSearch(page, width)

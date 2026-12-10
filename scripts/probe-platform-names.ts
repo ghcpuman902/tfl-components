@@ -78,7 +78,7 @@ console.log(
 type Finding = {
   stationId: string
   stationName: string
-  platformName: string
+  platformName?: string
   lineId?: string
   category: string
 }

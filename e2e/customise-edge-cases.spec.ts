@@ -155,6 +155,9 @@ test.describe("Buses", () => {
   test("zoomed in, the stops in view become lettered markers; zoomed out they stay dots", async ({
     page,
   }) => {
+    // Opens a map, loads stops, zooms nine times and opens a card: about 22 s on a quiet machine,
+    // 20-26 s under two workers against the 30 s default, and its own waits add up to over 75 s.
+    test.setTimeout(90_000)
     await openEditor(page, "Buses", "/board")
     const map = page
       .locator("[data-editor-sheet] [data-customise-editor-map]")
@@ -170,10 +173,25 @@ test.describe("Buses", () => {
       .locator("[data-editor-sheet] .maplibregl-ctrl-zoom-out")
       .first()
     await expect(markers.first()).toBeVisible({ timeout: 30_000 })
+    // The opening camera move is the map fitting the chosen and the nearby stops
+    // once both are in. A zoom made before it is overridden by it, so wait for a
+    // nearby stop that is not already chosen (it lands with the fit), then for
+    // the camera to stop.
+    await expect(
+      page
+        .locator(
+          "[data-editor-sheet] [data-nearby-list] li[data-search-id]:not(:has([data-chosen-mark]))"
+        )
+        .first()
+    ).toBeVisible({ timeout: 30_000 })
+    await waitForMapSettled(map)
     // Out: past the threshold's far side, only the nearby stops are markers.
+    // Each click is one level, so wait for the zoom it asks for before the next.
+    let zoom = await zoomOf()
     for (let i = 0; i < 3; i += 1) {
       await zoomOut.click()
-      await page.waitForTimeout(500)
+      zoom -= 1
+      await expect.poll(zoomOf, { timeout: 15_000 }).toBe(zoom)
     }
     await page.waitForTimeout(2_000)
     const out = await markers.count()
@@ -181,7 +199,8 @@ test.describe("Buses", () => {
     // In: the stops in view are loaded as markers, and one opens the card with Add.
     for (let i = 0; i < 6 && (await zoomOf()) < 17; i += 1) {
       await zoomIn.click()
-      await page.waitForTimeout(500)
+      zoom += 1
+      await expect.poll(zoomOf, { timeout: 15_000 }).toBe(zoom)
     }
     await expect
       .poll(() => markers.count(), { timeout: 15_000 })
@@ -267,6 +286,8 @@ test.describe("Trains: the list follows the map", () => {
   test("after a pan, the nearby stations are the ones nearest the map's new centre", async ({
     page,
   }) => {
+    // Passing runs took 25-32 s under two workers, against the 30 s default; its own waits add up to 85 s.
+    test.setTimeout(90_000)
     await openEditor(page, "Trains", "/board")
     const map = page
       .locator("[data-editor-sheet] [data-customise-editor-map]")

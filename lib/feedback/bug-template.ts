@@ -132,8 +132,7 @@ export const parseBugTemplate = (text: string): ParsedBugTemplate => {
     matched: true,
   }
 
-  for (let i = 0; i < headings.length; i += 1) {
-    const current = headings[i]
+  for (const [i, current] of headings.entries()) {
     const next = headings[i + 1]
     const body = trimmed
       .slice(current.end, next ? next.index : trimmed.length)

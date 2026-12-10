@@ -1,5 +1,6 @@
 "use client"
 
+import { ICON_STROKE } from "@/lib/icon-stroke"
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
 import { LinkPendingHint } from "@/components/link-pending-hint"
@@ -149,7 +150,7 @@ const moreItemIcon = (label: string): ReactNode => {
     return (
       <Telescope
         className={moreItemIconClassName}
-        strokeWidth={2}
+        strokeWidth={ICON_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
         absoluteStrokeWidth={false}
@@ -161,7 +162,7 @@ const moreItemIcon = (label: string): ReactNode => {
     return (
       <FlaskConical
         className={moreItemIconClassName}
-        strokeWidth={2}
+        strokeWidth={ICON_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
         absoluteStrokeWidth={false}
