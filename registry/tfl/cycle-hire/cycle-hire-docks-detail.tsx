@@ -35,8 +35,8 @@ const buildOccupancySlots = (
 ): SlotKind[] => {
   const { standardBikes, eBikes, emptyDocks, brokenDocks } = counts
   const slots: SlotKind[] = []
-  for (let i = 0; i < standardBikes; i += 1) slots.push("standard")
   for (let i = 0; i < eBikes; i += 1) slots.push("eBike")
+  for (let i = 0; i < standardBikes; i += 1) slots.push("standard")
   for (let i = 0; i < emptyDocks; i += 1) slots.push("empty")
   if (showBroken) {
     for (let i = 0; i < brokenDocks; i += 1) slots.push("broken")
@@ -128,8 +128,8 @@ export const CycleHireDockRow = ({
   const showBrokenCount = showBroken && brokenDocks > 0
 
   const ariaParts = [
-    `${standardBikes} bikes`,
     `${eBikes} e-bikes`,
+    `${standardBikes} bikes`,
     `${emptyDocks} spaces`,
     showBrokenCount ? `${brokenDocks} broken` : null,
   ].filter(Boolean)
@@ -167,14 +167,14 @@ export const CycleHireDockRow = ({
 
       <div className="flex items-center justify-between gap-4 text-xs leading-none font-medium tracking-wide uppercase">
         <div className="flex min-w-0 items-center gap-x-3 overflow-clip">
-          {standardBikes > 0 ? (
-            <span className={cn("whitespace-nowrap", cycleHireBikeTextClass)}>
-              {standardBikes} bikes
-            </span>
-          ) : null}
           {eBikes > 0 ? (
             <span className={cn("whitespace-nowrap", cycleHireEbikeTextClass)}>
               {eBikes} ebikes
+            </span>
+          ) : null}
+          {standardBikes > 0 ? (
+            <span className={cn("whitespace-nowrap", cycleHireBikeTextClass)}>
+              {standardBikes} bikes
             </span>
           ) : null}
           {showBrokenCount ? (

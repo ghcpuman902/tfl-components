@@ -164,6 +164,9 @@ sequence:
 | `idleReturnMs`      | `number`                        | Delay before an interactive display returns to page one.         |
 | `showBroken`        | `boolean`                       | Include broken slots in the counts and slot blocks.              |
 | `error`             | `string \| null`                | Show an error without changing the configured multi-dock height. |
+| `eBikes`            | `CycleHireDockEBikeMap`         | Show the best e-bikes under each dock, filling the row.          |
+| `eBikeNumberDigits` | `"auto" \| 1 \| 2 \| 3 \| 4 \| 5` | Digits of each bike number in the dock row. Default `"auto"`.    |
+| `eBikePrefixClassName` | `string`                    | Classes for the muted leading digits of a full bike number.      |
 | `className`         | `string`                        | Set width and placement styles.                                  |
 
 ## E-bike battery and range (unofficial)
@@ -214,6 +217,66 @@ Without `allowUnofficialLyftSource`, it returns website battery and range with
 `id: null`. `low` marks e-bikes with under 5 miles of range. The call never
 throws; when every source fails, `eBikes` is empty and you show counts.
 
+Pass the results to `CycleHireDocksDisplay` as `eBikes`, keyed by dock id, to
+show the best-range e-bikes in the bottom-left of each 1-tile dock row (up to 4
+bikes, or up to 3 bikes plus `+N more` / `+N low`): full 5-digit bike numbers
+(leading digits muted, unambiguous 3- or 4-digit suffix in the foreground
+colour) whenever room allows without showing fewer bikes, falling back to the
+suffix alone when space is tight, opposite the counts and aligned slot bar on
+the right. Tap or hover the line for every bike's full number and range.
+
+```tsx
+<CycleHireDocksDisplay
+  data={docks}
+  eBikes={{ BikePoints_46: { source: "lyft", eBikes: dock.eBikes } }}
+/>
+```
+
+### Bike number digits
+
+`eBikeNumberDigits` sets how many digits of each bike number the dock row
+shows. The default `"auto"` shows the full 5-digit number, with the leading
+digits muted and the unambiguous suffix in the foreground colour, when the row
+has room without showing fewer bikes. When space is tight it falls back to the
+suffix alone: 3 digits, or 4 when any bike in the displayed docks shares its
+last 3 digits with another bike there.
+
+Set `1` to `5` to always show the last N digits, in one colour, with no
+switching between full and suffix. The 4-slot cap and row-width fitting still
+apply, using the width of the N-digit label. The tap or hover popover always
+shows every bike's full number.
+
+`eBikePrefixClassName` restyles the muted leading digits of a full number, in
+the dock row and the popover. It is merged over `text-muted-foreground`, so
+`"opacity-60 text-foreground"` or `"font-normal text-foreground"` work.
+
+```tsx
+<CycleHireDocksDisplay
+  data={docks}
+  eBikes={eBikes}
+  eBikeNumberDigits={4}
+  eBikePrefixClassName="opacity-60 text-foreground"
+/>
+```
+
+In a fleet snapshot of 854 distinct e-bikes across 369 docks with e-bikes (out
+of 797 docks), every observed number was 5 digits starting with `6`
+(`60102`–`64216`). The first two digits were mostly `62` (41%), then `63`
+(23%), `60` (21%), `64` (10%) and `61` (5%). The component never relies on
+the `6xxxx` prefix, in case later batches differ.
+
+- **3 digits** were unambiguous at 99.5% of docks with e-bikes (367 of 369):
+  a 0.5% collision rate per dock, 1.1% among docks with 2 or more e-bikes, and
+  1.9% across 3 neighbouring docks. Across the whole fleet, 51.4% of bikes
+  share their last 3 digits with another bike, so 3 digits works per dock, not
+  globally.
+- **4 digits** had no collisions per dock or across the whole 854-bike
+  snapshot.
+
+`"auto"` is the default because it starts at 3 digits and moves to 4 on any
+collision within the displayed docks, while still showing all 5 digits with a
+muted prefix when the row is wide enough.
+
 ## Props
 
 | Prop / API                                         | Type                                    | Description                                                         |
@@ -229,6 +292,6 @@ They do not show exact counts. Each marker's accessible name contains the dock
 name and counts. Labels move above the pin when the usual position would cover
 another pin or leave the map.
 
-Detail segment order: bike, e-bike, empty, then broken when `showBroken`. Accents on light UI: classic bikes `red-500`, e-bikes `cyan-400`, broken `amber-300`.
+Detail segment order: e-bike, bike, empty, then broken when `showBroken`. Accents on light UI: classic bikes `red-500`, e-bikes `cyan-400`, broken `amber-300`.
 
 Map and Detail are not selection-linked. Compose that in the app if you need it.
