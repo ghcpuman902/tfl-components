@@ -198,6 +198,14 @@ export type ObservatoryStore = {
 
 export type DatasetId = "lines" | "stops" | "routes"
 
+/** One finished pass: the store before and after, and the events the email sent. */
+export type ObservatoryObservation = {
+  observedAt: string
+  previous: ObservatoryStore
+  next: ObservatoryStore
+  alerted: ObservatoryHistoryEvent[]
+}
+
 export type ObservatoryPageSubject = {
   id: string
   label: string
