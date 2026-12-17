@@ -166,6 +166,54 @@ sequence:
 | `error`             | `string \| null`                | Show an error without changing the configured multi-dock height. |
 | `className`         | `string`                        | Set width and placement styles.                                  |
 
+## E-bike battery and range (unofficial)
+
+TfL BikePoint counts e-bikes but doesn't say whether they're charged. Each
+e-bike's number and estimated range are also available, from the Santander
+Cycles app's private backend (run by Lyft), with battery percent from the
+public Santander Cycles website.
+
+> **Unofficial, liable to break, use at your own risk.** Neither source is a
+> published API. Either can change, rate-limit or block callers without
+> notice. Treat ranges as estimates and keep a fallback to plain counts.
+
+The Board on this site shows e-bike ranges through its own endpoint. That
+endpoint is a demo for this site only: don't rely on it, call it from your
+app, or hotlink it. It may change or disappear at any time.
+
+To show e-bike ranges in your own app, self-host:
+
+- Get dock counts from TfL BikePoint with your own TfL app key (the e-bike
+  sources need no key).
+- Call the e-bike sources from your own server. Browsers can't call them
+  directly, because neither sends CORS headers.
+- Cache each dock for about 60 seconds or longer, and share that cache across
+  visitors.
+- Fetch only the docks you actually display. Don't poll the whole network,
+  crawl every dock, or send requests at a high rate. That keeps the load on
+  Lyft's servers light.
+- Fall back quietly: bike number and range first, then website battery only,
+  then counts.
+
+From the tfl-ts release that adds `tfl-ts/providers/santander`, the library
+handles both sources and the fallback. Bike numbers are off by default; turn
+them on only if you accept the risk:
+
+```ts
+import { getDockEBikes } from "tfl-ts/providers/santander"
+
+// Server-side, for a dock you display. Cache the result per dock.
+const dock = await getDockEBikes("BikePoints_46", {
+  allowUnofficialLyftSource: true,
+})
+
+dock.eBikes // [{ id: "60163", rangeMiles: 36, batteryPercent: null, low: false }]
+```
+
+Without `allowUnofficialLyftSource`, it returns website battery and range with
+`id: null`. `low` marks e-bikes with under 5 miles of range. The call never
+throws; when every source fails, `eBikes` is empty and you show counts.
+
 ## Props
 
 | Prop / API                                         | Type                                    | Description                                                         |
