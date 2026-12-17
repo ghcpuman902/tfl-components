@@ -1618,6 +1618,11 @@
           "target": "lib/tfl/vehicle-hop-graph.ts"
         },
         {
+          "path": "lib/tfl/station-id-aliases.ts",
+          "type": "registry:lib",
+          "target": "lib/tfl/station-id-aliases.ts"
+        },
+        {
           "path": "lib/tfl/colour-formats.ts",
           "type": "registry:lib",
           "target": "lib/tfl/colour-formats.ts"
@@ -1716,6 +1721,11 @@
           "path": "lib/tfl/vehicle-hop-graph.ts",
           "type": "registry:lib",
           "target": "lib/tfl/vehicle-hop-graph.ts"
+        },
+        {
+          "path": "lib/tfl/station-id-aliases.ts",
+          "type": "registry:lib",
+          "target": "lib/tfl/station-id-aliases.ts"
         },
         {
           "path": "lib/tfl/geography-types.ts",

@@ -1,4 +1,5 @@
 import { STATION_HUBS } from "tfl-ts"
+import { aliasIdsFor, resolveStationIdAlias } from "@/lib/tfl/station-id-aliases"
 import {
   buildLineTopologyFromStaticBranches,
   type LineTopology,
@@ -47,6 +48,7 @@ export const stationHubAliasGroups = (): string[][] => {
       ...hub.members.map((member) => member.id),
       ...Object.values(hub.lineMemberIds),
     ].filter((value): value is string => Boolean(value))
+    ids.push(...aliasIdsFor(ids))
     if (ids.length > 1) groups.push(ids)
   }
   return groups
@@ -59,7 +61,8 @@ export const stationHubCanonical = (id: string): string => {
   if (!hubCanonicalCache) {
     hubCanonicalCache = buildAliasCanonical(stationHubAliasGroups())
   }
-  return hubCanonicalCache.get(id) ?? id
+  const resolved = resolveStationIdAlias(id)
+  return hubCanonicalCache.get(resolved) ?? resolved
 }
 
 /** Map a sequence through hub aliases and drop consecutive duplicates. */
