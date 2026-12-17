@@ -5,6 +5,7 @@
  * table needs a new version prefix so old links keep decoding.
  */
 
+import { resolveStationIdAlias } from "@/lib/tfl/station-id-aliases"
 import {
   boardHashFromConfig,
   parseBoardConfig,
@@ -175,9 +176,10 @@ export type DecodedBoardShortLink = {
 }
 
 /**
- * Inverse of `encodeBoardShortSlug`. Anything that is not exactly what the
- * encoder would write (wrong version, junk bytes, non-canonical hash, a key)
- * is `null`, so a bad slug is a clean 404 and every link has one spelling.
+ * Inverse of `encodeBoardShortSlug`. Anything the encoder could not have
+ * written (wrong version, junk bytes, non-canonical hash, a key) is `null`,
+ * so a bad slug is a clean 404. The stop resolves by id: a saved name that the
+ * station index has since adopted, renamed or lost never turns a link into a 404.
  */
 export const decodeBoardShortSlug = (
   slug: string,
@@ -191,10 +193,14 @@ export const decodeBoardShortSlug = (
   const parsed = parseBoardConfig(canonical)
   if (!parsed.stop || parsed.key) return null
   if (boardHashFromConfig(parsed).slice(1) !== canonical) return null
-  if (encodeBoardShortSlug(parsed, lookupName) !== slug) return null
+  if (encodeBoardShortSlug(parsed) !== slug) return null
+  const stop = parsed.stop
   const config: BoardConfig = parsed.stopName
     ? parsed
-    : { ...parsed, stopName: lookupName?.(parsed.stop) }
+    : {
+        ...parsed,
+        stopName: lookupName?.(stop) ?? lookupName?.(resolveStationIdAlias(stop)),
+      }
   return { hash: boardHashFromConfig(config).slice(1), config }
 }
 

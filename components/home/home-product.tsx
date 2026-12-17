@@ -36,6 +36,7 @@ import {
   busArrivalsFromRows,
   homepageServingLines,
   stationArrivalsFromSnapshot,
+  type StationArrivalsCache,
 } from "@/lib/tfl/homepage-live/board-arrivals"
 import { useLandingBoardUrl } from "@/components/home/use-landing-board-url"
 import {
@@ -283,6 +284,12 @@ export const HomeProduct = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [stationId]
   )
+  // Last rows per stop, so a stop TfL drops from one poll stays up, marked stale.
+  const arrivalsCache = useMemo<StationArrivalsCache>(
+    () => new Map(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stationId]
+  )
   const railNow = frame ? frame.receivedAt + ageSec * 1000 : undefined
   // When the page opened: overnight, the loading board holds the ended shape it will load as.
   const [openedAt] = useState(() => Date.now())
@@ -295,12 +302,13 @@ export const HomeProduct = ({
         stopIds: station.stopIds,
         receivedAt: frame.receivedAt,
         stationName: station.name,
+        cache: arrivalsCache,
       }),
       frame.receivedAt,
       frame.receivedAt
     )
     return railTracker.view(railNow).map((row) => shownPrediction(row))
-  }, [frame, station, railTracker, railNow])
+  }, [frame, station, railTracker, arrivalsCache, railNow])
   const servingLines = useMemo(
     () =>
       homepageServingLines(lookupBoardStationLines(stationLines, stationId)),

@@ -1,5 +1,5 @@
 import type { LineString } from "geojson"
-import { getLineColor, STATION_HUBS } from "tfl-ts"
+import { getLineColor, LINE_STATION_SEQUENCES, STATION_HUBS } from "tfl-ts"
 import allStations from "@/data/geography/all-stations.json"
 import hopTimesJson from "@/data/geography/line-hop-times.json"
 import hopTrackPatches from "@/data/geography/hop-track-patches.json"
@@ -32,6 +32,7 @@ import {
 } from "@/lib/tfl/geometry/line-hop-times"
 import { correctHopMinutes } from "@/lib/tfl/geometry/hop-minutes-outliers"
 import { hopGraphForRailLine } from "@/lib/tfl/vehicle-hop-graph"
+import { STATION_ID_ALIASES } from "@/lib/tfl/station-id-aliases"
 import {
   pickHopPolyline,
   type RoutePolyline,
@@ -106,17 +107,13 @@ export const railStationsById = (): Map<string, StationCoord> => {
       if (memberId) map.set(memberId, coord)
     }
   }
-  for (const [arrivalsId, featureId] of Object.entries(STATION_ID_ALIASES)) {
-    const coord = map.get(featureId)
-    if (coord && !map.has(arrivalsId)) map.set(arrivalsId, coord)
+  for (const [alias, target] of Object.entries(STATION_ID_ALIASES)) {
+    const coord = map.get(target) ?? map.get(alias)
+    if (!coord) continue
+    if (!map.has(alias)) map.set(alias, coord)
+    if (!map.has(target)) map.set(target, coord)
   }
   return map
-}
-
-/** Ids the Arrivals and Route/Sequence APIs use that the stations file spells differently. */
-const STATION_ID_ALIASES: Readonly<Record<string, string>> = {
-  // Centrale tram stop
-  "940GZZCRCEN": "940GZZCRCTR",
 }
 
 const OVERGROUND_LINE_IDS = new Set([
@@ -129,23 +126,41 @@ const OVERGROUND_LINE_IDS = new Set([
   "weaver",
 ])
 
-export const railModeForLineId = (lineId: string): TransitMode => {
+const TUBE_LINE_IDS = new Set(
+  Object.values(LINE_STATION_SEQUENCES)
+    .filter((sequence) => sequence.modeName === "tube")
+    .map((sequence) => sequence.lineId as string)
+)
+
+/** A line this build has no track bundle for: drawn with its TfL colour, no track. */
+export type RailModeOrUnknown = TransitMode | "unknown"
+
+export const railModeForLineId = (lineId: string): RailModeOrUnknown => {
   if (lineId === "elizabeth") return "elizabeth"
   if (lineId === "dlr") return "dlr"
   if (lineId === "tram") return "tram"
   if (OVERGROUND_LINE_IDS.has(lineId)) return "overground"
-  return "tube"
+  if (TUBE_LINE_IDS.has(lineId)) return "tube"
+  return "unknown"
 }
 
 export const railModesForLineIds = (
   lineIds: readonly string[]
-): TransitMode[] => [...new Set(lineIds.map(railModeForLineId))]
+): TransitMode[] => [
+  ...new Set(
+    lineIds
+      .map(railModeForLineId)
+      .filter((mode): mode is TransitMode => mode !== "unknown")
+  ),
+]
 
 export const railVehicleColor = (lineId: string): string =>
   getLineColor(lineId).hex
 
 const uniqueTrackFallback = (lineId: string): RoutePolyline[] => {
-  const bundle = UNIQUE_TRACK[railModeForLineId(lineId)]
+  const mode = railModeForLineId(lineId)
+  if (mode === "unknown") return []
+  const bundle = UNIQUE_TRACK[mode]
   return (bundle.lines.features ?? [])
     .filter((feature) => feature.properties?.lineId === lineId)
     .filter(
@@ -158,6 +173,7 @@ const uniqueTrackFallback = (lineId: string): RoutePolyline[] => {
 /** Hops the unique-track build connected, before any patch. The patch builder reads this. */
 export const railHopPolylinesUnpatched = (lineId: string): RoutePolyline[] => {
   const mode = railModeForLineId(lineId)
+  if (mode === "unknown") return []
   const bundle = UNIQUE_TRACK[mode]
   const tflStations = stationsFromBundleForLine(bundle, lineId)
   const stationsForLine = mergeOsmStationPositions(

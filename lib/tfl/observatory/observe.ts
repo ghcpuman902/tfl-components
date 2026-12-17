@@ -44,6 +44,7 @@ import type {
   ObservatoryCensusRecord,
   ObservatoryDirection,
   ObservatoryHistoryEvent,
+  ObservatoryObservation,
   ObservatoryPassResult,
   ObservatoryRunKind,
   ObservatoryState,
@@ -452,11 +453,14 @@ export const runObservatoryPass = async ({
   store,
   nowMs,
   notify,
+  onObserved,
 }: {
   fetcher: MetadataFetcher
   store: ObservatoryRepository
   nowMs: number
   notify?: (events: ObservatoryHistoryEvent[]) => Promise<void>
+  /** Runs after every pass that ran, with no alert threshold. Must not throw. */
+  onObserved?: (observation: ObservatoryObservation) => Promise<unknown>
 }): Promise<ObservatoryPassResult> => {
   const locked = await store.acquireLock()
   if (!locked) {
@@ -688,13 +692,28 @@ export const runObservatoryPass = async ({
 
     await store.save(nextStore)
 
-    if (notify && toSend.length > 0) {
+    const email = async () => {
+      if (!notify || toSend.length === 0) return
       try {
         await notify(toSend)
       } catch (err) {
         console.error("[observatory] notify failed", err)
       }
     }
+    const observed = async () => {
+      if (!onObserved) return
+      try {
+        await onObserved({
+          observedAt: at,
+          previous: loaded,
+          next: nextStore,
+          alerted: toSend,
+        })
+      } catch {
+        console.warn("[observatory] observation hook failed")
+      }
+    }
+    await Promise.all([email(), observed()])
 
     return { ran: true, store: nextStore, notableEvents: toSend }
   } finally {

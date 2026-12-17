@@ -4,6 +4,7 @@ import { sendObservatoryAlerts } from "@/lib/tfl/observatory/email"
 import { isObservatoryCronAuthorized } from "@/lib/tfl/observatory/cron-auth"
 import { createTflMetadataFetcher } from "@/lib/tfl/observatory/fetch"
 import { runObservatoryPass } from "@/lib/tfl/observatory/observe"
+import { sendObservatoryWebhook } from "@/lib/tfl/observatory/webhook"
 import { createRedisObservatoryRepository } from "@/lib/tfl/observatory/store"
 import { getRedis } from "@/lib/redis"
 import { refreshServedStopIndex } from "@/lib/tfl/stop-index-refresh"
@@ -28,6 +29,7 @@ export async function GET(request: Request) {
     store: createRedisObservatoryRepository(),
     nowMs: Date.now(),
     notify: sendObservatoryAlerts,
+    onObserved: sendObservatoryWebhook,
   })
 
   // Static metadata caches are refreshed after a pass that ran; with "max" the

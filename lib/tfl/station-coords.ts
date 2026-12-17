@@ -1,5 +1,6 @@
 import { STATION_HUBS } from "tfl-ts"
 import allStations from "@/data/geography/all-stations.json"
+import { STATION_ID_ALIASES } from "@/lib/tfl/station-id-aliases"
 
 export type StationLatLon = {
   lat: number
@@ -51,6 +52,12 @@ export const stationCoordMap = (): ReadonlyMap<string, StationLatLon> => {
     for (const memberId of Object.values(hub.lineMemberIds)) {
       if (memberId) map.set(memberId, coord)
     }
+  }
+  for (const [alias, target] of Object.entries(STATION_ID_ALIASES)) {
+    const coord = map.get(target) ?? map.get(alias)
+    if (!coord) continue
+    map.set(alias, coord)
+    map.set(target, coord)
   }
   cached = map
   return map

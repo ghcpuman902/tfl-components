@@ -6,6 +6,7 @@ import { getCachedStopArrivalsState } from "@/lib/tfl/cached-stop-arrivals"
 import { getCachedBikePointsState } from "@/lib/tfl/cycle-hire-data"
 import type { CycleHireDock } from "@/lib/tfl/cycle-hire-types"
 import type { BoardLiveResult } from "@/lib/tfl/board-api"
+import { getDockEBikes, stationIdOf, type DockEBikes } from "@/lib/tfl/santander-ebikes"
 
 const rateLimited = <T>(): BoardLiveResult<T> => ({
   ok: false,
@@ -66,4 +67,27 @@ export async function getBoardBikePoints(
   } catch {
     return unavailable()
   }
+}
+
+/**
+ * E-bike battery and range for hosted Board cycle docks. Falls back from Lyft
+ * to the website to counts only, so it always answers for valid ids. Ids with
+ * a leading zero are dropped. Lyft is only called for docks the website lists
+ * with e-bikes, under a per-instance ceiling; see santander-ebikes.ts.
+ */
+export async function getBoardDockEBikes(
+  bikePointIds: readonly string[]
+): Promise<BoardLiveResult<DockEBikes[]>> {
+  const allowed = [
+    ...new Set(
+      bikePointIds
+        .map((id) => formatBikePointId(id))
+        .filter((id) => isBoardBikePointId(id) && stationIdOf(id) !== null)
+    ),
+  ].slice(0, BOARD_LIVE_DOCK_LIMIT)
+
+  if (allowed.length === 0) {
+    return { ok: false, kind: "rejected", error: "Choose cycle docks to show nearby bikes." }
+  }
+  return { ok: true, data: await getDockEBikes(allowed) }
 }

@@ -30,6 +30,7 @@ type Feature = { properties?: { lineId?: string }; geometry?: { type: string; co
 const rawLines = new Map<string, LngLat[][]>()
 const rawFor = (lineId: string): LngLat[][] => {
   const mode = railModeForLineId(lineId)
+  if (mode === "unknown") return []
   const cacheKey = `${mode}:${lineId}`
   const hit = rawLines.get(cacheKey)
   if (hit) return hit

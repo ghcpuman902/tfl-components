@@ -16,7 +16,9 @@ export const nearestCatalogStation = (
 ): NearbyNamedPlace | undefined => {
   let best: NearbyNamedPlace | undefined
   for (const station of getStationCatalog()) {
-    const coord = stationCoord(station.id)
+    const coord = [station.id, ...station.aliasIds]
+      .map(stationCoord)
+      .find((value) => value != null)
     if (!coord) continue
     const meters = distanceMeters(lat, lon, coord.lat, coord.lon)
     if (meters > maxMeters) continue
