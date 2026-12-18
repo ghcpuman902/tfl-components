@@ -307,8 +307,12 @@ const rowLabel = (row: StopRow) =>
 export const ROW_HOVER =
   "bg-muted shadow-[-1rem_0_0_var(--color-muted),1rem_0_0_var(--color-muted)]"
 
-/** A results scroller keeps a fixed gutter for its scrollbar, so rows never shift sideways. */
-export const SCROLL_GUTTER = "[scrollbar-gutter:stable] [scrollbar-width:thin]"
+/**
+ * A results scroller hides its scrollbar and reserves no gutter: rows run the card's full width,
+ * left and right alike, so a classic scrollbar never leaves a dead strip. Wheel, touch and keyboard
+ * still scroll it.
+ */
+export const SCROLL_HIDDEN_BAR = "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 
 const pointOfRow = (row: StopRow): ExplorerPoint => ({
   id: row.id,
@@ -1430,7 +1434,7 @@ export const PlaceSearch = ({
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
                 data-search-results={contained ? "contained" : undefined}
-                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain sm:max-h-(--results-height)", SCROLL_GUTTER) : "shrink-0"}
+                className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain sm:max-h-(--results-height)", SCROLL_HIDDEN_BAR) : "shrink-0"}
                 style={contained && resultsHeight !== null ? { "--results-height": `${resultsHeight}px` } as CSSProperties : undefined}
               >
                 <div

@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
-import { Loader2, RotateCw, Search } from "lucide-react"
+import { Loader2, MapPinOff, RotateCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { towardsText } from "@/lib/tfl/display-name"
@@ -2377,6 +2377,7 @@ export const ExplorerPointMap = ({
   const [pill, setPill] = useState<
     "hidden" | "ready" | "loading" | "failed" | "timeout"
   >("hidden")
+  const [mapUnavailable, setMapUnavailable] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const stationCircleFillRef = useRef(stationCircleFill)
@@ -2536,14 +2537,22 @@ export const ExplorerPointMap = ({
 
     // Narrow maps get the short credit so it stays on one line when open.
     shortCreditRef.current = container.clientWidth < SHORT_BASEMAP_CREDIT_BELOW_PX
-    const map = new maplibregl.Map({
-      container,
-      style: shortCreditRef.current ? undefined : openFreeMapStyleUrl(dark),
-      center: initialView ? [initialView.lon, initialView.lat] : LONDON_CENTER,
-      zoom: initialView?.zoom ?? FALLBACK_ZOOM,
-      attributionControl: { compact: true },
-      cooperativeGestures,
-    })
+    let map: maplibregl.Map
+    try {
+      map = new maplibregl.Map({
+        container,
+        style: shortCreditRef.current ? undefined : openFreeMapStyleUrl(dark),
+        center: initialView ? [initialView.lon, initialView.lat] : LONDON_CENTER,
+        zoom: initialView?.zoom ?? FALLBACK_ZOOM,
+        attributionControl: { compact: true },
+        cooperativeGestures,
+      })
+    } catch {
+      // No WebGL (a blocked or exhausted GPU): the map's own box says so; the page around it carries on.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- only the constructor can tell, and only once, on mount
+      setMapUnavailable(true)
+      return
+    }
     if (shortCreditRef.current) {
       map.setStyle(openFreeMapStyleUrl(dark), basemapStyleOptions(true))
     }
@@ -3378,7 +3387,18 @@ export const ExplorerPointMap = ({
         className
       )}
     >
-      <div ref={containerRef} className="size-full" />
+      {mapUnavailable ? (
+        <p
+          role="status"
+          data-map-unavailable
+          className="flex size-full flex-col items-center justify-end gap-2 p-6 text-center text-sm text-balance text-muted-foreground"
+        >
+          <MapPinOff className="size-4 shrink-0" aria-hidden />
+          Map unavailable without WebGL, but you can still search and edit your list.
+        </p>
+      ) : (
+        <div ref={containerRef} className="size-full" />
+      )}
       {onSearchHere && searchHereOptIn && pill !== "hidden" ? (
         // Over the map, so it shifts nothing; top centre, clear of the zoom buttons.
         <Button
@@ -3426,10 +3446,12 @@ export const ExplorerPointMap = ({
           )}
         </Button>
       ) : null}
-      <p className="sr-only">
-        Map of {points.length} points. Selecting a marker or name selects the
-        same entity in the list.
-      </p>
+      {mapUnavailable ? null : (
+        <p className="sr-only">
+          Map of {points.length} points. Selecting a marker or name selects the
+          same entity in the list.
+        </p>
+      )}
     </div>
   )
 }

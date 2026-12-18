@@ -54,16 +54,20 @@ test.describe("Customise desktop points", () => {
     })
   }
 
-  test("bus results keep a stable scrollbar gutter and clip below the search border", async ({ page }) => {
+  test("bus results reserve no scrollbar gutter and clip below the search border", async ({ page }) => {
     await openPart(page, /^(Edit )?Buses$/)
     const results = await search(page, "Street")
     await expect.poll(() => results.evaluate((element) => element.scrollHeight - element.clientHeight), { timeout: 30_000 }).toBeGreaterThan(1)
     const style = await results.evaluate((element) => ({
       overflow: getComputedStyle(element).overflowY,
       gutter: getComputedStyle(element).scrollbarGutter,
+      bar: getComputedStyle(element).scrollbarWidth,
+      inset: (element as HTMLElement).offsetWidth - element.clientWidth,
     }))
     expect(["auto", "scroll"]).toContain(style.overflow)
-    expect(style.gutter).toContain("stable")
+    expect(style.gutter).toBe("auto")
+    expect(style.bar).toBe("none")
+    expect(style.inset).toBe(0)
     await results.evaluate((element) => { element.scrollTop = element.scrollHeight / 2 })
     const clipping = await results.evaluate((scroller) => {
       const searchArea = scroller.previousElementSibling?.previousElementSibling

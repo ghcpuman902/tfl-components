@@ -32,7 +32,7 @@ import {
 import {
   DockMarker,
   PlaceSearch,
-  SCROLL_GUTTER,
+  SCROLL_HIDDEN_BAR,
   SearchResultRow,
   SearchRowBody,
   SearchResultRoutes,
@@ -235,9 +235,9 @@ export const CycleEditor = ({ api }: { api: CustomiseController }) => {
     }
   }
   const nearbyListClass = discoverySheet
-    ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+    ? cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
     : discoveryWide
-      ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+      ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
       : "space-y-1"
   const nearbyDocksList =
     nearbyDocks.length === 0 && !ready ? (
@@ -478,9 +478,9 @@ export const RiverEditor = ({ api }: { api: CustomiseController }) => {
         className={
           discoverySheet
             ? // Takes only the space left under the field and the map, so neither shrinks over it.
-              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
             : discoveryWide
-              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
               : "space-y-1"
         }
       >
