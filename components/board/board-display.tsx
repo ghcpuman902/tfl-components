@@ -59,6 +59,7 @@ import {
   BIKE_POLL_MS,
   useDualPathBikePoints,
 } from "@/hooks/use-dual-path-bike-points"
+import { useBoardDockEBikes } from "@/hooks/use-board-dock-ebikes"
 import {
   boardSlotsInclude,
   resolveBoardSlots,
@@ -671,6 +672,14 @@ export const BoardDisplay = ({
     () => withTidyNames(cyclePoints.data),
     [cyclePoints.data]
   )
+  const cycleEBikes = useBoardDockEBikes({
+    docks: cycleDocksShown,
+    enabled:
+      boardReady &&
+      showCycle &&
+      (config.cycle.surface ?? BOARD_SETTINGS.cycleSurface.defaultValue) ===
+        "display",
+  })
 
   const keyRejected =
     appKey !== null &&
@@ -1370,6 +1379,7 @@ export const BoardDisplay = ({
             behaviour={panelBehaviour}
             startDelayMs={unattended ? 1200 : undefined}
             error={cycleError}
+            eBikes={cycleEBikes.data}
           />
         )
       }

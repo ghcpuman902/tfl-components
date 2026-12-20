@@ -683,7 +683,8 @@
       ],
       "registryDependencies": [
         "https://tfl-ts.dev/r/tfl-roundel.json",
-        "skeleton"
+        "skeleton",
+        "popover"
       ],
       "files": [
         {
@@ -710,6 +711,11 @@
           "path": "registry/tfl/cycle-hire/cycle-hire-docks-display.tsx",
           "type": "registry:component",
           "target": "components/tfl/cycle-hire/cycle-hire-docks-display.tsx"
+        },
+        {
+          "path": "registry/tfl/cycle-hire/cycle-hire-ebike-line.tsx",
+          "type": "registry:component",
+          "target": "components/tfl/cycle-hire/cycle-hire-ebike-line.tsx"
         },
         {
           "path": "registry/tfl/cycle-hire/cycle-hire-docks-map.tsx",
@@ -750,6 +756,11 @@
           "path": "lib/tfl/cycle-hire-display.ts",
           "type": "registry:lib",
           "target": "lib/tfl/cycle-hire-display.ts"
+        },
+        {
+          "path": "lib/tfl/cycle-hire-ebike-picks.ts",
+          "type": "registry:lib",
+          "target": "lib/tfl/cycle-hire-ebike-picks.ts"
         },
         {
           "path": "lib/tfl/unattended-sequence.ts",

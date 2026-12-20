@@ -25,6 +25,15 @@ import { useInteractiveIdleReturn } from "@/hooks/use-interactive-idle-return"
 import { useUnattendedSequence } from "@/hooks/use-unattended-sequence"
 import { useCycleHireDocksData } from "@/components/tfl/cycle-hire/cycle-hire-docks-context"
 import { getDockCounts } from "@/components/tfl/cycle-hire/cycle-hire-dock-marker"
+import { CycleHireEBikeLine } from "@/components/tfl/cycle-hire/cycle-hire-ebike-line"
+import {
+  pickCycleHireEBikes,
+  type CycleHireDockEBikeMap,
+  type DockEBikePicks,
+  type EBikeNumberDigits,
+} from "@/lib/tfl/cycle-hire-ebike-picks"
+
+export type { EBikeNumberDigits }
 import {
   cycleHireBikeFillClass,
   cycleHireBikeTextClass,
@@ -50,10 +59,104 @@ const TITLE_CLASS =
 
 const ROUNDEL_CLASS = "size-[var(--arrivals-row)] shrink-0"
 
+/** Matches @[36rem] container breakpoint and column tracks for e-bike fitting. */
+const WIDE_CONTAINER_PX = 576
+const WIDE_LEFT_COL_PX = 296
+const NARROW_RIGHT_COL_PX = 108
+const NARROW_COL_GAP_PX = 12
+/** Roundel width (48px) + gap-x-3 (12px) on a single-dock roundel tile. */
+const SINGLE_DOCK_ROUNDEL_INSET_PX = 60
+
+const leftColumnWidthFor = (
+  containerWidth: number | undefined,
+  singleRoundel: boolean
+): number | undefined => {
+  if (containerWidth === undefined) return undefined
+  if (containerWidth >= WIDE_CONTAINER_PX) {
+    return WIDE_LEFT_COL_PX
+  }
+  const roundel = singleRoundel ? SINGLE_DOCK_ROUNDEL_INSET_PX : 0
+  return Math.max(
+    1,
+    containerWidth - NARROW_RIGHT_COL_PX - NARROW_COL_GAP_PX - roundel
+  )
+}
+
+const NO_PICKS: Readonly<Record<string, DockEBikePicks>> = {}
+
+const useContainerWidth = (enabled: boolean) => {
+  const [node, setNode] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState<number | undefined>(undefined)
+
+  useEffect(() => {
+    if (!enabled || !node) return
+    const update = () => {
+      const next = Math.floor(node.getBoundingClientRect().width)
+      if (next > 0) {
+        setWidth((current) => (current === next ? current : next))
+      }
+    }
+    update()
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [enabled, node])
+
+  return { rootRef: setNode, width }
+}
+
+/**
+ * Picks for the docks on show, remembered across refreshes so a bike number
+ * a commuter has memorised does not jump. Only shown docks count towards
+ * suffix clashes.
+ */
+const useEBikePicks = (
+  eBikes: CycleHireDockEBikeMap | undefined,
+  docks: readonly CycleHireDock[],
+  rowWidthPx: number | undefined,
+  numberDigits: EBikeNumberDigits
+) => {
+  const dockKey = docks.map((dock) => dock.id).join("|")
+  const shown = useMemo(() => {
+    if (!eBikes) return undefined
+    const ids = new Set(dockKey.split("|"))
+    return Object.fromEntries(
+      Object.entries(eBikes).filter(([dockId]) => ids.has(dockId))
+    )
+  }, [eBikes, dockKey])
+  const [state, setState] = useState(() => ({
+    input: shown,
+    rowWidthPx,
+    numberDigits,
+    result: pickCycleHireEBikes(shown ?? {}, {}, { rowWidthPx, numberDigits }),
+  }))
+  if (
+    state.input !== shown ||
+    state.rowWidthPx !== rowWidthPx ||
+    state.numberDigits !== numberDigits
+  ) {
+    const next = {
+      input: shown,
+      rowWidthPx,
+      numberDigits,
+      result: pickCycleHireEBikes(shown ?? {}, state.result.memory, {
+        rowWidthPx,
+        numberDigits,
+      }),
+    }
+    setState(next)
+    return next.result.docks
+  }
+  return shown ? state.result.docks : NO_PICKS
+}
+
 type TileProps = {
   dock: CycleHireDock
   className?: string
   showBroken?: boolean
+  eBikePicks?: DockEBikePicks
+  eBikePrefixClassName?: string
 }
 
 type SlotKind = "standard" | "eBike" | "empty" | "broken"
@@ -63,11 +166,11 @@ const buildOccupancySlots = (
   showBroken: boolean
 ): SlotKind[] => {
   const slots: SlotKind[] = []
-  for (let index = 0; index < counts.standardBikes; index += 1) {
-    slots.push("standard")
-  }
   for (let index = 0; index < counts.eBikes; index += 1) {
     slots.push("eBike")
+  }
+  for (let index = 0; index < counts.standardBikes; index += 1) {
+    slots.push("standard")
   }
   for (let index = 0; index < counts.emptyDocks; index += 1) {
     slots.push("empty")
@@ -100,8 +203,8 @@ const Count = ({
 }) => (
   <span className={cn("whitespace-nowrap tabular-nums", className)}>
     {value}
-    <span className="hidden sm:inline"> {fullLabel}</span>
-    <span className="sm:hidden">{shortLabel}</span>
+    <span className="hidden @[36rem]:inline"> {fullLabel}</span>
+    <span className="@[36rem]:hidden">{shortLabel}</span>
   </span>
 )
 
@@ -120,6 +223,7 @@ const DockSlotBlocks = ({
   if (slots.length === 0) {
     return (
       <div
+        data-dock-slot-bar
         className={cn("bg-muted-foreground/15", className)}
         aria-hidden="true"
       />
@@ -128,6 +232,7 @@ const DockSlotBlocks = ({
 
   return (
     <div
+      data-dock-slot-bar
       className={cn("flex gap-0.5 overflow-hidden", className)}
       aria-hidden="true"
     >
@@ -148,13 +253,15 @@ export const CycleHireDockTile = ({
   dock,
   className,
   showBroken = false,
+  eBikePicks,
+  eBikePrefixClassName,
 }: TileProps) => {
   const counts = getDockCounts(dock)
   const { standardBikes, eBikes, emptyDocks, brokenDocks, totalDocks } = counts
   const showBrokenCount = showBroken && brokenDocks > 0
   const ariaCounts = [
-    `${standardBikes} bikes`,
     `${eBikes} e-bikes`,
+    `${standardBikes} bikes`,
     `${emptyDocks} spaces`,
     showBrokenCount ? `${brokenDocks} broken` : null,
   ]
@@ -167,13 +274,11 @@ export const CycleHireDockTile = ({
       : ariaCounts
   return (
     <div
-      className={cn(
-        TILE_CLASS,
-        "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pb-1 text-base",
-        className
-      )}
+      data-dock-tile={dock.id}
+      className={cn(TILE_CLASS, "@container", className)}
       aria-label={`${dock.name}: ${ariaStatus}${dock.isTemporary ? ", temporary" : ""}`}
     >
+      <div className="grid h-full grid-cols-[minmax(0,1fr)_6.75rem] grid-rows-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 pt-1 pb-1.5 text-base @[36rem]:grid-cols-[18.5rem_minmax(0,1fr)] @[36rem]:gap-x-4">
       <div className="flex min-w-0 items-center gap-2" aria-hidden="true">
         <div className="min-w-0 flex-1">
           <StationName
@@ -182,21 +287,21 @@ export const CycleHireDockTile = ({
             maxLines={1}
             allowAbbreviation
             allowScaleDown
-            className="font-medium"
+            className="leading-tight font-medium"
           />
         </div>
         {dock.isTemporary ? (
           <span className="shrink-0 text-xs font-normal text-muted-foreground">
-            <span className="hidden md:inline">Temporary</span>
-            <span className="md:hidden">Temp</span>
+            <span className="hidden @[36rem]:inline">Temporary</span>
+            <span className="@[36rem]:hidden">Temp</span>
           </span>
         ) : null}
       </div>
 
       <div
         className={cn(
-          "shrink-0 items-center font-semibold tabular-nums",
-          !dock.isLocked && totalDocks > 0 ? "flex gap-3" : "flex justify-end"
+          "flex min-w-0 items-center justify-end font-semibold tabular-nums",
+          !dock.isLocked && totalDocks > 0 && "gap-2 @[36rem]:gap-3"
         )}
         aria-hidden="true"
       >
@@ -209,16 +314,16 @@ export const CycleHireDockTile = ({
         ) : (
           <>
             <Count
-              value={standardBikes}
-              fullLabel={standardBikes === 1 ? "Bike" : "Bikes"}
-              shortLabel="B"
-              className={cycleHireBikeTextClass}
-            />
-            <Count
               value={eBikes}
               fullLabel={eBikes === 1 ? "E-bike" : "E-bikes"}
               shortLabel="E"
               className={cycleHireEbikeTextClass}
+            />
+            <Count
+              value={standardBikes}
+              fullLabel={standardBikes === 1 ? "Bike" : "Bikes"}
+              shortLabel="B"
+              className={cycleHireBikeTextClass}
             />
             <Count
               value={emptyDocks}
@@ -238,11 +343,21 @@ export const CycleHireDockTile = ({
         )}
       </div>
 
-      <DockSlotBlocks
-        dock={dock}
-        showBroken={showBroken}
-        className="absolute inset-x-0 bottom-0 h-1"
+      <CycleHireEBikeLine
+        dockName={dock.name}
+        picks={eBikePicks}
+        prefixClassName={eBikePrefixClassName}
+        className="flex h-5 min-w-0 items-center text-sm leading-none text-muted-foreground"
       />
+
+      <div className="flex h-5 items-center" aria-hidden="true">
+        <DockSlotBlocks
+          dock={dock}
+          showBroken={showBroken}
+          className="h-1.5 w-full"
+        />
+      </div>
+      </div>
     </div>
   )
 }
@@ -264,21 +379,33 @@ const Page = ({
   docks,
   rows,
   showBroken,
+  eBikePicks,
+  eBikePrefixClassName,
 }: {
   docks: readonly CycleHireDock[]
   rows: number
   showBroken: boolean
-}) => (
-  <div className="h-full">
-    {Array.from({ length: rows }, (_, index) => {
-      const dock = docks[index]
-      if (!dock) return <EmptyTile key={`empty-${index}`} />
-      return (
-        <CycleHireDockTile key={dock.id} dock={dock} showBroken={showBroken} />
-      )
-    })}
-  </div>
-)
+  eBikePicks: Readonly<Record<string, DockEBikePicks>>
+  eBikePrefixClassName?: string
+}) => {
+  const spare = Math.max(0, rows - docks.length)
+  return (
+    <div className="h-full">
+      {docks.map((dock) => (
+        <CycleHireDockTile
+          key={dock.id}
+          dock={dock}
+          showBroken={showBroken}
+          eBikePicks={eBikePicks[dock.id]}
+          eBikePrefixClassName={eBikePrefixClassName}
+        />
+      ))}
+      {Array.from({ length: spare }, (_, index) => (
+        <EmptyTile key={`empty-${index}`} />
+      ))}
+    </div>
+  )
+}
 
 const DisplayPager = ({
   pageIndex,
@@ -383,13 +510,7 @@ const DisplayHeader = ({
   onPrevious?: () => void
   onNext?: () => void
 }) => (
-  <div
-    className={cn(
-      TILE_CLASS,
-      ROW_RULE_CLASS,
-      "flex min-w-0 items-center gap-x-3 text-3xl"
-    )}
-  >
+  <div className={cn(TILE_CLASS, "flex min-w-0 items-center gap-x-3 text-3xl")}>
     <TfLRoundel variant="cycles" className={ROUNDEL_CLASS} aria-hidden />
     <h2
       className={cn(
@@ -414,9 +535,13 @@ const DisplayHeader = ({
 const SingleDockRoundelTile = ({
   dock,
   showBroken,
+  eBikePicks,
+  eBikePrefixClassName,
 }: {
   dock: CycleHireDock
   showBroken: boolean
+  eBikePicks?: DockEBikePicks
+  eBikePrefixClassName?: string
 }) => {
   const counts = getDockCounts(dock)
   const { standardBikes, eBikes, emptyDocks, brokenDocks, totalDocks } = counts
@@ -424,13 +549,16 @@ const SingleDockRoundelTile = ({
 
   return (
     <div
-      className={cn(
-        TILE_CLASS,
-        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 pb-1 text-base"
-      )}
-      aria-label={`${dock.name}: ${standardBikes} bikes, ${eBikes} e-bikes, ${emptyDocks} spaces${showBrokenCount ? `, ${brokenDocks} broken` : ""}`}
+      data-dock-tile={dock.id}
+      className={cn(TILE_CLASS, "@container")}
+      aria-label={`${dock.name}: ${eBikes} e-bikes, ${standardBikes} bikes, ${emptyDocks} spaces${showBrokenCount ? `, ${brokenDocks} broken` : ""}`}
     >
-      <TfLRoundel variant="cycles" className={ROUNDEL_CLASS} aria-hidden />
+      <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_6.75rem] grid-rows-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 pt-1 pb-1.5 text-base @[36rem]:grid-cols-[auto_18.5rem_minmax(0,1fr)] @[36rem]:gap-x-4">
+      <TfLRoundel
+        variant="cycles"
+        className={cn(ROUNDEL_CLASS, "row-span-2")}
+        aria-hidden
+      />
       <div className="flex min-w-0 items-center gap-2" aria-hidden="true">
         <div className="min-w-0 flex-1">
           <StationName
@@ -439,7 +567,7 @@ const SingleDockRoundelTile = ({
             maxLines={1}
             allowAbbreviation
             allowScaleDown
-            className="font-medium"
+            className="leading-tight font-medium"
           />
         </div>
         {dock.isTemporary ? (
@@ -449,7 +577,10 @@ const SingleDockRoundelTile = ({
         ) : null}
       </div>
       <div
-        className="flex shrink-0 items-center gap-3 font-semibold tabular-nums"
+        className={cn(
+          "flex min-w-0 items-center justify-end font-semibold tabular-nums",
+          !dock.isLocked && totalDocks > 0 && "gap-2 @[36rem]:gap-3"
+        )}
         aria-hidden="true"
       >
         {dock.isLocked ? (
@@ -461,16 +592,16 @@ const SingleDockRoundelTile = ({
         ) : (
           <>
             <Count
-              value={standardBikes}
-              fullLabel={standardBikes === 1 ? "Bike" : "Bikes"}
-              shortLabel="B"
-              className={cycleHireBikeTextClass}
-            />
-            <Count
               value={eBikes}
               fullLabel={eBikes === 1 ? "E-bike" : "E-bikes"}
               shortLabel="E"
               className={cycleHireEbikeTextClass}
+            />
+            <Count
+              value={standardBikes}
+              fullLabel={standardBikes === 1 ? "Bike" : "Bikes"}
+              shortLabel="B"
+              className={cycleHireBikeTextClass}
             />
             <Count
               value={emptyDocks}
@@ -489,11 +620,20 @@ const SingleDockRoundelTile = ({
           </>
         )}
       </div>
-      <DockSlotBlocks
-        dock={dock}
-        showBroken={showBroken}
-        className="absolute inset-x-0 bottom-0 h-1"
+      <CycleHireEBikeLine
+        dockName={dock.name}
+        picks={eBikePicks}
+        prefixClassName={eBikePrefixClassName}
+        className="flex h-5 min-w-0 items-center text-sm leading-none text-muted-foreground"
       />
+      <div className="flex h-5 items-center" aria-hidden="true">
+        <DockSlotBlocks
+          dock={dock}
+          showBroken={showBroken}
+          className="h-1.5 w-full"
+        />
+      </div>
+      </div>
     </div>
   )
 }
@@ -512,7 +652,7 @@ const SingleDockStackedTile = ({
   return (
     <div
       className={cn(TILE_CLASS, "grid grid-rows-3 text-[0.6875rem]")}
-      aria-label={`${dock.name}: ${standardBikes} bikes, ${eBikes} e-bikes, ${emptyDocks} spaces${showBrokenCount ? `, ${brokenDocks} broken` : ""}`}
+      aria-label={`${dock.name}: ${eBikes} e-bikes, ${standardBikes} bikes, ${emptyDocks} spaces${showBrokenCount ? `, ${brokenDocks} broken` : ""}`}
     >
       <div className="flex min-w-0 items-center" aria-hidden="true">
         <StationName
@@ -536,11 +676,11 @@ const SingleDockStackedTile = ({
         ) : (
           <>
             <span className="flex items-center gap-3">
-              <span className={cn("tabular-nums", cycleHireBikeTextClass)}>
-                {standardBikes} {standardBikes === 1 ? "Bike" : "Bikes"}
-              </span>
               <span className={cn("tabular-nums", cycleHireEbikeTextClass)}>
                 {eBikes} {eBikes === 1 ? "E-bike" : "E-bikes"}
+              </span>
+              <span className={cn("tabular-nums", cycleHireBikeTextClass)}>
+                {standardBikes} {standardBikes === 1 ? "Bike" : "Bikes"}
               </span>
             </span>
             <span className="flex items-center gap-3 text-muted-foreground">
@@ -733,6 +873,22 @@ export type CycleHireDocksDisplayProps = {
   idleReturnMs?: number
   showBroken?: boolean
   error?: string | null
+  /**
+   * E-bike numbers and range per dock id. Omit to show counts only.
+   */
+  eBikes?: CycleHireDockEBikeMap
+  /**
+   * Digits of each bike number shown in the dock row. "auto" shows the full
+   * number with a muted prefix when it fits, otherwise the shortest
+   * unambiguous suffix. 1 to 5 always shows the last N digits. The popover
+   * always shows the full number. Default "auto".
+   */
+  eBikeNumberDigits?: EBikeNumberDigits
+  /**
+   * Classes for the muted leading digits of a full bike number, in the dock
+   * row and the popover. Merged over "text-muted-foreground".
+   */
+  eBikePrefixClassName?: string
   className?: string
 }
 
@@ -746,12 +902,27 @@ export const CycleHireDocksDisplay = ({
   idleReturnMs = INTERACTIVE_IDLE_RETURN_MS,
   showBroken = false,
   error,
+  eBikes,
+  eBikeNumberDigits = "auto",
+  eBikePrefixClassName,
   className,
 }: CycleHireDocksDisplayProps) => {
   const data = useCycleHireDocksData(dataProp)
-  const tiles =
-    data.length === 1 && !error ? 1 : normalizeCycleHireDisplayTiles(tilesProp)
+  const singleDock = data.length === 1 && !error
+  const tiles = singleDock ? 1 : normalizeCycleHireDisplayTiles(tilesProp)
   const bodyRows = Math.max(0, tiles - 1)
+  const eBikesEnabled = eBikes !== undefined
+  const { rootRef, width: containerWidth } = useContainerWidth(eBikesEnabled)
+  const leftColumnWidth = leftColumnWidthFor(
+    containerWidth,
+    singleDock && singleDockVariant !== "stacked"
+  )
+  const eBikePicks = useEBikePicks(
+    eBikes,
+    data,
+    leftColumnWidth,
+    eBikeNumberDigits
+  )
   const pages = useMemo(
     () => buildCycleHireDisplayPages(data, bodyRows),
     [bodyRows, data]
@@ -797,12 +968,22 @@ export const CycleHireDocksDisplay = ({
   const [onlyDock] = data
   if (data.length === 1 && onlyDock) {
     const dock = onlyDock
+    const stacked = singleDockVariant === "stacked"
     return (
-      <div className={cn("w-full overflow-hidden", className)} style={style}>
-        {singleDockVariant === "stacked" ? (
+      <div
+        ref={rootRef}
+        className={cn("w-full overflow-hidden", className)}
+        style={style}
+      >
+        {stacked ? (
           <SingleDockStackedTile dock={dock} showBroken={showBroken} />
         ) : (
-          <SingleDockRoundelTile dock={dock} showBroken={showBroken} />
+          <SingleDockRoundelTile
+            dock={dock}
+            showBroken={showBroken}
+            eBikePicks={eBikePicks[dock.id]}
+            eBikePrefixClassName={eBikePrefixClassName}
+          />
         )}
       </div>
     )
@@ -811,6 +992,7 @@ export const CycleHireDocksDisplay = ({
   if (behaviour === "unattended") {
     return (
       <div
+        ref={rootRef}
         className={cn("flex w-full flex-col overflow-hidden", className)}
         style={style}
         aria-label="Cycle hire docks"
@@ -822,7 +1004,13 @@ export const CycleHireDocksDisplay = ({
           pageCount={unattended.pageCount}
           interactive={false}
         />
-        <Page docks={unattended.page} rows={bodyRows} showBroken={showBroken} />
+        <Page
+          docks={unattended.page}
+          rows={bodyRows}
+          showBroken={showBroken}
+          eBikePicks={eBikePicks}
+          eBikePrefixClassName={eBikePrefixClassName}
+        />
       </div>
     )
   }
@@ -831,6 +1019,7 @@ export const CycleHireDocksDisplay = ({
 
   return (
     <div
+      ref={rootRef}
       className={cn("flex w-full flex-col overflow-hidden", className)}
       style={style}
       aria-label="Cycle hire docks"
@@ -861,7 +1050,13 @@ export const CycleHireDocksDisplay = ({
             className="h-full w-full min-w-full shrink-0 snap-start snap-always"
             aria-label={`Dock page ${index + 1} of ${pageCount}`}
           >
-            <Page docks={page} rows={bodyRows} showBroken={showBroken} />
+            <Page
+              docks={page}
+              rows={bodyRows}
+              showBroken={showBroken}
+              eBikePicks={eBikePicks}
+              eBikePrefixClassName={eBikePrefixClassName}
+            />
           </section>
         ))}
       </div>

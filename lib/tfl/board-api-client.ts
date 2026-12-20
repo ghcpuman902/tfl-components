@@ -8,7 +8,7 @@ const TIMEOUT_MS = 15_000
  * body) means a newer deploy removed it; other non-JSON answers are outages.
  */
 export const getBoardApi = async <T extends { ok: boolean }>(
-  path: "arrivals" | "line-arrivals" | "status" | "docks",
+  path: "arrivals" | "line-arrivals" | "status" | "docks" | "dock-ebikes",
   params: Record<string, string> = {}
 ): Promise<T> => {
   const query = new URLSearchParams(params).toString()
