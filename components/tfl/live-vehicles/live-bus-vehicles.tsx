@@ -1,9 +1,12 @@
 "use client"
 
+import { SourceNotice } from "@/components/tfl/source-notice"
 import { TflBusGeoMap } from "@/components/tfl/geography/tfl-bus-geo-map"
 import { LiveVehicleChrome } from "@/components/tfl/live-vehicles/live-vehicle-chrome"
 import { useLiveVehicleTracking } from "@/hooks/use-live-vehicle-tracking"
+import { BODS_DESCRIPTOR } from "tfl-ts/providers"
 import type { BusPositionSource } from "@/lib/tfl/bods-siri-vm"
+import type { SourceNoticeAudience } from "@/lib/tfl/source-issue"
 import type { LiveVehiclesSnapshot } from "@/lib/tfl/live-vehicles-payload"
 import type { TargetRequestsPerMinute } from "@/lib/tfl/vehicle-poll-rate"
 import { cn } from "@/lib/utils"
@@ -13,6 +16,11 @@ export type LiveBusVehiclesProps = {
   targetRequestsPerMinute?: TargetRequestsPerMinute
   busPositionSource?: BusPositionSource
   initial?: LiveVehiclesSnapshot
+  /**
+   * Who reads the note shown when bus GPS is off. Docs demos are for
+   * developers; pass `visitor` on public pages so no setup copy appears.
+   */
+  noticeAudience?: SourceNoticeAudience
   className?: string
 }
 
@@ -21,6 +29,7 @@ export const LiveBusVehicles = ({
   targetRequestsPerMinute = "max",
   busPositionSource = "auto",
   initial,
+  noticeAudience = "developer",
   className,
 }: LiveBusVehiclesProps) => {
   const tracking = useLiveVehicleTracking({
@@ -29,6 +38,28 @@ export const LiveBusVehicles = ({
     busPositionSource,
     initial,
   })
+
+  // Say why positions come from countdowns instead of GPS, unless the
+  // reader asked for countdowns. Wait for the first snapshot so the note
+  // does not flash before the server says whether GPS is configured.
+  const gpsOff =
+    busPositionSource !== "dead-reckoning" &&
+    !tracking.bodsConfigured &&
+    (initial !== undefined || tracking.fetchedAt !== null)
+  const notice = gpsOff ? (
+    <SourceNotice
+      issues={[
+        {
+          kind: "missing-credentials",
+          providerId: BODS_DESCRIPTOR.id,
+          name: "Bus GPS",
+          credentials: BODS_DESCRIPTOR.credentials,
+          affects: ["vehicle-positions"],
+        },
+      ]}
+      audience={noticeAudience}
+    />
+  ) : null
 
   if (busRouteIds.length === 0) {
     return (
@@ -89,6 +120,7 @@ export const LiveBusVehicles = ({
           </section>
         )
       })}
+      {notice}
     </div>
   )
 }
