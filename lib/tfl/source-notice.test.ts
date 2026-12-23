@@ -4,8 +4,9 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { SourceNotice } from "@/components/tfl/source-notice"
 import {
-  buildSourceNoticeLines,
   normalizeSourceIssue,
+  isPluralName,
+  buildSourceNoticeLines,
   safeHref,
 } from "@/lib/tfl/source-notice"
 
@@ -94,7 +95,7 @@ describe("SourceNotice developer copy", () => {
 
   it("unsupported-runtime: Node or relay, with the relay env hint", () => {
     const copy = text(render([SAMPLES["unsupported-runtime"]]))
-    assert.match(copy, /Train movements needs a Node server or a relay\./)
+    assert.match(copy, /Train movements need a Node server or a relay\./)
     assert.match(copy, /Set TFL_RELAY_URL on the server\./)
   })
 
@@ -110,12 +111,61 @@ describe("SourceNotice developer copy", () => {
   it("relay-unreachable and stale: behind by age, arrivals still from TfL", () => {
     assert.match(
       text(render([SAMPLES["relay-unreachable"]])),
-      /Train movements is behind by 4 min\. Arrivals still come from TfL\./
+      /Train movements are behind by 4 min\. Arrivals still come from TfL\./
     )
     assert.match(
       text(render([SAMPLES.stale])),
       /Bus GPS is behind by 3 min\. Arrivals still come from TfL\./
     )
+  })
+  it("uses plural verbs for plural names and singular verbs for singular names", () => {
+    const nrodMissing = {
+      type: "missing-credentials",
+      providerId: "nrod",
+      name: "Train movements",
+      credentials: BODS,
+    }
+    assert.match(text(render([nrodMissing])), /Train movements are off\./)
+    const noClock = buildSourceNoticeLines(
+      [SAMPLES["relay-unreachable"]],
+      "developer"
+    )
+    assert.equal(
+      `${noClock[0]!.headline} ${noClock[0]!.detail}`,
+      "Train movements are behind. Arrivals still come from TfL."
+    )
+    assert.match(
+      text(
+        render([
+          { type: "unavailable", providerId: "nrod", name: "Train movements" },
+        ])
+      ),
+      /Train movements aren't available right now\./
+    )
+    assert.match(
+      text(render([SAMPLES["missing-credentials"]])),
+      /Bus GPS is off\./
+    )
+    assert.match(text(render([SAMPLES.stale])), /Bus GPS is behind by 3 min\./)
+    assert.match(
+      text(render([{ ...SAMPLES["unsupported-runtime"], name: "Bus GPS" }])),
+      /Bus GPS needs a Node server or a relay\./
+    )
+    for (const name of [
+      "Bus GPS",
+      "Bus Open Data Service",
+      "Network Rail",
+      "BODS",
+    ]) {
+      assert.equal(isPluralName(name), false, name)
+    }
+    for (const name of [
+      "Train movements",
+      "Live bus positions",
+      "TfL arrivals",
+    ]) {
+      assert.equal(isPluralName(name), true, name)
+    }
   })
 })
 

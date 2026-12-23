@@ -197,6 +197,33 @@ const needsPhrase = (summary: string): string => {
   return rest === text ? text : rest
 }
 
+/**
+ * Plural subject names such as "Train movements" take "are" and "need".
+ * A last word ending in s counts as plural unless it is an acronym (GPS,
+ * BODS) or a singular word ending in s (status, bus, access).
+ */
+const PLURAL_WORDS = new Set([
+  "movements",
+  "positions",
+  "arrivals",
+  "services",
+  "updates",
+  "trains",
+  "buses",
+])
+const SINGULAR_S_WORDS = new Set(["status", "bus", "pass", "access", "news"])
+
+export const isPluralName = (name: string): boolean => {
+  const last = name.trim().split(/\s+/).pop() ?? ""
+  const lower = last.toLowerCase()
+  if (PLURAL_WORDS.has(lower)) return true
+  if (!/s$/.test(lower) || /(ss|us|is)$/.test(lower)) return false
+  if (SINGULAR_S_WORDS.has(lower)) return false
+  return last !== last.toUpperCase()
+}
+
+const be = (name: string): string => (isPluralName(name) ? "are" : "is")
+
 const endSentence = (text: string): string =>
   /[.!?]$/.test(text) ? text : `${text}.`
 
@@ -214,7 +241,7 @@ const visitorHeadline = (issues: readonly SourceIssue[]): string => {
 
 const developerLine = (
   issue: SourceIssue,
-  now: number
+  now?: number
 ): SourceNoticeLine | null => {
   const name = scrubSecrets(issue.name ?? issue.providerId) || "This source"
   const key = `${issue.providerId}:${issue.type}`
@@ -225,8 +252,8 @@ const developerLine = (
         key,
         type: issue.type,
         headline: summary
-          ? `${name} is off. Needs ${needsPhrase(summary)}.`
-          : `${name} is off.`,
+          ? `${name} ${be(name)} off. Needs ${needsPhrase(summary)}.`
+          : `${name} ${be(name)} off.`,
         hint: configHint(issue.providerId, issue.credentials),
         links: [
           ...link("Get a key", issue.credentials.signupUrl),
@@ -249,7 +276,7 @@ const developerLine = (
       return {
         key,
         type: issue.type,
-        headline: `${name} needs a Node server or a relay.`,
+        headline: `${name} ${isPluralName(name) ? "need" : "needs"} a Node server or a relay.`,
         hint: hint ? endSentence(hint) : "Set `TFL_RELAY_URL` on the server.",
         links: [],
       }
@@ -267,8 +294,8 @@ const developerLine = (
         type: issue.type,
         headline:
           age === undefined
-            ? `${name} is behind.`
-            : `${name} is behind by ${age}.`,
+            ? `${name} ${be(name)} behind.`
+            : `${name} ${be(name)} behind by ${age}.`,
         detail: "Arrivals still come from TfL.",
         links: [],
       }
@@ -277,7 +304,7 @@ const developerLine = (
       return {
         key,
         type: issue.type,
-        headline: `${name} is rate-limited.`,
+        headline: `${name} ${be(name)} rate-limited.`,
         detail: "Arrivals still come from TfL.",
         links: [],
       }
@@ -286,7 +313,7 @@ const developerLine = (
       return {
         key,
         type: issue.type,
-        headline: `${name} isn't available right now.`,
+        headline: `${name} ${isPluralName(name) ? "aren't" : "isn't"} available right now.`,
         detail: "Arrivals still come from TfL.",
         links: [],
       }
@@ -326,6 +353,6 @@ export const buildSourceNoticeLines = (
     ]
   }
   return normalized
-    .map((issue) => developerLine(issue, now ?? Number.NaN))
+    .map((issue) => developerLine(issue, now))
     .filter((line): line is SourceNoticeLine => line !== null)
 }
