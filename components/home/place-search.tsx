@@ -585,6 +585,11 @@ export const PlaceSearch = ({
   const [activeId, setActiveId] = useState<string | null>(null)
   // Counts keyboard moves, so the option they land on is scrolled into view (the pointer's are not).
   const [keyMoves, setKeyMoves] = useState(0)
+  // Set by each keyboard move and cleared by the one scroll it asks for, so a later hover never scrolls.
+  const keyboardScrollPending = useRef(false)
+  // Where the pointer was at the last keyboard move: until it moves away, rows sliding under it
+  // fire mouseenter without the person pointing at them, and must not take the selection.
+  const keyboardPointer = useRef<{ x: number; y: number } | null | undefined>(undefined)
   const [expanded, setExpanded] = useState<{ query: string; all: boolean }>({
     query: "",
     all: false,
@@ -604,13 +609,31 @@ export const PlaceSearch = ({
   const [located, setLocated] = useState<{ lat: number; lon: number } | undefined>()
   const inputRef = useRef<HTMLInputElement>(null)
   const keyboardRef = useRef(0)
+  // The pointer's last place on the page, so a keyboard move knows where it sits.
+  const pointerAt = useRef<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    const track = (event: Event) => {
+      const { clientX: x, clientY: y } = event as globalThis.MouseEvent
+      pointerAt.current = { x, y }
+    }
+    // Hovering does not always move the pointer, so a click or a hover also marks where it is.
+    window.addEventListener("pointermove", track, { passive: true, capture: true })
+    window.addEventListener("pointerdown", track, { passive: true, capture: true })
+    window.addEventListener("mouseover", track, { passive: true, capture: true })
+    return () => {
+      window.removeEventListener("pointermove", track, { capture: true })
+      window.removeEventListener("pointerdown", track, { capture: true })
+      window.removeEventListener("mouseover", track, { capture: true })
+    }
+  }, [])
   const listId = useId()
   const optionId = (id: string) => `${listId}-${id}`
 
   // Arrow, Home and End can land on an option outside the visible list; bring it in, so Enter
   // never picks something the person cannot see. The list hides its scrollbar.
   useEffect(() => {
-    if (keyMoves === 0 || !activeId) return
+    if (!keyboardScrollPending.current || !activeId) return
+    keyboardScrollPending.current = false
     document
       .getElementById(`${listId}-${activeId}`)
       ?.scrollIntoView({ block: "nearest" })
@@ -1166,8 +1189,28 @@ export const PlaceSearch = ({
     "aria-selected": index === active,
     "aria-label": option.label,
     onMouseDown: (event: MouseEvent) => event.preventDefault(),
-    onMouseEnter: () => setActiveId(option.id),
   })
+
+  // Hover lights the row under the pointer, unless the rows moved under a pointer that stayed put
+  // after a keyboard move: that mouseenter is the list's doing, and must not take the selection.
+  const hoverOption = (event: MouseEvent<HTMLElement>) => {
+    const row = (event.target as Element).closest<HTMLElement>("[data-search-id]")
+    if (!row || !resultsRef.current?.contains(row)) return
+    const from = keyboardPointer.current
+    if (from !== undefined) {
+      // A scroll under a still pointer can report it half a pixel away, so allow a pixel of slack.
+      if (
+        !from ||
+        (Math.abs(from.x - event.clientX) <= 1 && Math.abs(from.y - event.clientY) <= 1)
+      ) {
+        keyboardPointer.current = { x: event.clientX, y: event.clientY }
+        return
+      }
+      keyboardPointer.current = undefined
+    }
+    keyboardScrollPending.current = false
+    setActiveId(row.dataset.searchId ?? null)
+  }
 
   // An editor's search shows each result's state as the round + or tick; the homepage's has none.
   const marked = chosenIds !== undefined
@@ -1311,6 +1354,8 @@ export const PlaceSearch = ({
                   ) {
                     if (options.length === 0) return
                     event.preventDefault()
+                    keyboardScrollPending.current = true
+                    keyboardPointer.current = pointerAt.current
                     setActiveId(
                       options[
                         nextActiveIndex(active, event.key, options.length)
@@ -1447,6 +1492,7 @@ export const PlaceSearch = ({
                 role="listbox"
                 aria-label={mode ? MODE_COPY[mode].list : "Matching stations and bus stops"}
                 data-search-results={contained ? "contained" : undefined}
+                onMouseOver={hoverOption}
                 className={contained ? cn("min-h-0 overflow-y-auto overscroll-contain sm:max-h-(--results-height)", SCROLL_HIDDEN_BAR) : "shrink-0"}
                 style={contained && resultsHeight !== null ? { "--results-height": `${resultsHeight}px` } as CSSProperties : undefined}
               >

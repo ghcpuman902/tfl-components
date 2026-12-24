@@ -25,6 +25,8 @@ const openEditor = async (page: Page, part: string, add?: string) => {
 const noCrash = async (page: Page) => {
   await expect(page.getByRole("heading", { name: "Something went wrong" })).toHaveCount(0)
   await expect(page.locator(sheet).last()).toBeVisible()
+  // The probe stops the map before MapLibre starts, so no map canvas is ever made.
+  await expect(page.locator(".maplibregl-canvas")).toHaveCount(0)
 }
 
 for (const width of [1440, 390]) {

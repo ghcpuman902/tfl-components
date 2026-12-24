@@ -7,11 +7,13 @@ type Context = "webgl" | "webgl2"
 const fakeCanvas = (
   supported: readonly Context[],
   lost: Context[],
-  asked: string[] = []
+  asked: string[] = [],
+  askedAttributes: (WebGLContextAttributes | undefined)[] = []
 ) =>
   (() => ({
-    getContext: (type: string) => {
+    getContext: (type: string, attributes?: WebGLContextAttributes) => {
       asked.push(type)
+      askedAttributes.push(attributes)
       if (!supported.includes(type as Context)) return null
       return {
         getExtension: (name: string) =>
@@ -35,6 +37,13 @@ describe("webglAvailable", () => {
     assert.equal(webglAvailable(fakeCanvas(["webgl"], lost, asked)), true)
     assert.deepEqual(asked, ["webgl2", "webgl"])
     assert.deepEqual(lost, ["webgl"])
+  })
+
+  it("asks for the context attributes MapLibre needs, including a stencil buffer", () => {
+    const askedAttributes: (WebGLContextAttributes | undefined)[] = []
+    webglAvailable(fakeCanvas(["webgl2"], [], [], askedAttributes))
+    assert.equal(askedAttributes[0]?.stencil, true)
+    assert.equal(askedAttributes[0]?.powerPreference, "high-performance")
   })
 
   it("is false when neither context can be made", () => {

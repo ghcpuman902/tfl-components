@@ -3408,7 +3408,7 @@ export const ExplorerPointMap = ({
         {mapUnavailable ? (
           <>
             <MapPinOff className="size-4 shrink-0" aria-hidden />
-            Map unavailable without WebGL. You can still use the controls below.
+            Map unavailable without WebGL.
           </>
         ) : null}
       </p>
