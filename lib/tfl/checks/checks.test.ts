@@ -53,6 +53,17 @@ describe("ported checks fail with the fix in the message", () => {
     })
   }
 
+  it("lets an unexpected exception through instead of reporting a failed assertion", () => {
+    const broken: Check<object> = {
+      name: "throws",
+      fix: "fix the implementation so the check can read its result.",
+      run: () => {
+        throw new TypeError("Cannot read properties of undefined")
+      },
+    }
+    assert.throws(() => runCheck(broken, {}), TypeError)
+  })
+
   it("every fix is a full instruction, not a restatement of the failure", () => {
     for (const [, checks] of groups) {
       for (const check of checks) {

@@ -13,11 +13,20 @@ export type Check<Impl> = {
   readonly run: (impl: Impl) => void
 }
 
-/** Run a check; any failure is rethrown with the fix in its message. */
+const isAssertionError = (error: unknown): error is Error =>
+  error instanceof AssertionError ||
+  (error instanceof Error && error.name === "AssertionError")
+
+/**
+ * Run a check; a failed assertion is rethrown with the fix in its message.
+ * Any other exception, such as a TypeError from a broken implementation, is
+ * rethrown unchanged so it is not mistaken for the check's own assertion.
+ */
 export const runCheck = <Impl>(check: Check<Impl>, impl: Impl): void => {
   try {
     check.run(impl)
   } catch (error) {
+    if (!isAssertionError(error)) throw error
     const cause = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error)
     throw new AssertionError({
       message: `${check.name} (${cause}). Fix: ${check.fix}`,
@@ -26,20 +35,28 @@ export const runCheck = <Impl>(check: Check<Impl>, impl: Impl): void => {
 }
 
 /**
- * A stand-in for a module whose every export is wrong: functions return
- * nothing, strings are empty and numbers are -1. Any check that still passes
- * against it cannot fail, so it proves nothing.
+ * A stand-in for a module whose every export is wrong but still the right
+ * shape: functions return what the real function returns, emptied (arrays
+ * become [], maps empty maps, objects {}, strings "" and numbers -1), so a
+ * check fails on its assertion rather than throwing a TypeError.
  */
-export const breakExports = <Impl extends object>(impl: Impl): Impl =>
-  Object.fromEntries(
+export const breakExports = <Impl extends object>(impl: Impl): Impl => {
+  const wrong = (value: unknown): unknown => {
+    if (Array.isArray(value)) return []
+    if (value instanceof Map) return new Map()
+    if (value instanceof Set) return new Set()
+    if (typeof value === "string") return ""
+    if (typeof value === "number") return -1
+    if (typeof value === "boolean") return !value
+    if (value !== null && typeof value === "object") return {}
+    return value
+  }
+  return Object.fromEntries(
     Object.entries(impl).map(([key, value]) => [
       key,
       typeof value === "function"
-        ? () => undefined
-        : typeof value === "string"
-          ? ""
-          : typeof value === "number"
-            ? -1
-            : value,
+        ? (...args: unknown[]) => wrong((value as (...a: unknown[]) => unknown)(...args))
+        : wrong(value),
     ])
   ) as Impl
+}

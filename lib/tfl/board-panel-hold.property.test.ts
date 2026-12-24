@@ -103,11 +103,15 @@ it("ignores positive infinity", () => {
   }), options)
 })
 
-// A stored fraction that rounds to zero is dropped, so parsing the result again changes nothing.
-it("parses positive fractions below 0.5 into positive integers", () => {
+// A stored fraction that rounds to zero is dropped, not clamped up to 1.
+it("drops positive fractions below 0.5", () => {
   fc.assert(fc.property(fc.integer({ min: 1, max: 4 }), (tenths) => {
-    const parsed = parseBoardPanelHeights({ key: tenths / 10 })
-    assert.deepEqual(parseBoardPanelHeights(parsed), parsed)
-    for (const value of Object.values(parsed)) assert.ok(Number.isInteger(value) && value > 0)
+    assert.deepEqual(parseBoardPanelHeights({ key: tenths / 10 }), {})
   }), options)
+  assert.deepEqual(parseBoardPanelHeights({ key: 0.4999 }), {})
+})
+
+// 0.5 is the first stored height that rounds up to a positive integer.
+it("rounds a stored 0.5 up to 1", () => {
+  assert.deepEqual(parseBoardPanelHeights({ key: 0.5 }), { key: 1 })
 })

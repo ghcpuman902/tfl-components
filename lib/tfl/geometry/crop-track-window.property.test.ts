@@ -53,3 +53,24 @@ it("bounds contain every input point", () => {
     for (const point of coordinates) assert.ok(pointInBounds(point, result))
   }), options)
 })
+
+const croppedLines = (coordinates: [number, number][]) =>
+  cropBundleToBounds(bundle(coordinates), bounds).lines.features.map(
+    (feature) => feature.geometry.coordinates
+  )
+
+// Vertices far outside the window go; only the outside neighbour of an inside vertex stays.
+it("removes vertices far outside the window", () => {
+  assert.deepEqual(
+    croppedLines([[-20, 0], [-19, 0], [-18, 0], [0, 0], [1, 0], [18, 0], [19, 0], [20, 0]]),
+    [[[-18, 0], [0, 0], [1, 0], [18, 0]]]
+  )
+})
+
+// A line that leaves the window and comes back is split into separate runs.
+it("splits disjoint runs inside the window", () => {
+  assert.deepEqual(
+    croppedLines([[-20, 0], [0, 0], [20, 0], [20, 20], [-20, 20], [-20, 1], [0, 1], [20, 1]]),
+    [[[-20, 0], [0, 0], [20, 0]], [[-20, 1], [0, 1], [20, 1]]]
+  )
+})

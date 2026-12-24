@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react"
 import { withSharedTrackIdentity, type RealtimePrediction } from "tfl-ts"
 import {
   arrivalsBelongToStops,
+  dualPathArrivalsUpdate,
   selectArrivalsDataPath,
   shouldPausePollingForVisibility,
+  type DualPathArrivalsEvent,
   type DualPathSource,
 } from "@/lib/tfl/dual-path-arrivals"
 import { mergeArrivalsByTime } from "@/lib/tfl/board-bus-stops"
@@ -157,6 +159,17 @@ export const useDualPathArrivals = ({
   const [fetchedAt, setFetchedAt] = useState<number | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [rateLimited, setRateLimited] = useState(false)
+  // Applies only the fields the event writes, so a callback never writes
+  // back a stale copy of the fields it leaves alone.
+  const applyEvent = (event: DualPathArrivalsEvent<RealtimePrediction>) => {
+    const update = dualPathArrivalsUpdate(event)
+    if (update.data !== undefined) setData(update.data)
+    if (update.loadedData !== undefined) setLoadedData(update.loadedData)
+    if (update.pollError !== undefined) setPollError(update.pollError)
+    if (update.loading !== undefined) setLoading(update.loading)
+    if (update.fetchedAt !== undefined) setFetchedAt(update.fetchedAt)
+    if (update.rateLimited !== undefined) setRateLimited(update.rateLimited)
+  }
   // Heading can update from the URL before the poller restarts. Drop the
   // previous stop's rows in the same render so we never paint them as the
   // new station (site-cache SWR can take ~15s to catch up).
@@ -164,18 +177,17 @@ export const useDualPathArrivals = ({
   const [appliedStopIdentity, setAppliedStopIdentity] = useState(stopIdentity)
   if (appliedStopIdentity !== stopIdentity) {
     setAppliedStopIdentity(stopIdentity)
-    setData([])
-    setLoadedData([])
-    setPollError(null)
-    setFetchedAt(null)
-    setRateLimited(false)
-    setLoading(Boolean(trimmedStop) && !isInvalid)
+    applyEvent({
+      type: "stop-changed",
+      hasStop: Boolean(trimmedStop),
+      invalid: isInvalid,
+    })
   }
 
   const refresh = useCallback(() => {
-    setLoading(true)
+    applyEvent({ type: "refresh" })
     setRefreshNonce((n) => n + 1)
-  }, [setLoading])
+  }, [])
 
   const pathKey = usingOverride
     ? `${source}:override:${pollStopKey}:${sharedTrackKey}:${familyKey}`
@@ -212,21 +224,20 @@ export const useDualPathArrivals = ({
       noteBoardAnswer()
       // TfL's "Baker Street Or Great Portland Street" reads "or" on every row.
       const arrivals = withTidyTowards(raw)
-      setPollError(null)
-      setRateLimited(false)
-      setData(arrivals)
-      setLoadedData(arrivals)
-      setFetchedAt(Date.now())
-      setLoading(false)
+      applyEvent({
+        type: "success",
+        arrivals,
+        fetchedAt: Date.now(),
+      })
     }
 
     const applyRateLimit = () => {
       if (cancelled) return
       noteBoardAnswer()
-      setRateLimited(true)
-      setPollError(BOARD_RATE_LIMIT_INLINE)
-      setData([])
-      setLoading(false)
+      applyEvent({
+        type: "rate-limited",
+        message: BOARD_RATE_LIMIT_INLINE,
+      })
     }
 
     const tagStopArrivals = async (
@@ -249,10 +260,7 @@ export const useDualPathArrivals = ({
 
     const applyFailure = (message: string) => {
       if (cancelled) return
-      setRateLimited(false)
-      setPollError(message)
-      setData([])
-      setLoading(false)
+      applyEvent({ type: "failure", message })
     }
 
     const scheduleSitePoll = (delayMs = pollMs) => {

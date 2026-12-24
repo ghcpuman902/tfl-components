@@ -7,17 +7,19 @@ import {
   type ArrivalsHold,
   type ArrivalsHeldTile,
 } from "@/lib/tfl/arrivals-empty"
+import {
+  nextDualPathArrivalsState,
+  type DualPathArrivalsEvent,
+  type DualPathArrivalsFetchState,
+} from "@/lib/tfl/dual-path-arrivals"
 
 const states = ["idle", "first-fetch", "failed", "loaded"] as const
 const events = ["choose-stop", "clear-stop", "success-rows", "success-empty", "fail", "refresh"] as const
 type State = (typeof states)[number]
 type Event = (typeof events)[number]
-type Model = {
+type Model = DualPathArrivalsFetchState<number> & {
   stop: boolean
-  loading: boolean
-  failed: boolean
-  data: number
-  loadedData: number
+  /** A fetch has succeeded for this stop, so fetchedAt is set. */
   loaded: boolean
 }
 type Expected = {
@@ -27,35 +29,64 @@ type Expected = {
   bounds: { loaded: number; unloaded: number } | null
 }
 
-const initial: Record<State, Model> = {
-  idle: { stop: false, loading: false, failed: false, data: 0, loadedData: 0, loaded: false },
-  "first-fetch": { stop: true, loading: true, failed: false, data: 0, loadedData: 0, loaded: false },
-  failed: { stop: true, loading: false, failed: true, data: 0, loadedData: 0, loaded: false },
-  loaded: { stop: true, loading: false, failed: false, data: 3, loadedData: 3, loaded: true },
+const rows = (count: number) => Array.from({ length: count }, (_, index) => index)
+const model = (
+  stop: boolean,
+  state: Partial<DualPathArrivalsFetchState<number>>
+): Model => {
+  const fetch = {
+    data: [],
+    loadedData: [],
+    pollError: null,
+    loading: true,
+    fetchedAt: null,
+    rateLimited: false,
+    ...state,
+  }
+  return { ...fetch, stop, loaded: fetch.fetchedAt !== null }
 }
 
-// Mirrors the reset, refresh and fetch setters in hooks/use-dual-path-arrivals.ts.
-// A cleared stop has no active poll; cancelled results cannot update it.
+const initial: Record<State, Model> = {
+  idle: model(false, { loading: false }),
+  "first-fetch": model(true, {}),
+  failed: model(true, { loading: false, pollError: "Failed to load arrivals." }),
+  loaded: model(true, { loading: false, data: rows(3), loadedData: rows(3), fetchedAt: 1 }),
+}
+
+const eventFor = (state: Model, event: Event): DualPathArrivalsEvent<number> | null => {
+  if (event === "choose-stop") return { type: "stop-changed", hasStop: true, invalid: false }
+  if (event === "clear-stop") return { type: "stop-changed", hasStop: false, invalid: false }
+  if (event === "refresh") return { type: "refresh" }
+  // A cleared stop has no active poll; cancelled results cannot update it.
+  if (!state.stop) return null
+  if (event === "fail") return { type: "failure", message: "Failed to load arrivals." }
+  return {
+    type: "success",
+    arrivals: rows(event === "success-rows" ? 3 : 0),
+    fetchedAt: 2,
+  }
+}
+
+// Runs the same transitions as hooks/use-dual-path-arrivals.ts.
 const step = (state: Model, event: Event): Model => {
-  if (event === "choose-stop") return { ...initial["first-fetch"] }
-  if (event === "clear-stop") return { ...initial.idle }
-  if (event === "refresh") return { ...state, loading: true }
-  if (!state.stop) return state
-  if (event === "fail") return { ...state, loading: false, failed: true, data: 0 }
-  const rows = event === "success-rows" ? 3 : 0
-  return { ...state, loading: false, failed: false, data: rows, loadedData: rows, loaded: true }
+  const fetchEvent = eventFor(state, event)
+  if (!fetchEvent) return state
+  const next = nextDualPathArrivalsState(state, fetchEvent)
+  const stop =
+    event === "choose-stop" ? true : event === "clear-stop" ? false : state.stop
+  return { ...next, stop, loaded: next.fetchedAt !== null }
 }
 
 // The hook masks its internal loading flag when there is no stop.
 const flags = (state: Model) => ({
   loading: state.stop && state.loading,
-  failed: state.stop && state.failed,
-  rowCount: state.stop ? state.loadedData : 0,
+  failed: state.stop && state.pollError !== null,
+  rowCount: state.stop ? state.loadedData.length : 0,
   loaded: state.stop && state.loaded,
 })
 const kind = (state: Model): State => {
   if (!state.stop) return "idle"
-  if (state.failed) return "failed"
+  if (state.pollError !== null) return "failed"
   return state.loaded ? "loaded" : "first-fetch"
 }
 
@@ -98,25 +129,31 @@ describe("held rail board state table", () => {
         assert.equal(hold, expected.hold, `${label}: hold`)
         if (hold !== null) {
           assert.deepEqual(arrivalsHeldTiles(hold, 3), expected.tiles, `${label}: tiles`)
-          assert.deepEqual({
-            loaded: resolveHeldBounds(emptyGroup, { loaded: true, pageSize: 3 }).length,
-            unloaded: resolveHeldBounds(emptyGroup, { loaded: false, pageSize: 3 }).length,
-          }, expected.bounds, `${label}: bounds`)
+          const heldBounds = resolveHeldBounds(emptyGroup, {
+            loaded: flags(next).loaded,
+            pageSize: 3,
+          }).length
+          assert.ok(expected.bounds, `${label}: bounds expected`)
+          assert.equal(
+            heldBounds,
+            flags(next).loaded ? expected.bounds?.loaded : expected.bounds?.unloaded,
+            `${label}: bounds`
+          )
         }
         if (kind(next) === "failed") assert.equal(hold, "failed", `${label}: failed holds`)
         if (kind(next) === "first-fetch") {
           assert.equal(hold, "loading", `${label}: first fetch holds`)
           assert.equal(next.loaded, false, `${label}: nothing loaded`)
-          assert.equal(next.loadedData, 0, `${label}: no rows`)
+          assert.equal(next.loadedData.length, 0, `${label}: no rows`)
         }
         if (kind(next) === "loaded") assert.notEqual(hold, "loading", `${label}: loaded never holds loading`)
         if (event === "choose-stop" || event === "clear-stop") {
-          assert.equal(next.data, 0, `${label}: current rows reset`)
-          assert.equal(next.loadedData, 0, `${label}: old rows reset`)
+          assert.equal(next.data.length, 0, `${label}: current rows reset`)
+          assert.equal(next.loadedData.length, 0, `${label}: old rows reset`)
           assert.equal(next.loaded, false, `${label}: loaded reset`)
         }
         if (state === "loaded" && event === "fail") {
-          assert.equal(next.loadedData, initial.loaded.loadedData, `${label}: footprint retained`)
+          assert.deepEqual(next.loadedData, initial.loaded.loadedData, `${label}: footprint retained`)
         }
       })
     }
@@ -128,12 +165,12 @@ describe("held rail board state table", () => {
       const retry = step(success, "refresh")
       assert.equal(resolveArrivalsHold(flags(retry)), null, `loaded ${rows} rows / refresh`)
       const failure = step(success, "fail")
-      assert.equal(failure.data, 0)
-      assert.equal(failure.loadedData, rows)
+      assert.equal(failure.data.length, 0)
+      assert.equal(failure.loadedData.length, rows)
       assert.equal(failure.loaded, true)
       const failedRetry = step(failure, "refresh")
       assert.equal(resolveArrivalsHold(flags(failedRetry)), "failed", `failed ${rows} rows / refresh`)
-      assert.equal(failedRetry.loadedData, rows)
+      assert.equal(failedRetry.loadedData.length, rows)
     }
     const failedRetry = step(initial.failed, "refresh")
     assert.equal(resolveArrivalsHold(flags(failedRetry)), "failed", "failed without loaded data / refresh")
