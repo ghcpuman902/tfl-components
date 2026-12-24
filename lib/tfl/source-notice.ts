@@ -3,6 +3,7 @@ import type {
   CredentialSpec,
   SourceIssue,
   SourceNoticeAudience,
+  TravelMode,
 } from "@/lib/tfl/source-issue"
 
 export type SourceNoticeLink = {
@@ -31,12 +32,42 @@ const KNOWN_TYPES = new Set<string>([
   "unavailable",
 ])
 
-/** Default env var per provider, used when a credential spec has no envVars. */
-const DEFAULT_ENV_VARS: Record<string, string> = {
-  bods: "BODS_API_KEY",
-  "tfl-unified": "TFL_APP_KEY",
-  nrod: "NROD_USERNAME",
+const TRAVEL_MODES = new Set<string>([
+  "tube",
+  "elizabeth-line",
+  "overground",
+  "dlr",
+  "tram",
+  "bus",
+  "river-bus",
+  "cable-car",
+  "national-rail",
+])
+
+/** Default env vars per provider, used when a credential spec has no envVars. */
+const DEFAULT_ENV_VARS: Record<string, readonly string[]> = {
+  bods: ["BODS_API_KEY"],
+  "tfl-unified": ["TFL_APP_KEY"],
+  nrod: ["NROD_USERNAME", "NROD_PASSWORD"],
 }
+
+/**
+ * Provider classes exported by tfl-ts, with the constructor option for each
+ * credential config key. tfl-ts takes `providers: DataProvider[]`.
+ */
+const PROVIDER_CLASSES: Record<
+  string,
+  { className: string; options: Record<string, string> }
+> = {
+  bods: { className: "BodsProvider", options: { apiKey: "apiKey" } },
+}
+
+const ENV_VAR_RE = /^[A-Z][A-Z0-9_]{0,63}$/
+const CONFIG_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
+const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{0,31}$/
+
+const isTravelMode = (value: string | undefined): value is TravelMode =>
+  value !== undefined && TRAVEL_MODES.has(value)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null
@@ -47,45 +78,105 @@ const str = (value: unknown): string | undefined =>
 const num = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined
 
+/** A finite, non-negative duration, or undefined when it is unknown. */
+const duration = (value: unknown): number | undefined => {
+  const parsed = num(value)
+  return parsed !== undefined && parsed >= 0 ? parsed : undefined
+}
+
 const strings = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : []
 
-/**
- * Only http(s) and site-relative links are rendered. Anything else
- * (`javascript:`, `data:`, protocol-relative) is dropped.
- */
-export const safeHref = (
-  value: unknown
-): { href: string; external: boolean } | null => {
-  const raw = str(value)?.trim()
-  if (!raw) return null
-  if (raw.startsWith("/") && !raw.startsWith("//")) {
-    return { href: raw, external: false }
-  }
-  try {
-    const url = new URL(raw)
-    if (url.protocol === "https:" || url.protocol === "http:") {
-      return { href: url.href, external: true }
-    }
-  } catch {
-    return null
-  }
-  return null
-}
+const SECRET_QUERY_KEYS = new Set([
+  "app_key",
+  "api_key",
+  "apikey",
+  "key",
+  "token",
+  "secret",
+  "password",
+  "auth",
+  "sig",
+  "access_token",
+  "client_secret",
+])
 
-const SECRET_PATTERNS: readonly RegExp[] = [
+const RELATIVE_BASE = "https://tfl-notice.invalid"
+
+const credentialPatterns = (): RegExp[] => [
   /\b[0-9a-f]{16,}\b/gi,
   /\b[A-Za-z0-9_-]{28,}\b/g,
-  /\b(?:api[_-]?key|app[_-]?key|token|secret|password)\s*[=:]\s*\S+/gi,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
+  /\b(?:bearer|basic)\s+\S+/gi,
+  /\b(?:api[_-]?key|app[_-]?key|access[_-]?token|client[_-]?secret|key|token|secret|password|passwd|pwd|auth|sig)\s*[=:]\s*\S+/gi,
 ]
+
+/** True when text holds anything that looks like a key, token or login. */
+export const hasCredential = (value: string): boolean =>
+  credentialPatterns().some((pattern) => pattern.test(value))
 
 /** Drops text that looks like a key or token, in case one leaks into a field. */
 export const scrubSecrets = (value: string): string => {
   let next = value
-  for (const pattern of SECRET_PATTERNS) next = next.replace(pattern, "")
+  for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
   return next.replace(/\s{2,}/g, " ").trim()
+}
+
+const hasSecretQuery = (url: URL): boolean => {
+  for (const [key, value] of url.searchParams) {
+    if (SECRET_QUERY_KEYS.has(key.toLowerCase())) return true
+    if (hasCredential(`${key}=${value}`)) return true
+  }
+  return url.search !== "" && hasCredential(decodeURIComponentSafe(url.search))
+}
+
+const decodeURIComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Only http(s) and site-relative links without credentials are rendered.
+ * Anything else (`javascript:`, `data:`, protocol-relative, backslashes,
+ * control characters, URL logins, secret query parameters) is dropped.
+ */
+export const safeHref = (
+  value: unknown
+): { href: string; external: boolean } | null => {
+  const input = str(value)
+  if (input === undefined) return null
+  if (/[\\\u0000-\u001f\u007f]/.test(input)) return null
+  if (hasCredential(decodeURIComponentSafe(input))) return null
+  const raw = input.trim()
+  if (!raw || raw.startsWith("//")) return null
+  if (raw.startsWith("/")) {
+    try {
+      const resolved = new URL(raw, RELATIVE_BASE)
+      if (resolved.origin !== RELATIVE_BASE || hasSecretQuery(resolved)) {
+        return null
+      }
+      return {
+        href: `${resolved.pathname}${resolved.search}${resolved.hash}`,
+        external: false,
+      }
+    } catch {
+      return null
+    }
+  }
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null
+    if (url.username !== "" || url.password !== "") return null
+    if (hasSecretQuery(url)) return null
+    return { href: url.href, external: true }
+  } catch {
+    return null
+  }
 }
 
 const readCredentials = (value: unknown): CredentialSpec | null => {
@@ -139,18 +230,29 @@ export const normalizeSourceIssue = (input: unknown): SourceIssue | null => {
         relayHint: str(input.relayHint),
       }
     case "relay-unreachable":
-      return { type, providerId, name, since: num(input.since) ?? Number.NaN }
-    case "stale":
-      return { type, providerId, name, ageMs: num(input.ageMs) ?? 0 }
-    case "rate-limited":
-      return { type, providerId, name, retryAfterMs: num(input.retryAfterMs) }
-    case "no-coverage":
       return {
         type,
         providerId,
         name,
-        mode: (str(input.mode) ?? "bus") as never,
+        since: duration(input.since) ?? Number.NaN,
       }
+    case "stale":
+      return { type, providerId, name, ageMs: duration(input.ageMs) }
+    case "rate-limited":
+      return { type, providerId, name, retryAfterMs: num(input.retryAfterMs) }
+    case "no-coverage": {
+      const mode = str(input.mode)
+      return {
+        type,
+        providerId,
+        name,
+        mode: isTravelMode(mode)
+          ? mode
+          : mode === undefined
+            ? "bus"
+            : "national-rail",
+      }
+    }
     default:
       return { type: "unavailable", providerId, name }
   }
@@ -172,22 +274,51 @@ const link = (label: string, url: unknown): SourceNoticeLink[] => {
   return safe ? [{ label, ...safe }] : []
 }
 
+const joinNames = (names: readonly string[]): string =>
+  names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+
+const codeList = (names: readonly string[]): string =>
+  joinNames(names.map((name) => `\`${name}\``))
+
 const configHint = (
   providerId: string,
   credentials: CredentialSpec
 ): string => {
+  const account = credentials.kind === "username-password"
+  const givenEnv = (credentials.envVars ?? []).filter((name) =>
+    ENV_VAR_RE.test(name)
+  )
   const env =
-    credentials.envVars?.find(Boolean) ??
-    DEFAULT_ENV_VARS[providerId] ??
-    undefined
-  const configKey = credentials.configKeys.find(Boolean)
-  const config = configKey
-    ? `pass \`providers: { ${providerId}: { ${configKey} } }\` to tfl-ts`
-    : undefined
-  if (env && config) return `Set \`${env}\`, or ${config}.`
-  if (env) return `Set \`${env}\`, or pass the key in the provider config.`
+    givenEnv.length > 0
+      ? givenEnv
+      : (DEFAULT_ENV_VARS[providerId] ?? []).filter((name) =>
+          ENV_VAR_RE.test(name)
+        )
+  const configKeys = credentials.configKeys.filter((key) =>
+    CONFIG_KEY_RE.test(key)
+  )
+  const providerClass = PROVIDER_CLASSES[providerId]
+  const config =
+    configKeys.length === 0
+      ? undefined
+      : providerClass
+        ? `pass \`providers: [new ${providerClass.className}({ ${configKeys
+            .map((key) =>
+              providerClass.options[key] && providerClass.options[key] !== key
+                ? `${providerClass.options[key]}: ${key}`
+                : key
+            )
+            .join(", ")} })]\` to tfl-ts`
+        : `pass the ${account ? "login" : "key"} in the \`providers\` array (${codeList(configKeys)}) to tfl-ts`
+  const thing = account ? "login" : "key"
+  if (env.length > 0 && config) return `Set ${codeList(env)}, or ${config}.`
+  if (env.length > 0) {
+    return `Set ${codeList(env)}, or pass the ${thing} in the provider config.`
+  }
   if (config) return `${config[0]!.toUpperCase()}${config.slice(1)}.`
-  return "Add the key to the server config."
+  return `Add the ${thing} to the server config.`
 }
 
 /** "Register for a free BODS API key." reads as "a free BODS API key". */
@@ -227,13 +358,28 @@ const be = (name: string): string => (isPluralName(name) ? "are" : "is")
 const endSentence = (text: string): string =>
   /[.!?]$/.test(text) ? text : `${text}.`
 
+/** Display name with secrets removed; falls back when nothing safe is left. */
+const displayName = (issue: SourceIssue): string => {
+  const raw = issue.name ?? issue.providerId
+  const clean = scrubSecrets(raw)
+  if (clean && clean === raw.trim()) return clean
+  if (clean && !hasCredential(raw)) return clean
+  return "This source"
+}
+
 const visitorHeadline = (issues: readonly SourceIssue[]): string => {
-  const positions = issues.some(
-    (issue) =>
-      issue.providerId === "bods" ||
-      (issue.type === "missing-credentials" &&
-        issue.affects?.includes("vehicle-positions"))
+  const nonBusCoverage = issues.some(
+    (issue) => issue.type === "no-coverage" && issue.mode !== "bus"
   )
+  const positions =
+    !nonBusCoverage &&
+    issues.some(
+      (issue) =>
+        issue.providerId === "bods" ||
+        (issue.type === "no-coverage" && issue.mode === "bus") ||
+        (issue.type === "missing-credentials" &&
+          issue.affects?.includes("vehicle-positions"))
+    )
   return positions
     ? "Live bus positions aren't available right now."
     : "Some live data isn't available right now."
@@ -243,52 +389,72 @@ const developerLine = (
   issue: SourceIssue,
   now?: number
 ): SourceNoticeLine | null => {
-  const name = scrubSecrets(issue.name ?? issue.providerId) || "This source"
-  const key = `${issue.providerId}:${issue.type}`
+  const name = displayName(issue)
+  const providerId = PROVIDER_ID_RE.test(issue.providerId)
+    ? issue.providerId
+    : ""
+  const key = `${providerId || "source"}:${issue.type}`
   switch (issue.type) {
     case "missing-credentials": {
       const summary = scrubSecrets(issue.credentials.summary)
+      const account = issue.credentials.kind === "username-password"
+      const needs = isPluralName(name) ? "They need" : "Needs"
       return {
         key,
         type: issue.type,
         headline: summary
-          ? `${name} ${be(name)} off. Needs ${needsPhrase(summary)}.`
+          ? `${name} ${be(name)} off. ${needs} ${needsPhrase(summary)}.`
           : `${name} ${be(name)} off.`,
-        hint: configHint(issue.providerId, issue.credentials),
+        hint: configHint(providerId, issue.credentials),
         links: [
-          ...link("Get a key", issue.credentials.signupUrl),
+          ...link(
+            account ? "Get an account" : "Get a key",
+            issue.credentials.signupUrl
+          ),
           ...link("Docs", issue.credentials.docsUrl),
         ],
       }
     }
-    case "invalid-credentials":
+    case "invalid-credentials": {
+      const account = issue.credentials.kind === "username-password"
       return {
         key,
         type: issue.type,
-        headline: `${name} rejected the key.`,
+        headline: `${name} rejected the ${account ? "login" : "key"}.`,
         links: link(
           "Check it",
           issue.credentials.docsUrl || issue.credentials.signupUrl
         ),
       }
+    }
     case "unsupported-runtime": {
-      const hint = issue.relayHint ? scrubSecrets(issue.relayHint) : ""
+      const relay = issue.needs === "relay"
+      const given = issue.relayHint?.trim() ?? ""
+      const hint =
+        given && !hasCredential(given)
+          ? scrubSecrets(given)
+          : relay
+            ? ""
+            : "Run it on a Node server."
       return {
         key,
         type: issue.type,
-        headline: `${name} ${isPluralName(name) ? "need" : "needs"} a Node server or a relay.`,
-        hint: hint ? endSentence(hint) : "Set `TFL_RELAY_URL` on the server.",
+        headline: relay
+          ? `${name} ${isPluralName(name) ? "need" : "needs"} a relay.`
+          : `${name} ${isPluralName(name) ? "need" : "needs"} a Node server.`,
+        hint: hint ? endSentence(hint) : undefined,
         links: [],
       }
     }
     case "relay-unreachable":
     case "stale": {
-      const age =
+      const ms =
         issue.type === "stale"
-          ? formatAge(issue.ageMs)
-          : now === undefined
+          ? issue.ageMs
+          : now === undefined || !Number.isFinite(issue.since)
             ? undefined
-            : formatAge(now - issue.since)
+            : duration(now - issue.since)
+      const age = ms === undefined ? undefined : formatAge(ms)
       return {
         key,
         type: issue.type,

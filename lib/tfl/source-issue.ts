@@ -28,12 +28,13 @@ export type TravelMode =
   | "bus"
   | "river-bus"
   | "cable-car"
+  | "national-rail"
 
 export interface CredentialSpec {
   kind: "api-key" | "username-password" | "url"
   /** Env var names the library reads by default. */
   envVars?: readonly string[]
-  /** Config keys for explicit passing, e.g. providers.bods.apiKey. */
+  /** Config keys for explicit passing, e.g. apiKey for new BodsProvider({ apiKey }). */
   configKeys: readonly string[]
   free: boolean
   signupUrl: string
@@ -71,7 +72,13 @@ export type SourceIssue =
       /** Epoch milliseconds when the relay stopped answering. */
       since: number
     }
-  | { type: "stale"; providerId: ProviderId; name: string; ageMs: number }
+  | {
+      type: "stale"
+      providerId: ProviderId
+      name: string
+      /** Milliseconds since the last update, when known. */
+      ageMs?: number
+    }
   | {
       type: "rate-limited"
       providerId: ProviderId

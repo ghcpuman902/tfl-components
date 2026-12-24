@@ -89,6 +89,16 @@ const SAMPLES: { label: string; issues: unknown[] }[] = [
     ],
   },
   {
+    label: "stale, age unknown",
+    issues: [
+      {
+        type: "stale",
+        providerId: "nrod",
+        name: "Train movements",
+      },
+    ],
+  },
+  {
     label: "missing-credentials + stale (Network Rail)",
     issues: [
       {

@@ -76,7 +76,7 @@ describe("SourceNotice developer copy", () => {
     assert.match(copy, /Get a key/)
     assert.match(
       copy,
-      /Set BODS_API_KEY ?, or pass providers: \{ bods: \{ apiKey \} \} to tfl-ts\./
+      /Set BODS_API_KEY ?, or pass providers: \[new BodsProvider\(\{ apiKey \}\)\] to tfl-ts\./
     )
     assert.match(
       html,
@@ -93,10 +93,28 @@ describe("SourceNotice developer copy", () => {
     )
   })
 
-  it("unsupported-runtime: Node or relay, with the relay env hint", () => {
+  it("unsupported-runtime: a relay need names the relay, with no invented env var", () => {
     const copy = text(render([SAMPLES["unsupported-runtime"]]))
-    assert.match(copy, /Train movements need a Node server or a relay\./)
-    assert.match(copy, /Set TFL_RELAY_URL on the server\./)
+    assert.match(copy, /Train movements need a relay\./)
+    assert.doesNotMatch(copy, /TFL_RELAY_URL/)
+  })
+
+  it("unsupported-runtime: a Node need says to run on a Node server", () => {
+    const copy = text(
+      render([
+        {
+          ...SAMPLES["unsupported-runtime"],
+          providerId: "bods",
+          name: "Bus GPS",
+          needs: "node",
+        },
+      ])
+    )
+    assert.match(
+      copy,
+      /Bus GPS needs a Node server\. Run it on a Node server\./
+    )
+    assert.doesNotMatch(copy, /TFL_RELAY_URL|relay/)
   })
 
   it("unsupported-runtime: uses relayHint when given", () => {
@@ -149,7 +167,7 @@ describe("SourceNotice developer copy", () => {
     assert.match(text(render([SAMPLES.stale])), /Bus GPS is behind by 3 min\./)
     assert.match(
       text(render([{ ...SAMPLES["unsupported-runtime"], name: "Bus GPS" }])),
-      /Bus GPS needs a Node server or a relay\./
+      /Bus GPS needs a relay\./
     )
     for (const name of [
       "Bus GPS",
@@ -206,14 +224,16 @@ describe("SourceNotice behaviour", () => {
     )
   })
 
-  it("renders nothing for empty, missing, or unknown issues", () => {
-    assert.equal(render([]), "")
+  it("keeps an empty status region, with no border, for empty, missing, or unknown issues", () => {
+    const empty =
+      '<div role="status" data-slot="source-notice-empty" class="sr-only"></div>'
+    assert.equal(render([]), empty)
     assert.equal(
       renderToStaticMarkup(createElement(SourceNotice, { issues: undefined })),
-      ""
+      empty
     )
-    assert.equal(render([{ type: "mystery", providerId: "bods" }]), "")
-    assert.equal(render([null, "stale", 3, { type: "stale" }]), "")
+    assert.equal(render([{ type: "mystery", providerId: "bods" }]), empty)
+    assert.equal(render([null, "stale", 3, { type: "stale" }]), empty)
     assert.equal(render([SAMPLES.stale], "visitor").length > 0, true)
   })
 
@@ -301,5 +321,352 @@ describe("SourceNotice safety", () => {
       },
     ])
     assert.doesNotMatch(html, /javascript:|data:text|<a /)
+  })
+})
+
+const NROD = {
+  kind: "username-password",
+  envVars: ["NROD_USERNAME", "NROD_PASSWORD"],
+  configKeys: ["username", "password"],
+  free: true,
+  signupUrl: "https://publicdatafeeds.networkrail.co.uk/",
+  docsUrl: "https://wiki.openraildata.com/",
+  summary: "a free Network Rail Open Data account",
+}
+
+const NROD_MISSING = {
+  type: "missing-credentials",
+  providerId: "nrod",
+  name: "Train movements",
+  credentials: NROD,
+  affects: ["movements"],
+}
+
+describe("SourceNotice setup instructions", () => {
+  it("Network Rail: lists both login env vars, account link, plural second sentence", () => {
+    const html = render([NROD_MISSING])
+    const copy = text(html)
+    assert.match(
+      copy,
+      /Train movements are off\. They need a free Network Rail Open Data account\./
+    )
+    assert.match(
+      copy,
+      /Set NROD_USERNAME and NROD_PASSWORD ?, or pass the login in the providers array \( username and password \) to tfl-ts\./
+    )
+    assert.match(copy, /Get an account/)
+    assert.doesNotMatch(copy, /Get a key/)
+    assert.doesNotMatch(copy, /\{ nrod:/)
+  })
+
+  it("Network Rail: falls back to both default env vars when none are given", () => {
+    const copy = text(
+      render([
+        {
+          ...NROD_MISSING,
+          credentials: { ...NROD, envVars: undefined },
+        },
+      ])
+    )
+    assert.match(copy, /Set NROD_USERNAME and NROD_PASSWORD/)
+  })
+
+  it("BODS: config hint uses the providers array tfl-ts accepts", () => {
+    const copy = text(render([SAMPLES["missing-credentials"]]))
+    assert.match(copy, /providers: \[new BodsProvider\(\{ apiKey \}\)\]/)
+    assert.doesNotMatch(copy, /providers: \{/)
+  })
+
+  it("never recommends TFL_RELAY_URL, which tfl-ts does not read", () => {
+    for (const needs of ["node", "relay", undefined]) {
+      const html = render([
+        {
+          type: "unsupported-runtime",
+          providerId: "bods",
+          name: "Bus GPS",
+          needs,
+        },
+      ])
+      assert.doesNotMatch(html, /TFL_RELAY_URL/)
+    }
+  })
+})
+
+describe("SourceNotice unknown ages", () => {
+  const stale = (ageMs: unknown) => ({
+    type: "stale",
+    providerId: "bods",
+    name: "Bus GPS",
+    ...(ageMs === "absent" ? {} : { ageMs }),
+  })
+
+  for (const ageMs of [
+    "absent",
+    undefined,
+    Number.NaN,
+    -1,
+    Infinity,
+    "150000",
+  ]) {
+    it(
+      "stale without a usable ageMs says behind, with no duration: " +
+        String(ageMs),
+      () => {
+        const lines = buildSourceNoticeLines([stale(ageMs)], "developer", NOW)
+        assert.equal(
+          lines[0]!.headline,
+          "Bus GPS is behind.",
+          "ageMs " + String(ageMs)
+        )
+        assert.doesNotMatch(text(render([stale(ageMs)])), /behind by/)
+      }
+    )
+  }
+
+  it("stale with a real ageMs still says behind by that age", () => {
+    assert.equal(
+      buildSourceNoticeLines([stale(0)], "developer")[0]!.headline,
+      "Bus GPS is behind by 1 s."
+    )
+  })
+
+  it("relay-unreachable without a clock says behind, with no duration", () => {
+    const lines = buildSourceNoticeLines(
+      [SAMPLES["relay-unreachable"]],
+      "developer"
+    )
+    assert.equal(lines[0]!.headline, "Train movements are behind.")
+  })
+
+  for (const since of [undefined, Number.NaN, "yesterday", -5]) {
+    it(
+      "relay-unreachable without a usable since says behind: " + String(since),
+      () => {
+        const lines = buildSourceNoticeLines(
+          [{ ...SAMPLES["relay-unreachable"], since }],
+          "developer",
+          NOW
+        )
+        assert.equal(lines[0]!.headline, "Train movements are behind.")
+      }
+    )
+  }
+})
+
+describe("SourceNotice credential safety", () => {
+  const SECRET = "0123456789abcdef0123456789abcdef"
+
+  it("rejects protocol-relative, backslash, control, credential and secret-query links", () => {
+    for (const href of [
+      "/\\outside.example",
+      "/\t/outside.example",
+      "/\n/outside.example",
+      "/\u0000/outside.example",
+      "//outside.example",
+      "\\\\outside.example",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "https://user:pass@example.com/",
+      "https://user@example.com/",
+      "https://example.com/?api_key=abc",
+      "https://example.com/?APP_KEY=abc",
+      "https://example.com/?access_token=abc",
+      "/docs?token=abc",
+    ]) {
+      assert.equal(safeHref(href), null, JSON.stringify(href))
+    }
+    assert.deepEqual(safeHref("/docs/live-bus-vehicles"), {
+      href: "/docs/live-bus-vehicles",
+      external: false,
+    })
+    assert.deepEqual(safeHref("https://example.com/?page=2"), {
+      href: "https://example.com/?page=2",
+      external: true,
+    })
+  })
+
+  it("drops unsafe signup and docs links from the rendered notice", () => {
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/\\outside.example",
+          docsUrl: "https://example.com/?api_key=abc",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /outside\.example|api_key|<a /)
+  })
+
+  it("never renders a synthetic 32-char secret from any rendered field", () => {
+    const cases: Record<string, unknown>[] = [
+      { ...SAMPLES["missing-credentials"], providerId: SECRET },
+      {
+        ...SAMPLES["missing-credentials"],
+        providerId: SECRET,
+        name: undefined,
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, envVars: [SECRET] },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, configKeys: [SECRET] },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, envVars: [], configKeys: [SECRET] },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, signupUrl: "https://example.com/" + SECRET },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "https://example.com/?ref=" + SECRET,
+        },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          docsUrl: "https://" + SECRET + "@example.com/",
+        },
+      },
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: "Register for " + SECRET },
+      },
+      { ...SAMPLES["missing-credentials"], name: "Bus GPS " + SECRET },
+      {
+        ...SAMPLES["unsupported-runtime"],
+        relayHint: "Relay " + SECRET,
+      },
+      { ...SAMPLES["unsupported-runtime"], providerId: SECRET },
+    ]
+    for (const audience of ["developer", "visitor"] as const) {
+      for (const issue of cases) {
+        const html = render([issue], audience)
+        assert.doesNotMatch(html, new RegExp(SECRET), JSON.stringify(issue))
+      }
+    }
+  })
+
+  it("drops identifiers that are not plain env, config or provider names", () => {
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        providerId: "bods<script>",
+        credentials: {
+          ...BODS,
+          envVars: ["bods key", "lowercase_key"],
+          configKeys: ["apiKey; alert(1)", "a b"],
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /script|bods key|lowercase_key|alert|a b/)
+  })
+
+  it("omits relay hints that carry URL logins or auth headers", () => {
+    for (const relayHint of [
+      "Use https://user:demoPass@relay.example/",
+      "Use https://user@relay.example/",
+      "Authorization: Bearer sampleToken",
+      "Authorization: Basic ZGVtbzpzYW1wbGU=",
+      "Send token=abc123",
+      "password: hunter2",
+    ]) {
+      const html = render([{ ...SAMPLES["unsupported-runtime"], relayHint }])
+      assert.doesNotMatch(
+        html,
+        /user:demoPass@|user@relay|sampleToken|ZGVtbzpzYW1wbGU|abc123|hunter2|demoPass/,
+        relayHint
+      )
+    }
+  })
+
+  it("scrubs URL logins and auth headers from displayed names", () => {
+    const html = render([
+      {
+        ...SAMPLES.stale,
+        name: "Bus GPS https://user:demoPass@relay.example/ Bearer sampleToken",
+      },
+    ])
+    assert.doesNotMatch(html, /user:demoPass@|sampleToken|demoPass/)
+  })
+})
+
+describe("SourceNotice modes", () => {
+  it("visitor copy follows the no-coverage mode", () => {
+    assert.equal(
+      text(
+        render(
+          [
+            {
+              type: "no-coverage",
+              providerId: "nrod",
+              name: "Trains",
+              mode: "tube",
+            },
+          ],
+          "visitor"
+        )
+      ),
+      "Some live data isn't available right now."
+    )
+    assert.equal(
+      text(
+        render(
+          [
+            {
+              type: "no-coverage",
+              providerId: "bods",
+              name: "Bus GPS",
+              mode: "tube",
+            },
+          ],
+          "visitor"
+        )
+      ),
+      "Some live data isn't available right now."
+    )
+    assert.equal(
+      text(
+        render(
+          [
+            {
+              type: "no-coverage",
+              providerId: "bods",
+              name: "Bus GPS",
+              mode: "bus",
+            },
+          ],
+          "visitor"
+        )
+      ),
+      "Live bus positions aren't available right now."
+    )
+  })
+
+  it("keeps national-rail as a no-coverage mode and drops unknown modes", () => {
+    const rail = normalizeSourceIssue({
+      type: "no-coverage",
+      providerId: "nrod",
+      mode: "national-rail",
+    })
+    assert.equal(rail?.type === "no-coverage" && rail.mode, "national-rail")
+    const unknown = normalizeSourceIssue({
+      type: "no-coverage",
+      providerId: "nrod",
+      mode: "spaceship",
+    })
+    assert.equal(
+      unknown?.type === "no-coverage" && unknown.mode,
+      "national-rail"
+    )
   })
 })

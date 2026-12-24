@@ -59,7 +59,13 @@ export const SourceNotice = ({
   className,
 }: SourceNoticeProps) => {
   const lines = buildSourceNoticeLines(issues, audience, now)
-  if (lines.length === 0) return null
+  // Keep the live region mounted while empty, out of flow, so assistive
+  // tech announces a notice that appears after the first snapshot.
+  if (lines.length === 0) {
+    return (
+      <div role="status" data-slot="source-notice-empty" className="sr-only" />
+    )
+  }
 
   return (
     <div

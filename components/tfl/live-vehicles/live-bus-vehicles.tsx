@@ -46,20 +46,26 @@ export const LiveBusVehicles = ({
     busPositionSource !== "dead-reckoning" &&
     !tracking.bodsConfigured &&
     (initial !== undefined || tracking.fetchedAt !== null)
-  const notice = gpsOff ? (
+  // Always mounted, so the status region exists before the snapshot says
+  // whether GPS is configured. Empty, it takes no space.
+  const notice = (
     <SourceNotice
-      issues={[
-        {
-          kind: "missing-credentials",
-          providerId: BODS_DESCRIPTOR.id,
-          name: "Bus GPS",
-          credentials: BODS_DESCRIPTOR.credentials,
-          affects: ["vehicle-positions"],
-        },
-      ]}
+      issues={
+        gpsOff
+          ? [
+              {
+                kind: "missing-credentials",
+                providerId: BODS_DESCRIPTOR.id,
+                name: "Bus GPS",
+                credentials: BODS_DESCRIPTOR.credentials,
+                affects: ["vehicle-positions"],
+              },
+            ]
+          : []
+      }
       audience={noticeAudience}
     />
-  ) : null
+  )
 
   if (busRouteIds.length === 0) {
     return (
@@ -82,6 +88,7 @@ export const LiveBusVehicles = ({
           loading={tracking.loading}
           error={tracking.error}
         />
+        {notice}
       </div>
     )
   }

@@ -102,15 +102,54 @@ for (const theme of ["light", "dark"] as const) {
   }
 }
 
-test("live bus vehicles demo shows the developer notice when bus GPS is off", async ({
+const stubBodsConfigured = async (page: Page, bodsConfigured: boolean) => {
+  await page.route("**/api/live-vehicles?**", async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as {
+      ok?: boolean
+      data?: { bodsConfigured?: boolean }
+    }
+    if (body.ok && body.data) body.data.bodsConfigured = bodsConfigured
+    await route.fulfill({ response, json: body })
+  })
+}
+
+test("live bus vehicles demo hides the notice when bus GPS is configured", async ({
   page,
 }) => {
   const errors = collectErrors(page)
+  await stubBodsConfigured(page, true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/docs/live-bus-vehicles")
+  await expect(page.locator(".maplibregl-canvas").first()).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(
+    page.locator('[data-slot="source-notice-empty"][role="status"]')
+  ).toBeAttached()
+  await expect(page.locator('[data-slot="source-notice"]')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test("live bus vehicles demo shows the developer notice when bus GPS is off, until Arrivals is picked", async ({
+  page,
+}) => {
+  const errors = collectErrors(page)
+  await stubBodsConfigured(page, false)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/docs/live-bus-vehicles")
   const notice = page.locator('[data-slot="source-notice"]')
-  await expect(notice.first()).toBeVisible({ timeout: 30_000 })
-  await expect(notice.first()).toHaveAttribute("data-audience", "developer")
-  await expect(notice.first()).toContainText("Bus GPS is off.")
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+  await expect(notice).toHaveAttribute("data-audience", "developer")
+  await expect(notice).toContainText("Bus GPS is off.")
+  await expect(notice).toContainText(
+    "providers: [new BodsProvider({ apiKey })]"
+  )
+
+  await page.getByRole("button", { name: "Arrivals", exact: true }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(
+    page.locator('[data-slot="source-notice-empty"][role="status"]')
+  ).toBeAttached()
   expect(errors).toEqual([])
 })
