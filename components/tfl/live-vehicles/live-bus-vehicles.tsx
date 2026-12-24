@@ -40,16 +40,19 @@ export const LiveBusVehicles = ({
   })
 
   // Say why positions come from countdowns instead of GPS, unless the
-  // reader asked for countdowns. Wait for the first snapshot so the note
-  // does not flash before the server says whether GPS is configured.
+  // reader asked for countdowns. Wait until a site snapshot has said
+  // whether GPS is configured, so the note neither flashes early nor
+  // claims credentials are missing when that snapshot failed.
   const gpsOff =
     busPositionSource !== "dead-reckoning" &&
-    !tracking.bodsConfigured &&
-    (initial !== undefined || tracking.fetchedAt !== null)
+    tracking.bodsConfigKnown &&
+    !tracking.bodsConfigured
   // Always mounted, so the status region exists before the snapshot says
-  // whether GPS is configured. Empty, it takes no space.
+  // whether GPS is configured. Empty, it takes no space. The key keeps it in
+  // place when the loading layout turns into the map layout.
   const notice = (
     <SourceNotice
+      key="source-notice"
       issues={
         gpsOff
           ? [

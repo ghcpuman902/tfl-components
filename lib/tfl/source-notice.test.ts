@@ -664,9 +664,231 @@ describe("SourceNotice modes", () => {
       providerId: "nrod",
       mode: "spaceship",
     })
+    assert.equal(unknown, null)
+  })
+})
+
+const FEED = {
+  kind: "url",
+  envVars: ["FEED_URL"],
+  configKeys: ["feedUrl"],
+  free: true,
+  signupUrl: "https://example.com/feeds",
+  docsUrl: "https://example.com/feeds/docs",
+  summary: "a feed URL from the operator",
+}
+
+describe("SourceNotice review round 2", () => {
+  const LETTER_HEX = "a0123456789abcdef0123456789abcdef"
+  const MIXED = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"
+
+  it("rejects refresh_token and id_token query parameters", () => {
+    for (const href of [
+      "https://example.com/?refresh_token=abc",
+      "https://example.com/?id_token=abc",
+      "https://example.com/?REFRESH_TOKEN=abc",
+      "/docs?id_token=abc",
+      "https://example.com/?client-secret=abc",
+      "https://example.com/?session=abc",
+      "https://example.com/?signature=abc",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    assert.deepEqual(safeHref("https://example.com/?monkey=abc&page=2"), {
+      href: "https://example.com/?monkey=abc&page=2",
+      external: true,
+    })
+  })
+
+  it("never renders letter-prefixed hex or mixed-case secrets from identifiers", () => {
+    for (const secret of [LETTER_HEX, MIXED, "sk_" + LETTER_HEX]) {
+      const cases: Record<string, unknown>[] = [
+        {
+          ...SAMPLES["missing-credentials"],
+          credentials: { ...BODS, envVars: [secret.toUpperCase()] },
+        },
+        {
+          ...SAMPLES["missing-credentials"],
+          credentials: { ...BODS, envVars: [], configKeys: [secret] },
+        },
+        {
+          ...SAMPLES["missing-credentials"],
+          providerId: secret.toLowerCase(),
+          name: undefined,
+        },
+      ]
+      for (const issue of cases) {
+        const html = render([issue])
+        assert.doesNotMatch(
+          html,
+          new RegExp(secret.replace(/^sk_/, ""), "i"),
+          JSON.stringify(issue)
+        )
+      }
+    }
+  })
+
+  it("still renders real env vars, config keys and provider ids", () => {
+    const copy = text(render([NROD_MISSING]))
+    assert.match(copy, /NROD_USERNAME and NROD_PASSWORD/)
+    assert.match(copy, /username and password/)
+    assert.match(text(render([SAMPLES["missing-credentials"]])), /BODS_API_KEY/)
+    const tfl = text(
+      render([
+        {
+          ...SAMPLES["missing-credentials"],
+          providerId: "tfl-unified",
+          name: "TfL arrivals",
+          credentials: {
+            ...BODS,
+            envVars: ["TFL_APP_KEY"],
+            configKeys: ["appKey"],
+          },
+        },
+      ])
+    )
+    assert.match(tfl, /TFL_APP_KEY/)
+    assert.match(tfl, /appKey/)
+  })
+
+  it("omits relay hints that carry a login without a scheme", () => {
+    for (const relayHint of [
+      "Use //user:pass@relay.example/",
+      "Use user:pass@relay.example",
+      "Use //user@relay.example/",
+    ]) {
+      const html = render([{ ...SAMPLES["unsupported-runtime"], relayHint }])
+      assert.doesNotMatch(html, /user:pass@|user@relay|pass@/, relayHint)
+    }
+    assert.match(
+      text(
+        render([
+          {
+            ...SAMPLES["unsupported-runtime"],
+            relayHint: "Run the relay next to the app",
+          },
+        ])
+      ),
+      /Run the relay next to the app\./
+    )
+  })
+
+  it("rejects site-relative links that normalize to protocol-relative", () => {
+    for (const href of [
+      "/.//outside.example",
+      "/..//outside.example",
+      "/a/..//outside.example",
+      "/%2e//outside.example",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    assert.deepEqual(safeHref("/docs/../live-bus-vehicles"), {
+      href: "/live-bus-vehicles",
+      external: false,
+    })
+  })
+
+  it("uses URL wording for kind url credentials", () => {
+    const missing = text(
+      render([
+        {
+          type: "missing-credentials",
+          providerId: "feed",
+          name: "Live feed",
+          credentials: FEED,
+        },
+      ])
+    )
+    assert.match(missing, /Get the feed URL/)
+    assert.match(missing, /pass the feed URL in the providers array/)
+    assert.doesNotMatch(missing, /key/i)
+    const bare = text(
+      render([
+        {
+          type: "missing-credentials",
+          providerId: "feed",
+          name: "Live feed",
+          credentials: { ...FEED, envVars: [], configKeys: [] },
+        },
+      ])
+    )
+    assert.match(bare, /Add the feed URL to the server config\./)
+    const invalid = text(
+      render([
+        {
+          type: "invalid-credentials",
+          providerId: "feed",
+          name: "Live feed",
+          credentials: FEED,
+        },
+      ])
+    )
+    assert.match(invalid, /Live feed rejected the URL\. Check the feed URL/)
+    assert.doesNotMatch(invalid, /key/i)
+  })
+
+  it("does not crash on provider ids named after Object.prototype members", () => {
+    for (const providerId of [
+      "constructor",
+      "__proto__",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+    ]) {
+      for (const type of ["missing-credentials", "invalid-credentials"]) {
+        const html = render([
+          {
+            type,
+            providerId,
+            name: "Some source",
+            credentials: { ...BODS, envVars: undefined },
+          },
+        ])
+        assert.match(html, /role="status"/, providerId + " " + type)
+        assert.doesNotMatch(html, /function|native code/, providerId)
+      }
+    }
+  })
+
+  it("does not say arrivals still come from TfL when TfL itself is the failing source", () => {
+    for (const issue of [
+      {
+        type: "stale",
+        providerId: "tfl-unified",
+        name: "TfL arrivals",
+        ageMs: 60_000,
+      },
+      { type: "rate-limited", providerId: "tfl-unified", name: "TfL arrivals" },
+      { type: "unavailable", providerId: "tfl-unified", name: "TfL arrivals" },
+    ]) {
+      assert.doesNotMatch(text(render([issue])), /Arrivals still come from TfL/)
+    }
+    assert.match(text(render([SAMPLES.stale])), /Arrivals still come from TfL/)
+  })
+
+  it("keeps no-coverage issues for different modes from the same provider", () => {
+    const bus = {
+      type: "no-coverage",
+      providerId: "bods",
+      name: "Feed",
+      mode: "bus",
+    }
+    const tube = {
+      type: "no-coverage",
+      providerId: "bods",
+      name: "Feed",
+      mode: "tube",
+    }
+    const lines = buildSourceNoticeLines([bus, tube], "developer")
+    assert.equal(lines.length, 2)
+    assert.equal(new Set(lines.map((line) => line.key)).size, 2)
     assert.equal(
-      unknown?.type === "no-coverage" && unknown.mode,
-      "national-rail"
+      buildSourceNoticeLines([bus, tube], "visitor")[0]!.headline,
+      buildSourceNoticeLines([tube, bus], "visitor")[0]!.headline
+    )
+    assert.equal(
+      buildSourceNoticeLines([bus, tube], "visitor")[0]!.headline,
+      "Some live data isn't available right now."
     )
   })
 })

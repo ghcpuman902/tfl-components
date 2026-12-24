@@ -153,3 +153,87 @@ test("live bus vehicles demo shows the developer notice when bus GPS is off, unt
   ).toBeAttached()
   expect(errors).toEqual([])
 })
+
+test("live bus vehicles demo keeps one status region when loading turns into the map", async ({
+  page,
+}) => {
+  const errors = collectErrors(page)
+  await stubBodsConfigured(page, false)
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route("**/api/live-vehicles?**", async (route) => {
+    await held
+    await route.fallback()
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/docs/live-bus-vehicles")
+  const empty = page.locator('[role="status"][data-slot^="source-notice"]')
+  await expect(empty).toBeAttached({ timeout: 30_000 })
+  await empty.evaluate((node) => {
+    ;(window as unknown as { __noticeRegion?: Element }).__noticeRegion = node
+  })
+  release()
+  const notice = page.locator('[data-slot="source-notice"]')
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator(".maplibregl-canvas").first()).toBeVisible({
+    timeout: 30_000,
+  })
+  expect(
+    await notice.evaluate(
+      (node) =>
+        node ===
+        (window as unknown as { __noticeRegion?: Element }).__noticeRegion
+    )
+  ).toBe(true)
+  expect(errors).toEqual([])
+})
+
+test("live bus vehicles demo shows no missing-credentials notice when the personal-key snapshot fails", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "tfl-user-api-key.v1",
+      JSON.stringify({
+        v: 1,
+        appKey: "0123456789abcdef0123456789abcdef",
+        persist: "local",
+        savedAt: 1,
+      })
+    )
+  })
+  let tflCalls = 0
+  await page.route("https://api.tfl.gov.uk/**", async (route) => {
+    tflCalls += 1
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: "[]",
+    })
+  })
+  let snapshotCalls = 0
+  await page.route("**/api/live-vehicles?**", async (route) => {
+    snapshotCalls += 1
+    await route.fulfill({
+      status: 502,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: false,
+        error: "Failed to load live vehicles.",
+      }),
+    })
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/docs/live-bus-vehicles")
+  await expect.poll(() => tflCalls, { timeout: 30_000 }).toBeGreaterThan(0)
+  await expect.poll(() => snapshotCalls, { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.waitForTimeout(3_000)
+  await expect(page.locator('[data-slot="source-notice"]')).toHaveCount(0)
+  await expect(page.getByText("Bus GPS is off.")).toHaveCount(0)
+  await expect(
+    page.locator('[data-slot="source-notice-empty"][role="status"]')
+  ).toBeAttached()
+})

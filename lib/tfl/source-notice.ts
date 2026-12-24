@@ -45,26 +45,47 @@ const TRAVEL_MODES = new Set<string>([
 ])
 
 /** Default env vars per provider, used when a credential spec has no envVars. */
-const DEFAULT_ENV_VARS: Record<string, readonly string[]> = {
-  bods: ["BODS_API_KEY"],
-  "tfl-unified": ["TFL_APP_KEY"],
-  nrod: ["NROD_USERNAME", "NROD_PASSWORD"],
-}
+const DEFAULT_ENV_VARS = new Map<string, readonly string[]>([
+  ["bods", ["BODS_API_KEY"]],
+  ["tfl-unified", ["TFL_APP_KEY"]],
+  ["nrod", ["NROD_USERNAME", "NROD_PASSWORD"]],
+])
 
 /**
  * Provider classes exported by tfl-ts, with the constructor option for each
  * credential config key. tfl-ts takes `providers: DataProvider[]`.
  */
-const PROVIDER_CLASSES: Record<
+const PROVIDER_CLASSES = new Map<
   string,
-  { className: string; options: Record<string, string> }
-> = {
-  bods: { className: "BodsProvider", options: { apiKey: "apiKey" } },
-}
+  { className: string; options: ReadonlyMap<string, string> }
+>([
+  [
+    "bods",
+    { className: "BodsProvider", options: new Map([["apiKey", "apiKey"]]) },
+  ],
+])
 
 const ENV_VAR_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 const CONFIG_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
 const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{0,31}$/
+
+/**
+ * True for identifier-shaped values that look like a leaked secret: a run of
+ * 24+ hex characters (with or without a short prefix such as sk_), or a
+ * 32+ character token with digits and no word separators.
+ */
+const looksLikeSecretIdentifier = (value: string): boolean => {
+  const body = value.replace(/^(?:sk|pk|rk)[_-]/i, "")
+  if (/[0-9a-f]{24,}/i.test(body)) return true
+  return value.length >= 32 && !/[_-]/.test(value) && /[0-9]/.test(value)
+}
+
+const isEnvVarName = (value: string): boolean =>
+  ENV_VAR_RE.test(value) && !looksLikeSecretIdentifier(value)
+const isConfigKey = (value: string): boolean =>
+  CONFIG_KEY_RE.test(value) && !looksLikeSecretIdentifier(value)
+const isProviderId = (value: string): boolean =>
+  PROVIDER_ID_RE.test(value) && !looksLikeSecretIdentifier(value)
 
 const isTravelMode = (value: string | undefined): value is TravelMode =>
   value !== undefined && TRAVEL_MODES.has(value)
@@ -89,19 +110,9 @@ const strings = (value: unknown): string[] =>
     ? value.filter((item): item is string => typeof item === "string")
     : []
 
-const SECRET_QUERY_KEYS = new Set([
-  "app_key",
-  "api_key",
-  "apikey",
-  "key",
-  "token",
-  "secret",
-  "password",
-  "auth",
-  "sig",
-  "access_token",
-  "client_secret",
-])
+/** Query names that carry a secret: `key`, `refresh_token`, `client_secret`, `api-key`. */
+const SECRET_QUERY_KEY_RE =
+  /(^|[_-])(key|token|secret|pass|password|passwd|auth|sig|signature|credential|credentials|jwt|session|apikey)$|^(key|token|secret|pass|password|passwd|auth|sig|signature|credential|credentials|jwt|session|apikey|pwd)$/i
 
 const RELATIVE_BASE = "https://tfl-notice.invalid"
 
@@ -110,6 +121,8 @@ const credentialPatterns = (): RegExp[] => [
   /\b[A-Za-z0-9_-]{28,}\b/g,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
   /\b(?:bearer|basic)\s+\S+/gi,
+  /(?:^|[\s/"'(=])[^\s/:@]+:[^\s/@]+@[^\s/]+/gi,
+  /\/\/[^\s/@]*@/g,
   /\b(?:api[_-]?key|app[_-]?key|access[_-]?token|client[_-]?secret|key|token|secret|password|passwd|pwd|auth|sig)\s*[=:]\s*\S+/gi,
 ]
 
@@ -126,7 +139,7 @@ export const scrubSecrets = (value: string): string => {
 
 const hasSecretQuery = (url: URL): boolean => {
   for (const [key, value] of url.searchParams) {
-    if (SECRET_QUERY_KEYS.has(key.toLowerCase())) return true
+    if (SECRET_QUERY_KEY_RE.test(key)) return true
     if (hasCredential(`${key}=${value}`)) return true
   }
   return url.search !== "" && hasCredential(decodeURIComponentSafe(url.search))
@@ -160,10 +173,10 @@ export const safeHref = (
       if (resolved.origin !== RELATIVE_BASE || hasSecretQuery(resolved)) {
         return null
       }
-      return {
-        href: `${resolved.pathname}${resolved.search}${resolved.hash}`,
-        external: false,
-      }
+      const href = `${resolved.pathname}${resolved.search}${resolved.hash}`
+      // `/.//outside.example` normalizes to the protocol-relative `//outside.example`.
+      if (!href.startsWith("/") || href.startsWith("//")) return null
+      return { href, external: false }
     } catch {
       return null
     }
@@ -242,16 +255,8 @@ export const normalizeSourceIssue = (input: unknown): SourceIssue | null => {
       return { type, providerId, name, retryAfterMs: num(input.retryAfterMs) }
     case "no-coverage": {
       const mode = str(input.mode)
-      return {
-        type,
-        providerId,
-        name,
-        mode: isTravelMode(mode)
-          ? mode
-          : mode === undefined
-            ? "bus"
-            : "national-rail",
-      }
+      if (mode !== undefined && !isTravelMode(mode)) return null
+      return { type, providerId, name, mode: isTravelMode(mode) ? mode : "bus" }
     }
     default:
       return { type: "unavailable", providerId, name }
@@ -287,32 +292,26 @@ const configHint = (
   credentials: CredentialSpec
 ): string => {
   const account = credentials.kind === "username-password"
-  const givenEnv = (credentials.envVars ?? []).filter((name) =>
-    ENV_VAR_RE.test(name)
-  )
+  const givenEnv = (credentials.envVars ?? []).filter(isEnvVarName)
   const env =
     givenEnv.length > 0
       ? givenEnv
-      : (DEFAULT_ENV_VARS[providerId] ?? []).filter((name) =>
-          ENV_VAR_RE.test(name)
-        )
-  const configKeys = credentials.configKeys.filter((key) =>
-    CONFIG_KEY_RE.test(key)
-  )
-  const providerClass = PROVIDER_CLASSES[providerId]
+      : (DEFAULT_ENV_VARS.get(providerId) ?? []).filter(isEnvVarName)
+  const configKeys = credentials.configKeys.filter(isConfigKey)
+  const providerClass = PROVIDER_CLASSES.get(providerId)
+  const feed = credentials.kind === "url"
+  const thing = account ? "login" : feed ? "feed URL" : "key"
   const config =
     configKeys.length === 0
       ? undefined
       : providerClass
         ? `pass \`providers: [new ${providerClass.className}({ ${configKeys
-            .map((key) =>
-              providerClass.options[key] && providerClass.options[key] !== key
-                ? `${providerClass.options[key]}: ${key}`
-                : key
-            )
+            .map((key) => {
+              const option = providerClass.options.get(key)
+              return option && option !== key ? `${option}: ${key}` : key
+            })
             .join(", ")} })]\` to tfl-ts`
-        : `pass the ${account ? "login" : "key"} in the \`providers\` array (${codeList(configKeys)}) to tfl-ts`
-  const thing = account ? "login" : "key"
+        : `pass the ${thing} in the \`providers\` array (${codeList(configKeys)}) to tfl-ts`
   if (env.length > 0 && config) return `Set ${codeList(env)}, or ${config}.`
   if (env.length > 0) {
     return `Set ${codeList(env)}, or pass the ${thing} in the provider config.`
@@ -390,14 +389,20 @@ const developerLine = (
   now?: number
 ): SourceNoticeLine | null => {
   const name = displayName(issue)
-  const providerId = PROVIDER_ID_RE.test(issue.providerId)
-    ? issue.providerId
-    : ""
-  const key = `${providerId || "source"}:${issue.type}`
+  const providerId = isProviderId(issue.providerId) ? issue.providerId : ""
+  const key =
+    issue.type === "no-coverage"
+      ? `${providerId || "source"}:${issue.type}:${issue.mode}`
+      : `${providerId || "source"}:${issue.type}`
+  const arrivalsDetail =
+    issue.providerId === "tfl-unified"
+      ? undefined
+      : "Arrivals still come from TfL."
   switch (issue.type) {
     case "missing-credentials": {
       const summary = scrubSecrets(issue.credentials.summary)
       const account = issue.credentials.kind === "username-password"
+      const feed = issue.credentials.kind === "url"
       const needs = isPluralName(name) ? "They need" : "Needs"
       return {
         key,
@@ -408,7 +413,11 @@ const developerLine = (
         hint: configHint(providerId, issue.credentials),
         links: [
           ...link(
-            account ? "Get an account" : "Get a key",
+            account
+              ? "Get an account"
+              : feed
+                ? "Get the feed URL"
+                : "Get a key",
             issue.credentials.signupUrl
           ),
           ...link("Docs", issue.credentials.docsUrl),
@@ -417,12 +426,13 @@ const developerLine = (
     }
     case "invalid-credentials": {
       const account = issue.credentials.kind === "username-password"
+      const feed = issue.credentials.kind === "url"
       return {
         key,
         type: issue.type,
-        headline: `${name} rejected the ${account ? "login" : "key"}.`,
+        headline: `${name} rejected the ${account ? "login" : feed ? "URL" : "key"}.`,
         links: link(
-          "Check it",
+          feed ? "Check the feed URL" : "Check it",
           issue.credentials.docsUrl || issue.credentials.signupUrl
         ),
       }
@@ -462,7 +472,7 @@ const developerLine = (
           age === undefined
             ? `${name} ${be(name)} behind.`
             : `${name} ${be(name)} behind by ${age}.`,
-        detail: "Arrivals still come from TfL.",
+        detail: arrivalsDetail,
         links: [],
       }
     }
@@ -471,7 +481,7 @@ const developerLine = (
         key,
         type: issue.type,
         headline: `${name} ${be(name)} rate-limited.`,
-        detail: "Arrivals still come from TfL.",
+        detail: arrivalsDetail,
         links: [],
       }
     case "no-coverage":
@@ -480,7 +490,7 @@ const developerLine = (
         key,
         type: issue.type,
         headline: `${name} ${isPluralName(name) ? "aren't" : "isn't"} available right now.`,
-        detail: "Arrivals still come from TfL.",
+        detail: arrivalsDetail,
         links: [],
       }
   }
@@ -502,7 +512,10 @@ export const buildSourceNoticeLines = (
   for (const raw of issues) {
     const issue = normalizeSourceIssue(raw)
     if (!issue) continue
-    const key = `${issue.providerId}:${issue.type}`
+    const key =
+      issue.type === "no-coverage"
+        ? `${issue.providerId}:${issue.type}:${issue.mode}`
+        : `${issue.providerId}:${issue.type}`
     if (seen.has(key)) continue
     seen.add(key)
     normalized.push(issue)
