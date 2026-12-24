@@ -7,11 +7,47 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import ts from "typescript"
 import registry from "../registry.json" with { type: "json" }
 
 const ROOT = process.cwd()
-const IMPORT_RE =
-  /\bfrom\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)|\bimport\s+["']([^"']+)["']/g
+const literalText = (node: ts.Node | undefined): string | undefined =>
+  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+    ? node.text
+    : undefined
+
+/**
+ * Every module specifier in the file, read from the TypeScript AST so
+ * template-literal dynamic imports count and comments and strings do not.
+ */
+export const importSpecifiers = (fileName: string, source: string): string[] => {
+  const kind = /\.[jt]sx$/.test(fileName) ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind)
+  const out: string[] = []
+  const add = (node: ts.Node | undefined) => {
+    const text = literalText(node)
+    if (text !== undefined) out.push(text)
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) add(node.moduleSpecifier)
+    else if (ts.isExportDeclaration(node) && node.moduleSpecifier) add(node.moduleSpecifier)
+    else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      add(node.moduleReference.expression)
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+    ) {
+      add(node.arguments[0])
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return out
+}
 
 type RegistryFile = {
   path: string
@@ -62,16 +98,19 @@ const resolveLocal = (fromFile: string, specifier: string): string | undefined =
 const isLocalSpecifier = (specifier: string): boolean =>
   specifier.startsWith("@/") || specifier.startsWith("./") || specifier.startsWith("../")
 
+const stripExt = (value: string): string =>
+  value.replace(/\.(tsx?|jsx?|mjs|json|css)$/, "")
+
+const installedPath = (file: RegistryFile): string => stripExt(file.target ?? file.path)
+
+/** Installed paths an item and its registryDependencies copy into a consumer. */
 const providedTargets = (name: string, seen = new Set<string>()): Set<string> => {
   if (seen.has(name)) return new Set()
   seen.add(name)
   const item = byName.get(name)
   if (!item) return new Set()
   const out = new Set<string>()
-  for (const file of item.files ?? []) {
-    out.add(file.target ?? file.path)
-    out.add(file.path)
-  }
+  for (const file of item.files ?? []) out.add(installedPath(file))
   for (const dep of item.registryDependencies ?? []) {
     const child = depName(dep)
     if (child) {
@@ -81,30 +120,40 @@ const providedTargets = (name: string, seen = new Set<string>()): Set<string> =>
   return out
 }
 
-const stripExt = (value: string): string =>
-  value.replace(/\.(tsx?|jsx?|mjs|json|css)$/, "")
-
-const covers = (provided: Set<string>, candidate: string): boolean => {
-  const wanted = stripExt(candidate)
-  for (const entry of provided) {
-    if (entry === candidate || stripExt(entry) === wanted) return true
+/** Source path -> path the file is installed at in a consumer. */
+const installedBySource = new Map<string, string>()
+for (const item of items) {
+  for (const file of item.files ?? []) {
+    installedBySource.set(stripExt(file.path), installedPath(file))
   }
-  return false
 }
 
-const coversImport = (
-  provided: Set<string>,
-  fromFile: string,
-  spec: string
-): boolean => {
-  const diskPath = resolveLocal(fromFile, spec)
-  if (diskPath && covers(provided, diskPath)) return true
-  if (!spec.startsWith("@/")) return false
-  const bare = spec.replace(/^@\//, "")
-  if (covers(provided, bare)) return true
-  if (covers(provided, `${bare}.ts`)) return true
-  if (covers(provided, `${bare}.tsx`)) return true
-  return false
+const isProvided = (provided: Set<string>, candidate: string): boolean =>
+  provided.has(candidate) || provided.has(candidate + "/index")
+
+/**
+ * Where a local import lands in a consumer's project, or undefined when it
+ * cannot be resolved. Relative imports resolve from the importing file's
+ * installed target, since registry/ files move to components/ on install.
+ */
+const installedImport = (file: RegistryFile, spec: string): string | undefined => {
+  if (spec.startsWith("@/")) {
+    const alias = stripExt(spec.slice(2))
+    const diskPath = resolveLocal(file.path, spec)
+    return (diskPath && installedBySource.get(stripExt(diskPath))) ?? alias
+  }
+  const importer = installedPath(file)
+  const landed = stripExt(
+    join(importer, "..", spec).split("\\").join("/")
+  )
+  // Normalise ./ and ../ segments.
+  const parts: string[] = []
+  for (const part of landed.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part === "..") parts.pop()
+    else parts.push(part)
+  }
+  return parts.join("/")
 }
 
 /** Site-only helpers that happen to live in a registry file list. */
@@ -126,9 +175,8 @@ export const findRegistryImportGaps = (
       }
       if (!/\.(tsx?|jsx?)$/.test(file.path)) continue
       const source = readFileSync(abs, "utf8") + (extraSources[file.path] ?? "")
-      for (const match of source.matchAll(IMPORT_RE)) {
-        const spec = match[1] ?? match[2] ?? match[3]
-        if (!spec || !isLocalSpecifier(spec)) continue
+      for (const spec of importSpecifiers(file.path, source)) {
+        if (!isLocalSpecifier(spec)) continue
         if (spec.startsWith("@/components/ui/")) continue
         if (spec === "@/lib/utils") continue
         const diskPath = resolveLocal(file.path, spec)
@@ -138,7 +186,9 @@ export const findRegistryImportGaps = (
         ) {
           continue
         }
-        if (coversImport(provided, file.path, spec)) continue
+        const landed = installedImport(file, spec)
+        if (landed && (landed === "lib/utils" || landed.startsWith("components/ui/"))) continue
+        if (landed && isProvided(provided, landed)) continue
         const message = diskPath
           ? `${item.name}: ${file.path} needs ${diskPath}`
           : `${item.name}: ${file.path} imports missing ${spec}`

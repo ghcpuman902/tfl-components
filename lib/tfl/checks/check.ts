@@ -27,10 +27,11 @@ export const runCheck = <Impl>(check: Check<Impl>, impl: Impl): void => {
     check.run(impl)
   } catch (error) {
     if (!isAssertionError(error)) throw error
-    const cause = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error)
-    throw new AssertionError({
-      message: `${check.name} (${cause}). Fix: ${check.fix}`,
-    })
+    // Keep the original error, with its expected, actual, operator and stack,
+    // and only add the check name and fix to its message.
+    const cause = error.message.split("\n")[0] ?? ""
+    error.message = `${check.name} (${cause}). Fix: ${check.fix}`
+    throw error
   }
 }
 

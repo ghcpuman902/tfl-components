@@ -139,3 +139,86 @@ describe("registry import check", () => {
     )
   })
 })
+
+describe("client boundary server-only modules beyond the original list", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { headers } from "next/headers"`],
+    ["app/fixture.tsx", `${CLIENT}import { connection } from "next/server"`],
+    ["app/fixture.tsx", `${CLIENT}import { cacheLife } from "next/cache"`],
+    ["components/fixture.ts", 'import net from "net"'],
+    ["components/fixture.ts", 'import tls from "tls"'],
+    ["hooks/fixture.ts", 'import { Worker } from "worker_threads"'],
+    ["components/fixture.ts", 'import { readFile } from "fs/promises"'],
+    ["hooks/fixture.ts", 'import os from "node:os"'],
+    ["hooks/fixture.ts", 'const fs = require("node:fs")'],
+    ["app/fixture.tsx", `${CLIENT}const zip = import("../lib/tfl/network-model/zip-members")`],
+    ["app/fixture.tsx", `${CLIENT}import { readZipMembers } from "@/lib/tfl/network-model/zip-members"`],
+    ["lib/tfl/fixture.ts", `${CLIENT}import "../tfl/network-model/zip-members"`],
+    ["components/fixture.tsx", `${CLIENT}import { getCachedLineStatuses } from "@/lib/tfl/status-data"`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { getStopArrivalsAction } from "@/lib/tfl/actions"`],
+    ["app/fixture.tsx", `${CLIENT}import type { ZipMember } from "@/lib/tfl/network-model/zip-members"`],
+    ["components/tfl/week-ahead/week-ahead-section.tsx", null],
+  ]) {
+    it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
+      if (source === null) {
+        const [result] = await projectEslint.lintFiles([file])
+        assert.deepEqual(result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")), [])
+        return
+      }
+      assert.deepEqual(await boundaryMessages(file, source), [])
+    })
+  }
+})
+
+describe("registry imports checked against installed paths", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const sourcePath = 'import { TfLRoundel } from "../../../registry/tfl/brand/tfl-roundel"'
+
+  it("rejects a relative import that only resolves in the repo layout", async () => {
+    const messages = await boundaryMessages(file, sourcePath)
+    assert.ok(messages.some(({ message }) => message.includes("registry/")))
+  })
+
+  it("allows the same file reached where it is installed", async () => {
+    assert.deepEqual(
+      await boundaryMessages(file, 'import { TfLRoundel } from "@/components/tfl/brand/tfl-roundel"'),
+      []
+    )
+  })
+
+  it("registry import check rejects a relative import to a registry source path", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    const gaps = findRegistryImportGaps({ [file]: `\n${sourcePath}\n` })
+    assert.ok(gaps.some((gap) => gap.includes(`${file} needs registry/tfl/brand/tfl-roundel.tsx`)))
+  })
+
+  it("registry import check rejects a template-literal dynamic import", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    const gaps = findRegistryImportGaps({
+      [file]: "\nconst version = await import(`../../../lib/version`)\n",
+    })
+    assert.ok(gaps.some((gap) => gap.includes(`${file} needs lib/version.ts`)))
+  })
+
+  it("registry import check ignores commented-out and quoted imports", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    assert.deepEqual(
+      findRegistryImportGaps({
+        [file]:
+          '\n// import { APP_VERSION } from "../../../lib/version"\n' +
+          '/* import "../../../lib/version" */\n' +
+          'const example = \'import "../../../lib/version"\'\n',
+      }),
+      []
+    )
+  })
+})
+

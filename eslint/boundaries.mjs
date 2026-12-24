@@ -1,5 +1,7 @@
 import fs from "node:fs"
+import { builtinModules } from "node:module"
 import path from "node:path"
+import ts from "typescript"
 import { fileURLToPath } from "node:url"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -51,21 +53,203 @@ const resolvedTarget = (filename, specifier) => {
   return target
 }
 
-const NODE_BUILTINS =
-  /^(?:node:|fs(?:\/|$)|path(?:\/|$)|crypto(?:\/|$)|child_process(?:\/|$))/
+const NODE_BUILTINS = new Set(
+  builtinModules.flatMap((name) => {
+    const bare = name.replace(/^node:/, "")
+    return [bare, "node:" + bare]
+  })
+)
 
-const isServerOnly = (filename, specifier) => {
-  if (NODE_BUILTINS.test(specifier) || specifier === "server-only" || /^redis(?:\/|$)/.test(specifier)) {
+/** Node builtins, with or without the node: prefix, including subpaths such as fs/promises. */
+const isNodeBuiltin = (specifier) =>
+  specifier.startsWith("node:") ||
+  NODE_BUILTINS.has(specifier) ||
+  NODE_BUILTINS.has(specifier.split("/")[0] ?? "")
+
+/** Next.js modules that only run on the server. */
+const NEXT_SERVER_ONLY = /^(?:server-only|next\/(?:headers|server|cache|og))(?:\/|$)/
+
+const isServerPackage = (specifier) =>
+  isNodeBuiltin(specifier) || NEXT_SERVER_ONLY.test(specifier) || /^redis(?:\/|$)/.test(specifier)
+
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
+const SKIP_DIRS = new Set(["node_modules", ".next"])
+
+const sourceFiles = (dir, out = []) => {
+  let entries
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) sourceFiles(full, out)
+    } else if (SOURCE_FILE.test(entry.name) && !entry.name.endsWith(".d.ts")) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+const scriptKind = (file) =>
+  file.endsWith(".tsx") || file.endsWith(".jsx")
+    ? ts.ScriptKind.TSX
+    : /\.[cm]?js$/.test(file)
+      ? ts.ScriptKind.JS
+      : ts.ScriptKind.TS
+
+const literalText = (node) =>
+  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
+
+const directiveOf = (sourceFile) => {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break
+    const text = statement.expression.text
+    if (text === "use client" || text === "use server") return text
+  }
+  return null
+}
+
+/** Runtime import specifiers of a parsed file; erased type-only imports are left out. */
+const runtimeSpecifiers = (sourceFile) => {
+  const out = []
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause
+      const namedOnly =
+        clause &&
+        !clause.name &&
+        clause.namedBindings &&
+        ts.isNamedImports(clause.namedBindings) &&
+        clause.namedBindings.elements.length > 0 &&
+        clause.namedBindings.elements.every((element) => element.isTypeOnly)
+      if (!clause?.isTypeOnly && !namedOnly) {
+        const text = literalText(node.moduleSpecifier)
+        if (text) out.push(text)
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      const namedOnly =
+        node.exportClause &&
+        ts.isNamedExports(node.exportClause) &&
+        node.exportClause.elements.length > 0 &&
+        node.exportClause.elements.every((element) => element.isTypeOnly)
+      if (!node.isTypeOnly && !namedOnly) {
+        const text = literalText(node.moduleSpecifier)
+        if (text) out.push(text)
+      }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      const text = literalText(node.moduleReference.expression)
+      if (text) out.push(text)
+    } else if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+    ) {
+      const text = literalText(node.arguments[0])
+      if (text) out.push(text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return out
+}
+
+/** File on disk a local specifier names, as an absolute path, or null. */
+const localFile = (fromFile, specifier) => {
+  const bases = []
+  if (specifier.startsWith("@/")) {
+    const rest = specifier.slice(2)
+    // tsconfig maps @/components/tfl/* to registry/tfl/* first.
+    if (rest.startsWith("components/tfl/")) {
+      bases.push(path.join(ROOT, "registry/tfl", rest.slice("components/tfl/".length)))
+    }
+    bases.push(path.join(ROOT, rest))
+  } else if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    bases.push(path.resolve(path.dirname(fromFile), specifier))
+  } else return null
+  for (const base of bases) {
+    for (const ext of EXTENSIONS) {
+      if (SOURCE_FILE.test(base + ext) && isFile(base + ext)) return base + ext
+    }
+    for (const ext of EXTENSIONS.slice(1, 6)) {
+      if (isFile(path.join(base, "index" + ext))) return path.join(base, "index" + ext)
+    }
+  }
+  return null
+}
+
+const knownServerOnly = (target) =>
+  /^lib\/redis$/.test(target) ||
+  /^lib\/landing\/(?:font-metrics|tagline-gate)$/.test(target) ||
+  target === "lib/tfl/homepage-live/fixture" ||
+  // lib/dev is server-side tooling, except the browser-safe graph constants.
+  (/^lib\/dev(?:\/|$)/.test(target) && target !== "lib/dev/component-graph/types")
+
+/**
+ * Repo files that client code cannot bundle: they import a Node builtin or a
+ * Next server-only module, directly or through other files. A "use server"
+ * file is a Server Action boundary, which client code may import.
+ */
+const serverGraph = (() => {
+  const modules = new Map()
+  for (const dir of ["app", "lib", "components", "hooks", "registry"]) {
+    for (const file of sourceFiles(path.join(ROOT, dir))) {
+      const sourceFile = ts.createSourceFile(
+        file,
+        fs.readFileSync(file, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        scriptKind(file)
+      )
+      modules.set(file, {
+        directive: directiveOf(sourceFile),
+        specifiers: runtimeSpecifiers(sourceFile),
+      })
+    }
+  }
+  const serverOnly = new Set()
+  for (const [file, info] of modules) {
+    if (knownServerOnly(stripExtension(toRepoPath(file)))) serverOnly.add(file)
+    else if (info.specifiers.some(isServerPackage)) serverOnly.add(file)
+  }
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const [file, info] of modules) {
+      if (serverOnly.has(file) || info.directive === "use server") continue
+      for (const specifier of info.specifiers) {
+        const target = localFile(file, specifier)
+        if (target && serverOnly.has(target) && modules.get(target)?.directive !== "use server") {
+          serverOnly.add(file)
+          changed = true
+          break
+        }
+      }
+    }
+  }
+  return { modules, serverOnly }
+})()
+
+const isServerOnly = (filename, specifier, client) => {
+  if (isNodeBuiltin(specifier) || specifier === "server-only" || /^redis(?:\/|$)/.test(specifier)) {
     return true
   }
+  if (client && NEXT_SERVER_ONLY.test(specifier)) return true
   const target = resolvedTarget(filename, specifier)
   if (target === null) return false
-  if (/^lib\/redis$/.test(target)) return true
-  if (/^lib\/landing\/(?:font-metrics|tagline-gate)$/.test(target)) return true
-  if (target === "lib/tfl/homepage-live/fixture") return true
-  // lib/dev is server-side tooling, except the browser-safe graph constants.
-  if (/^lib\/dev(?:\/|$)/.test(target) && target !== "lib/dev/component-graph/types") return true
-  return false
+  if (knownServerOnly(target)) return true
+  if (!client) return false
+  const file = localFile(filename, specifier)
+  if (!file) return false
+  return (
+    serverGraph.serverOnly.has(file) && serverGraph.modules.get(file)?.directive !== "use server"
+  )
 }
 
 const registry = JSON.parse(fs.readFileSync(path.join(ROOT, "registry.json"), "utf8"))
@@ -74,16 +258,16 @@ const itemsByName = new Map(registryItems.map((item) => [item.name, item]))
 
 const dependencyName = (dep) => dep.match(/\/r\/([^./]+)\.json$/)?.[1]
 
+const installedPath = (file) => stripExtension(file.target ?? file.path)
+
+/** Installed paths an item and its registryDependencies copy into a consumer. */
 const providedBy = (name, seen = new Set()) => {
   if (seen.has(name)) return []
   seen.add(name)
   const item = itemsByName.get(name)
   if (!item) return []
   const out = []
-  for (const file of item.files ?? []) {
-    out.push(stripExtension(file.path))
-    if (file.target) out.push(stripExtension(file.target))
-  }
+  for (const file of item.files ?? []) out.push(installedPath(file))
   for (const dep of item.registryDependencies ?? []) {
     const child = dependencyName(dep)
     if (child) out.push(...providedBy(child, seen))
@@ -93,6 +277,14 @@ const providedBy = (name, seen = new Set()) => {
 
 const allShipped = new Set(registryItems.flatMap((item) => providedBy(item.name)))
 
+/** Source path -> path the file is installed at in a consumer. */
+const installedBySource = new Map()
+for (const item of registryItems) {
+  for (const file of item.files ?? []) {
+    installedBySource.set(stripExtension(file.path), installedPath(file))
+  }
+}
+
 const ownersOf = (repoPath) =>
   registryItems.filter((item) =>
     (item.files ?? []).some((file) => stripExtension(file.path) === repoPath)
@@ -101,17 +293,34 @@ const ownersOf = (repoPath) =>
 const isRegistryAllowed = (target) =>
   target === "lib/utils" || target.startsWith("components/ui/")
 
-/** A relative import from registry/ must land on a file its item ships. */
+const resolvesToProvided = (provided, installedTarget) =>
+  provided.has(installedTarget) ||
+  provided.has(installedTarget + "/index")
+
+/**
+ * A local import from registry/ must land, after installation, on a file its
+ * item ships. Relative imports resolve from the importing file's installed
+ * target, because registry/ files move to components/ when installed.
+ */
 const isUnshippedRegistryImport = (filename, specifier) => {
   const relative = specifier.startsWith("./") || specifier.startsWith("../")
   if (!relative && !specifier.startsWith("@/")) return false
-  const target = resolvedTarget(filename, specifier)
-  if (target === null || isRegistryAllowed(target)) return false
-  // Alias imports keep the original rule: app/ and lib/dev are never shipped.
-  if (!relative) return /^(?:app|lib\/dev)(?:\/|$)/.test(target)
-  const owners = ownersOf(stripExtension(toRepoPath(filename)))
-  if (owners.length === 0) return !allShipped.has(target)
-  return owners.some((owner) => !new Set(providedBy(owner.name)).has(target))
+  const source = stripExtension(toRepoPath(filename))
+  const owners = ownersOf(source)
+  if (!relative) {
+    const target = resolvedTarget(filename, specifier)
+    if (target === null || isRegistryAllowed(target)) return false
+    // Alias imports keep the original rule: app/ and lib/dev are never shipped.
+    if (/^(?:app|lib\/dev)(?:\/|$)/.test(target)) return true
+    return false
+  }
+  const installedImporter = installedBySource.get(source) ?? source
+  const landed = stripExtension(
+    path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
+  )
+  if (isRegistryAllowed(landed)) return false
+  if (owners.length === 0) return !resolvesToProvided(allShipped, landed)
+  return owners.some((owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed))
 }
 
 const literalSource = (node) => {
@@ -152,21 +361,32 @@ const importsRule = {
   create(context) {
     const mode = context.options[0]?.mode ?? "server"
     const filename = context.filename
+    const rel = toRepoPath(filename)
+    // Hooks and registry files ship to client bundles; components only when marked.
+    let client = /^(?:hooks|registry)\//.test(rel)
     const check = (node, sourceNode, typeOnly) => {
       const specifier = literalSource(sourceNode)
       if (specifier === null) return
       if (mode === "registry" && isUnshippedRegistryImport(filename, specifier)) {
         context.report({ node, message: registryMessage })
       }
-      if (!typeOnly && isServerOnly(filename, specifier)) {
+      if (!typeOnly && isServerOnly(filename, specifier, client)) {
         context.report({ node, message: serverMessage })
       }
     }
     return {
+      Program: (program) => {
+        if (!/^(?:hooks|registry)\//.test(rel)) client = hasUseClient(program)
+      },
       ImportDeclaration: (node) => check(node, node.source, isTypeOnly(node)),
       ExportNamedDeclaration: (node) => node.source && check(node, node.source, isTypeOnly(node)),
       ExportAllDeclaration: (node) => node.source && check(node, node.source, isTypeOnly(node)),
       ImportExpression: (node) => check(node, node.source, false),
+      TSImportEqualsDeclaration: (node) =>
+        node.moduleReference?.expression &&
+        check(node, node.moduleReference.expression, node.importKind === "type"),
+      "CallExpression[callee.name='require']": (node) =>
+        node.arguments[0] && check(node, node.arguments[0], false),
     }
   },
 }
@@ -191,11 +411,16 @@ const clientDirectiveRule = {
     return {
       Program: (program) => {
         client = hasUseClient(program)
+        inner.Program(program)
       },
       ImportDeclaration: guard(inner.ImportDeclaration),
       ExportNamedDeclaration: guard(inner.ExportNamedDeclaration),
       ExportAllDeclaration: guard(inner.ExportAllDeclaration),
       ImportExpression: guard(inner.ImportExpression),
+      TSImportEqualsDeclaration: guard(inner.TSImportEqualsDeclaration),
+      "CallExpression[callee.name='require']": guard(
+        inner["CallExpression[callee.name='require']"]
+      ),
     }
   },
 }
