@@ -312,7 +312,8 @@ export const ROW_HOVER =
  * left and right alike, so a classic scrollbar never leaves a dead strip. Wheel, touch and keyboard
  * still scroll it.
  */
-export const SCROLL_HIDDEN_BAR = "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+export const SCROLL_HIDDEN_BAR =
+  "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden scroll-fade [--scroll-fade-size:2rem]"
 
 const pointOfRow = (row: StopRow): ExplorerPoint => ({
   id: row.id,
@@ -582,6 +583,8 @@ export const PlaceSearch = ({
   const [resultsHeight, setResultsHeight] = useState<number | null>(null)
   const [resultsMax, setResultsMax] = useState(84)
   const [activeId, setActiveId] = useState<string | null>(null)
+  // Counts keyboard moves, so the option they land on is scrolled into view (the pointer's are not).
+  const [keyMoves, setKeyMoves] = useState(0)
   const [expanded, setExpanded] = useState<{ query: string; all: boolean }>({
     query: "",
     all: false,
@@ -603,6 +606,15 @@ export const PlaceSearch = ({
   const keyboardRef = useRef(0)
   const listId = useId()
   const optionId = (id: string) => `${listId}-${id}`
+
+  // Arrow, Home and End can land on an option outside the visible list; bring it in, so Enter
+  // never picks something the person cannot see. The list hides its scrollbar.
+  useEffect(() => {
+    if (keyMoves === 0 || !activeId) return
+    document
+      .getElementById(`${listId}-${activeId}`)
+      ?.scrollIntoView({ block: "nearest" })
+  }, [keyMoves, activeId, listId])
 
   const kitRef = useRef<StopSearchKit | null>(null)
   const mapPointStoreRef = useRef(new Map<string, ExplorerPoint>())
@@ -1304,6 +1316,7 @@ export const PlaceSearch = ({
                         nextActiveIndex(active, event.key, options.length)
                       ]?.id ?? null
                     )
+                    setKeyMoves((moves) => moves + 1)
                     return
                   }
                   if (event.key === "Enter") {

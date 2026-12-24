@@ -49,17 +49,55 @@ for (const width of [1440, 390]) {
   })
 }
 
-for (const [part, add] of [
-  ["Buses", undefined],
-  ["Line status", undefined],
-  ["River boats", "Add River boats to the board"],
-  ["Cycle hire", "Add Cycle hire to the board"],
+for (const [part, add, section] of [
+  ["Buses", undefined, 'section[aria-labelledby="customise-bus-stops"]'],
+  ["River boats", "Add River boats to the board", '[aria-label="Piers, in board order"]'],
+  ["Cycle hire", "Add Cycle hire to the board", 'section[aria-labelledby="customise-cycle-docks"]'],
 ] as const) {
-  test(`${part} editor without WebGL opens with the map note instead of the error page`, async ({ page }) => {
+  test(`${part} editor without WebGL opens with the map note, and still adds and removes from its nearby list`, async ({ page }) => {
     test.setTimeout(90_000)
     await page.setViewportSize({ width: 1440, height: 900 })
     await openEditor(page, part, add)
     await expect(page.locator(`${sheet} [data-map-unavailable]`).first()).toBeVisible({ timeout: 30_000 })
     await noCrash(page)
+
+    const chosen = page.locator(`${sheet} ${section} [data-search-id]`)
+    const before = await chosen.count()
+    const nearby = page.locator(`${sheet} [data-nearby-list]`)
+    await expect(nearby.locator("li").first()).toBeVisible({ timeout: 30_000 })
+    if (part === "Cycle hire") {
+      // A nearby dock row is one button that adds the dock.
+      await nearby.locator("li button").first().click()
+      await expect(chosen).toHaveCount(before + 1)
+      await chosen.first().getByRole("button", { name: /^Take .* out$/ }).click()
+    } else {
+      const candidate = nearby.locator("[data-search-id]").filter({ has: page.locator("[data-add-mark]") }).first()
+      await expect(candidate).toBeVisible({ timeout: 30_000 })
+      const id = await candidate.getAttribute("data-search-id")
+      await candidate.locator("button").first().click()
+      await expect(nearby.locator(`[data-search-id="${id}"] [data-chosen-mark]`)).toBeVisible()
+      await expect(chosen).toHaveCount(before + 1)
+      await page.locator(`${sheet} ${section} [data-search-id="${id}"]`).getByRole("button", { name: /^(Remove|Take) / }).click()
+    }
+    await expect(chosen).toHaveCount(before)
+    await noCrash(page)
   })
 }
+
+test("Line status editor without WebGL opens with the map note, and still hides and shows a line", async ({ page }) => {
+  test.setTimeout(90_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openEditor(page, "Line status")
+  await expect(page.locator(`${sheet} [data-map-unavailable]`).first()).toBeVisible({ timeout: 30_000 })
+  await noCrash(page)
+
+  const row = page.locator(`${sheet} [data-network-lines] [data-status-line]`).filter({ has: page.locator("[data-chosen-mark]") }).first()
+  await expect(row).toBeVisible({ timeout: 30_000 })
+  const id = await row.getAttribute("data-status-line")
+  const line = page.locator(`${sheet} [data-network-lines] [data-status-line="${id}"]`)
+  await line.getByRole("button").click()
+  await expect(line.locator("[data-add-mark]")).toBeVisible()
+  await line.getByRole("button").click()
+  await expect(line.locator("[data-chosen-mark]")).toBeVisible()
+  await noCrash(page)
+})
