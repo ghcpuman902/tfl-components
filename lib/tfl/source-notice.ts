@@ -67,14 +67,23 @@ const PROVIDER_CLASSES = new Map<
 
 const ENV_VAR_RE = /^[A-Z][A-Z0-9_]{0,63}$/
 const CONFIG_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
-const PROVIDER_ID_RE = /^[a-z][a-z0-9-]{0,31}$/
 
 /**
- * True for identifier-shaped values that look like a leaked secret: a run of
- * 24+ hex characters (with or without a short prefix such as sk_), or a
- * 32+ character token with digits and no word separators.
+ * Well-known secret prefixes (Stripe, GitHub, Slack, Google, AWS) followed by
+ * 8+ token characters. Case-insensitive except AIza and AKIA, which are
+ * issued in that case; real names such as apiKey, API_KEY and password stay.
+ */
+const SECRET_PREFIX_RE =
+  /^(?:(?:sk|pk|rk|api|tok|sec|pat|gh[pousr]|xox[abprs])[_-]?[A-Za-z0-9_-]{8,}|(?:AIza|AKIA)[_-]?[A-Za-z0-9_-]{8,})$/i
+
+/**
+ * True for identifier-shaped values that look like a leaked secret: a
+ * well-known secret prefix, a run of 24+ hex characters (with or without a
+ * short prefix such as sk_), or a 32+ character token with digits and no
+ * word separators.
  */
 const looksLikeSecretIdentifier = (value: string): boolean => {
+  if (SECRET_PREFIX_RE.test(value)) return true
   const body = value.replace(/^(?:sk|pk|rk)[_-]/i, "")
   if (/[0-9a-f]{24,}/i.test(body)) return true
   return value.length >= 32 && !/[_-]/.test(value) && /[0-9]/.test(value)
@@ -84,8 +93,6 @@ const isEnvVarName = (value: string): boolean =>
   ENV_VAR_RE.test(value) && !looksLikeSecretIdentifier(value)
 const isConfigKey = (value: string): boolean =>
   CONFIG_KEY_RE.test(value) && !looksLikeSecretIdentifier(value)
-const isProviderId = (value: string): boolean =>
-  PROVIDER_ID_RE.test(value) && !looksLikeSecretIdentifier(value)
 
 const isTravelMode = (value: string | undefined): value is TravelMode =>
   value !== undefined && TRAVEL_MODES.has(value)
@@ -110,39 +117,64 @@ const strings = (value: unknown): string[] =>
     ? value.filter((item): item is string => typeof item === "string")
     : []
 
-/** Query names that carry a secret: `key`, `refresh_token`, `client_secret`, `api-key`. */
-const SECRET_QUERY_KEY_RE =
-  /(^|[_-])(key|token|secret|pass|password|passwd|auth|sig|signature|credential|credentials|jwt|session|apikey)$|^(key|token|secret|pass|password|passwd|auth|sig|signature|credential|credentials|jwt|session|apikey|pwd)$/i
-
 const RELATIVE_BASE = "https://tfl-notice.invalid"
 
-const credentialPatterns = (): RegExp[] => [
-  /\b[0-9a-f]{16,}\b/gi,
-  /\b[A-Za-z0-9_-]{28,}\b/g,
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
-  /\b(?:bearer|basic)\s+\S+/gi,
-  /(?:^|[\s/"'(=])[^\s/:@]+:[^\s/@]+@[^\s/]+/gi,
-  /\/\/[^\s/@]*@/g,
-  /\b(?:api[_-]?key|app[_-]?key|access[_-]?token|client[_-]?secret|key|token|secret|password|passwd|pwd|auth|sig)\s*[=:]\s*\S+/gi,
+/**
+ * Parameter names that carry a secret, after lowercasing and dropping _ and -.
+ * Short words match only as the whole name or a _/- segment, so "monkey" and
+ * "design" stay; longer words also match camelCase such as refreshToken.
+ */
+const SECRET_PARAM_WORDS = new Set([
+  "key",
+  "token",
+  "secret",
+  "pass",
+  "password",
+  "passwd",
+  "pwd",
+  "auth",
+  "sig",
+  "signature",
+  "credential",
+  "credentials",
+  "jwt",
+  "session",
+  "sessionid",
+  "apikey",
+  "appkey",
+  "clientsecret",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "authtoken",
+  "sessiontoken",
+  "bearertoken",
+  "xapikey",
+])
+const SECRET_PARAM_SUFFIXES = [
+  "token",
+  "secret",
+  "password",
+  "passwd",
+  "credential",
+  "credentials",
+  "signature",
+  "apikey",
+  "appkey",
+  "sessionid",
 ]
 
-/** True when text holds anything that looks like a key, token or login. */
-export const hasCredential = (value: string): boolean =>
-  credentialPatterns().some((pattern) => pattern.test(value))
+const normalizeParamName = (key: string): string =>
+  key.toLowerCase().replace(/[_-]/g, "")
 
-/** Drops text that looks like a key or token, in case one leaks into a field. */
-export const scrubSecrets = (value: string): string => {
-  let next = value
-  for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
-  return next.replace(/\s{2,}/g, " ").trim()
-}
-
-const hasSecretQuery = (url: URL): boolean => {
-  for (const [key, value] of url.searchParams) {
-    if (SECRET_QUERY_KEY_RE.test(key)) return true
-    if (hasCredential(`${key}=${value}`)) return true
-  }
-  return url.search !== "" && hasCredential(decodeURIComponentSafe(url.search))
+const isSecretParamName = (key: string): boolean => {
+  if (SECRET_PARAM_WORDS.has(normalizeParamName(key))) return true
+  if (
+    key.split(/[_-]/).some((part) => SECRET_PARAM_WORDS.has(part.toLowerCase()))
+  )
+    return true
+  const normalized = normalizeParamName(key)
+  return SECRET_PARAM_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
 }
 
 const decodeURIComponentSafe = (value: string): string => {
@@ -153,10 +185,177 @@ const decodeURIComponentSafe = (value: string): string => {
   }
 }
 
+/** Decodes percent-encoding up to three times, so double-encoding is seen. */
+const decodeRepeated = (value: string): string[] => {
+  const forms = [value]
+  let current = value
+  for (let i = 0; i < 3; i++) {
+    const next = decodeURIComponentSafe(current)
+    if (next === current) break
+    forms.push(next)
+    current = next
+  }
+  return forms
+}
+
+const paramsHaveSecret = (params: URLSearchParams): boolean => {
+  for (const [key, value] of params) {
+    if (
+      isSecretParamName(key) ||
+      isSecretParamName(decodeURIComponentSafe(key))
+    )
+      return true
+    if (hasCredentialText(key + "=" + value)) return true
+  }
+  return false
+}
+
+/** Checks k=v pairs in a query or fragment, including nested ?... parts. */
+const queryTextHasSecret = (text: string, depth = 0): boolean => {
+  for (const form of decodeRepeated(text)) {
+    const body = form.replace(/^[#?!/]+/, "")
+    if (paramsHaveSecret(new URLSearchParams(body))) return true
+    const nested = body.indexOf("?")
+    if (
+      nested >= 0 &&
+      paramsHaveSecret(new URLSearchParams(body.slice(nested + 1)))
+    )
+      return true
+    if (depth < 2) {
+      for (const [, value] of new URLSearchParams(body)) {
+        if (/[?=]/.test(value) && queryTextHasSecret(value, depth + 1))
+          return true
+      }
+    }
+  }
+  return false
+}
+
+/** True when a URL's query or fragment carries a secret parameter. */
+const hasSecretParams = (url: URL): boolean => {
+  if (url.search !== "" && queryTextHasSecret(url.search)) return true
+  if (url.hash !== "" && queryTextHasSecret(url.hash)) return true
+  return false
+}
+
+const credentialPatterns = (): RegExp[] => [
+  /\b[0-9a-f]{16,}\b/gi,
+  /\b[A-Za-z0-9_-]{28,}\b/g,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
+  /\b(?:bearer|basic)\s+\S+/gi,
+  /(?:^|[\s/"'(=])[^\s/:@]+:[^\s/@]+@[^\s/]+/gi,
+  /\/\/[^\s/@]*@/g,
+]
+
+const ASSIGNMENT_RE = /([A-Za-z0-9_.-]+)\s*([:=])\s*(\S+)/g
+
+const CREDENTIAL_LABEL_SUFFIXES = [
+  "password",
+  "passwd",
+  "pwd",
+  "secret",
+  "token",
+  "apikey",
+  "appkey",
+  "auth",
+  "signature",
+  "sig",
+  "credential",
+  "credentials",
+  "jwt",
+  "session",
+  "pass",
+  "key",
+]
+
+/**
+ * True for labels such as password, NROD_PASSWORD, refresh_token, apiKey.
+ * The credential word must start the label or follow _, -, . or a camelCase
+ * boundary, so "compass=1" is not a credential. A bare "key:" is prose
+ * ("key: value"); "key=" is an assignment.
+ */
+const isCredentialLabel = (label: string, separator: string): boolean => {
+  const lower = label.toLowerCase()
+  for (const suffix of CREDENTIAL_LABEL_SUFFIXES) {
+    if (!lower.endsWith(suffix)) continue
+    const start = label.length - suffix.length
+    if (suffix === "key" && separator === ":" && start === 0) continue
+    if (start === 0) return true
+    const before = label[start - 1]!
+    if (before === "_" || before === "-" || before === ".") return true
+    if (/[a-z0-9]/.test(before) && /[A-Z]/.test(label[start]!)) return true
+  }
+  return false
+}
+
+const hasCredentialAssignment = (value: string): boolean => {
+  for (const match of value.matchAll(ASSIGNMENT_RE)) {
+    if (isCredentialLabel(match[1]!, match[2]!)) return true
+  }
+  return false
+}
+
+/** URL-like pieces of text, plus bare ?query and #fragment pieces. */
+const URL_IN_TEXT_RE =
+  /(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s"'<>]+|\/?[^\s"'<>/?#]*[?#][^\s"'<>]*/gi
+
+const textUrlHasSecret = (candidate: string): boolean => {
+  const trimmed = candidate.replace(/[),.;:]+$/, "")
+  for (const form of decodeRepeated(trimmed)) {
+    if (/[?#]/.test(form)) {
+      try {
+        const url = new URL(form, RELATIVE_BASE)
+        if (hasSecretParams(url)) return true
+      } catch {
+        // Fall through to scanning the raw query and fragment.
+      }
+      const cut = form.search(/[?#]/)
+      if (queryTextHasSecret(form.slice(cut))) return true
+    }
+  }
+  return false
+}
+
+const hasSecretParamsInText = (value: string): boolean => {
+  for (const form of decodeRepeated(value)) {
+    for (const candidate of form.match(URL_IN_TEXT_RE) ?? []) {
+      if (textUrlHasSecret(candidate)) return true
+    }
+  }
+  return false
+}
+
+/** Keys, tokens and logins in free text, without looking at URL parameters. */
+function hasCredentialText(value: string): boolean {
+  return (
+    credentialPatterns().some((pattern) => pattern.test(value)) ||
+    hasCredentialAssignment(value)
+  )
+}
+
+/** True when text holds anything that looks like a key, token or login. */
+export const hasCredential = (value: string): boolean =>
+  decodeRepeated(value).some(
+    (form) => hasCredentialText(form) || hasSecretParamsInText(form)
+  )
+
+/** Drops text that looks like a key or token, in case one leaks into a field. */
+export const scrubSecrets = (value: string): string => {
+  let next = value
+  for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
+  next = next.replace(ASSIGNMENT_RE, (whole, label: string, sep: string) =>
+    isCredentialLabel(label, sep) ? "" : whole
+  )
+  next = next.replace(URL_IN_TEXT_RE, (candidate) =>
+    textUrlHasSecret(candidate) ? "" : candidate
+  )
+  return next.replace(/\s{2,}/g, " ").trim()
+}
+
 /**
  * Only http(s) and site-relative links without credentials are rendered.
  * Anything else (`javascript:`, `data:`, protocol-relative, backslashes,
- * control characters, URL logins, secret query parameters) is dropped.
+ * control characters, URL logins, secret query or fragment parameters) is dropped.
  */
 export const safeHref = (
   value: unknown
@@ -170,7 +369,7 @@ export const safeHref = (
   if (raw.startsWith("/")) {
     try {
       const resolved = new URL(raw, RELATIVE_BASE)
-      if (resolved.origin !== RELATIVE_BASE || hasSecretQuery(resolved)) {
+      if (resolved.origin !== RELATIVE_BASE || hasSecretParams(resolved)) {
         return null
       }
       const href = `${resolved.pathname}${resolved.search}${resolved.hash}`
@@ -185,7 +384,7 @@ export const safeHref = (
     const url = new URL(raw)
     if (url.protocol !== "https:" && url.protocol !== "http:") return null
     if (url.username !== "" || url.password !== "") return null
-    if (hasSecretQuery(url)) return null
+    if (hasSecretParams(url)) return null
     return { href: url.href, external: true }
   } catch {
     return null
@@ -254,9 +453,11 @@ export const normalizeSourceIssue = (input: unknown): SourceIssue | null => {
     case "rate-limited":
       return { type, providerId, name, retryAfterMs: num(input.retryAfterMs) }
     case "no-coverage": {
+      // A missing mode stays unknown; only an unrecognized mode drops the issue.
+      if (input.mode == null) return { type, providerId, name }
       const mode = str(input.mode)
-      if (mode !== undefined && !isTravelMode(mode)) return null
-      return { type, providerId, name, mode: isTravelMode(mode) ? mode : "bus" }
+      if (!isTravelMode(mode)) return null
+      return { type, providerId, name, mode }
     }
     default:
       return { type: "unavailable", providerId, name }
@@ -301,17 +502,21 @@ const configHint = (
   const providerClass = PROVIDER_CLASSES.get(providerId)
   const feed = credentials.kind === "url"
   const thing = account ? "login" : feed ? "feed URL" : "key"
+  // tfl-ts 2.18.0 reads appKey from the TflClient config itself
+  // (TflClientConfig.appKey or TFL_APP_KEY), not from the providers array.
   const config =
     configKeys.length === 0
       ? undefined
-      : providerClass
-        ? `pass \`providers: [new ${providerClass.className}({ ${configKeys
-            .map((key) => {
-              const option = providerClass.options.get(key)
-              return option && option !== key ? `${option}: ${key}` : key
-            })
-            .join(", ")} })]\` to tfl-ts`
-        : `pass the ${thing} in the \`providers\` array (${codeList(configKeys)}) to tfl-ts`
+      : providerId === "tfl-unified"
+        ? `pass \`{ ${configKeys.join(", ")} }\` to TflClient`
+        : providerClass
+          ? `pass \`providers: [new ${providerClass.className}({ ${configKeys
+              .map((key) => {
+                const option = providerClass.options.get(key)
+                return option && option !== key ? `${option}: ${key}` : key
+              })
+              .join(", ")} })]\` to tfl-ts`
+          : `pass the ${thing} in the \`providers\` array (${codeList(configKeys)}) to tfl-ts`
   if (env.length > 0 && config) return `Set ${codeList(env)}, or ${config}.`
   if (env.length > 0) {
     return `Set ${codeList(env)}, or pass the ${thing} in the provider config.`
@@ -360,10 +565,9 @@ const endSentence = (text: string): string =>
 /** Display name with secrets removed; falls back when nothing safe is left. */
 const displayName = (issue: SourceIssue): string => {
   const raw = issue.name ?? issue.providerId
+  if (hasCredential(raw) || looksLikeSecretIdentifier(raw)) return "This source"
   const clean = scrubSecrets(raw)
-  if (clean && clean === raw.trim()) return clean
-  if (clean && !hasCredential(raw)) return clean
-  return "This source"
+  return clean || "This source"
 }
 
 const visitorHeadline = (issues: readonly SourceIssue[]): string => {
@@ -386,21 +590,24 @@ const visitorHeadline = (issues: readonly SourceIssue[]): string => {
 
 const developerLine = (
   issue: SourceIssue,
-  now?: number
+  now: number | undefined,
+  arrivalsFromTfl: boolean,
+  index: number
 ): SourceNoticeLine | null => {
   const name = displayName(issue)
-  const providerId = isProviderId(issue.providerId) ? issue.providerId : ""
+  // Keys are not rendered, so the original provider id keeps custom ids apart.
   const key =
     issue.type === "no-coverage"
-      ? `${providerId || "source"}:${issue.type}:${issue.mode}`
-      : `${providerId || "source"}:${issue.type}`
-  const arrivalsDetail =
-    issue.providerId === "tfl-unified"
-      ? undefined
-      : "Arrivals still come from TfL."
+      ? `${index}:${issue.providerId}:${issue.type}:${issue.mode ?? "unknown"}`
+      : `${index}:${issue.providerId}:${issue.type}`
+  const arrivalsDetail = arrivalsFromTfl
+    ? "Arrivals still come from TfL."
+    : undefined
   switch (issue.type) {
     case "missing-credentials": {
-      const summary = scrubSecrets(issue.credentials.summary)
+      const summary = hasCredential(issue.credentials.summary)
+        ? ""
+        : scrubSecrets(issue.credentials.summary)
       const account = issue.credentials.kind === "username-password"
       const feed = issue.credentials.kind === "url"
       const needs = isPluralName(name) ? "They need" : "Needs"
@@ -410,7 +617,7 @@ const developerLine = (
         headline: summary
           ? `${name} ${be(name)} off. ${needs} ${needsPhrase(summary)}.`
           : `${name} ${be(name)} off.`,
-        hint: configHint(providerId, issue.credentials),
+        hint: configHint(issue.providerId, issue.credentials),
         links: [
           ...link(
             account
@@ -531,7 +738,10 @@ export const buildSourceNoticeLines = (
       },
     ]
   }
+  const arrivalsFromTfl = !normalized.some(
+    (issue) => issue.providerId === "tfl-unified"
+  )
   return normalized
-    .map((issue) => developerLine(issue, now))
+    .map((issue, index) => developerLine(issue, now, arrivalsFromTfl, index))
     .filter((line): line is SourceNoticeLine => line !== null)
 }

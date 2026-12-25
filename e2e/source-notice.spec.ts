@@ -230,7 +230,10 @@ test("live bus vehicles demo shows no missing-credentials notice when the person
   await page.goto("/docs/live-bus-vehicles")
   await expect.poll(() => tflCalls, { timeout: 30_000 }).toBeGreaterThan(0)
   await expect.poll(() => snapshotCalls, { timeout: 30_000 }).toBeGreaterThan(0)
-  await page.waitForTimeout(3_000)
+  // The provenance pill reads "fetched …" only once a fetch has succeeded.
+  await expect(page.getByText(/^fetched /).first()).toBeVisible({
+    timeout: 30_000,
+  })
   await expect(page.locator('[data-slot="source-notice"]')).toHaveCount(0)
   await expect(page.getByText("Bus GPS is off.")).toHaveCount(0)
   await expect(

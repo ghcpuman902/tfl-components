@@ -892,3 +892,192 @@ describe("SourceNotice review round 2", () => {
     )
   })
 })
+
+describe("SourceNotice review round 3", () => {
+  const MIXED = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY"
+  const TFL_MISSING = {
+    type: "missing-credentials",
+    providerId: "tfl-unified",
+    name: "TfL arrivals",
+    credentials: {
+      ...BODS,
+      envVars: ["TFL_APP_KEY"],
+      configKeys: ["appKey"],
+    },
+  }
+
+  it("drops credential assignments and secret-parameter URLs from text fields", () => {
+    for (const leak of [
+      "NROD_PASSWORD=hunter2",
+      "Relay NROD_PASSWORD=hunter2",
+      "See https://relay.example/?refresh_token=demo123",
+      "See https://relay.example/?id_token=demo123",
+      "See https://relay.example/#access_token=demo123",
+      "See https://relay.example/#id_token=demo123",
+      "clientSecret: demo123",
+      "refreshToken=demo123",
+    ]) {
+      const relay = render([
+        { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+      ])
+      assert.doesNotMatch(relay, /hunter2|demo123/, leak)
+      const named = text(
+        render([{ ...SAMPLES.stale, name: "Bus GPS " + leak }])
+      )
+      assert.doesNotMatch(named, /hunter2|demo123/, leak)
+      const summary = text(
+        render([
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ])
+      )
+      assert.doesNotMatch(summary, /hunter2|demo123/, leak)
+    }
+  })
+
+  it("keeps ordinary hint prose such as key: value", () => {
+    for (const relayHint of [
+      "Use key: value pairs in the relay config",
+      "Run the relay next to the app",
+      "See /docs?section=auth-guide for details",
+    ]) {
+      assert.match(
+        text(render([{ ...SAMPLES["unsupported-runtime"], relayHint }])),
+        new RegExp(relayHint.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "\\."),
+        relayHint
+      )
+    }
+  })
+
+  it("rejects sk_-prefixed mixed-case secrets in identifiers", () => {
+    for (const secret of [
+      "sk_" + MIXED,
+      "sk_live_AbCdEfGhIjKl",
+      "sk_AbCdEfGhIjKlMnOp",
+      "pk_test_AbCdEfGhIjKl",
+      "sk_abcdefgh",
+    ]) {
+      const cases: Record<string, unknown>[] = [
+        {
+          ...SAMPLES["missing-credentials"],
+          credentials: { ...BODS, envVars: [secret.toUpperCase()] },
+        },
+        {
+          ...SAMPLES["missing-credentials"],
+          credentials: { ...BODS, envVars: [], configKeys: [secret] },
+        },
+        {
+          ...SAMPLES["missing-credentials"],
+          providerId: secret.toLowerCase(),
+          name: undefined,
+        },
+      ]
+      for (const issue of cases) {
+        assert.doesNotMatch(
+          render([issue]),
+          new RegExp(secret.replace(/^(sk|pk)_/i, ""), "i"),
+          JSON.stringify(issue)
+        )
+      }
+    }
+    const copy = text(render([NROD_MISSING]))
+    assert.match(copy, /NROD_USERNAME and NROD_PASSWORD/)
+    assert.match(text(render([SAMPLES["missing-credentials"]])), /BODS_API_KEY/)
+    assert.match(text(render([TFL_MISSING])), /TFL_APP_KEY/)
+  })
+
+  it("rejects camelCase and fragment secret parameters in links", () => {
+    for (const href of [
+      "/docs?refreshToken=demo123",
+      "https://id.example/#id_token=demo123",
+      "/docs?apiKey=abc",
+      "/docs#?access_token=xyz",
+      "https://id.example/#/callback?id_token=xyz",
+      "/docs?redirect=%3Frefresh_token%3Dxyz",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    for (const href of [
+      "/docs?section=auth-guide",
+      "/docs#overview",
+      "https://example.com/?monkey=abc&page=2",
+      "/docs?design=1",
+    ]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?refreshToken=demo123",
+          docsUrl: "https://id.example/#id_token=demo123",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /demo123|<a /)
+  })
+
+  it("tfl-unified: tells developers to pass { appKey } to TflClient", () => {
+    const copy = text(render([TFL_MISSING]))
+    assert.match(copy, /Set TFL_APP_KEY ?, or pass \{ appKey \} to TflClient\./)
+    assert.doesNotMatch(copy, /providers/)
+    const bare = text(
+      render([
+        {
+          ...TFL_MISSING,
+          credentials: { ...TFL_MISSING.credentials, envVars: [] },
+        },
+      ])
+    )
+    assert.match(bare, /Set TFL_APP_KEY ?, or pass \{ appKey \} to TflClient\./)
+    assert.doesNotMatch(bare, /providers/)
+  })
+
+  it("drops the arrivals reassurance when any issue is TfL itself", () => {
+    const copy = text(
+      render([
+        {
+          type: "unavailable",
+          providerId: "tfl-unified",
+          name: "TfL arrivals",
+        },
+        { type: "stale", providerId: "bods", name: "Bus GPS", ageMs: 60_000 },
+      ])
+    )
+    assert.match(copy, /TfL arrivals aren't available right now\./)
+    assert.doesNotMatch(copy, /Arrivals still come from TfL/)
+    assert.match(text(render([SAMPLES.stale])), /Arrivals still come from TfL/)
+  })
+
+  it("uses mode-neutral copy when a no-coverage issue has no mode", () => {
+    for (const mode of [undefined, null]) {
+      const issue = {
+        type: "no-coverage",
+        providerId: "nrod",
+        name: "Trains",
+        mode,
+      }
+      assert.notEqual(normalizeSourceIssue(issue), null)
+      assert.equal(
+        text(render([issue], "visitor")),
+        "Some live data isn't available right now."
+      )
+      assert.doesNotMatch(text(render([issue])), /bus/i)
+    }
+  })
+
+  it("gives distinct custom providers distinct keys", () => {
+    const lines = buildSourceNoticeLines(
+      [
+        { type: "unavailable", providerId: "CustomA" },
+        { type: "unavailable", providerId: "CustomB" },
+      ],
+      "developer"
+    )
+    assert.equal(lines.length, 2)
+    assert.equal(new Set(lines.map((line) => line.key)).size, 2)
+  })
+})

@@ -89,7 +89,8 @@ export type SourceIssue =
       type: "no-coverage"
       providerId: ProviderId
       name?: string
-      mode: TravelMode
+      /** When missing, the notice uses mode-neutral copy. */
+      mode?: TravelMode
     }
   | { type: "unavailable"; providerId: ProviderId; name?: string }
 
