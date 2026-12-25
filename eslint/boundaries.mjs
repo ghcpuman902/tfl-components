@@ -30,26 +30,35 @@ const moduleKey = (value) => {
   return value.replace(/\.(?:[jt]sx?)$/, "")
 }
 
-/**
- * Specifiers that name a directory: ".", "..", a trailing "/", or a last
- * segment of "." or "..", as in "./folder/.". They resolve only to the
- * directory's index, never to a sibling file with the directory's name.
- */
-const isDirectorySpecifier = (specifier) =>
-  specifier.endsWith("/") || /(?:^|\/)\.\.?$/.test(specifier)
-
-/** Relative specifiers, including the bare directory forms "." and "..". */
-const isRelativeSpecifier = (specifier) =>
-  specifier === "." ||
-  specifier === ".." ||
-  specifier.startsWith("./") ||
-  specifier.startsWith("../")
-
 /** Errors that mean a file or directory vanished, as a concurrent run's temp files do. */
 const isMissing = (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR"
 
 /** Drop a bundler query or hash, as in "./styles.css?raw". */
 const stripSuffix = (specifier) => specifier.replace(/[?#].*$/, "")
+
+/** Drop query/hash and normalise Windows separators before path classification. */
+const normalizeSpecifier = (specifier) => stripSuffix(specifier).replace(/\\/g, "/")
+
+/**
+ * Specifiers that name a directory: ".", "..", a trailing "/", or a last
+ * segment of "." or "..", as in "./folder/.". They resolve only to the
+ * directory's index, never to a sibling file with the directory's name.
+ */
+const isDirectorySpecifier = (specifier) => {
+  const clean = normalizeSpecifier(specifier)
+  return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
+}
+
+/** Relative specifiers, including the bare directory forms "." and "..". */
+const isRelativeSpecifier = (specifier) => {
+  const clean = normalizeSpecifier(specifier)
+  return (
+    clean === "." ||
+    clean === ".." ||
+    clean.startsWith("./") ||
+    clean.startsWith("../")
+  )
+}
 
 /** An emitted .js specifier can name the .ts source it was compiled from. */
 const EMITTED_TO_SOURCE = {
@@ -72,7 +81,7 @@ const toRepoPath = (absolute) =>
 
 /** Repo-relative path a local specifier points at, or null for a package. */
 const localTarget = (filename, rawSpecifier) => {
-  const specifier = stripSuffix(rawSpecifier)
+  const specifier = normalizeSpecifier(rawSpecifier)
   let absolute
   if (specifier.startsWith("@/")) absolute = path.join(ROOT, specifier.slice(2))
   else if (isRelativeSpecifier(specifier)) {
@@ -97,7 +106,7 @@ const isFile = (candidate) => {
 const resolvedTarget = (filename, specifier) => {
   const target = localTarget(filename, specifier)
   if (target === null) return null
-  const written = stripSuffix(specifier)
+  const written = normalizeSpecifier(specifier)
   if (isDirectorySpecifier(written)) {
     const base = path.join(ROOT, target)
     for (const ext of EXTENSIONS.slice(1)) {
@@ -145,7 +154,7 @@ const NEXT_SERVER_ONLY =
   /^(?:server-only|next\/(?:headers|server|cache|og)|flags\/next)(?:\/|$)/
 
 const isServerPackage = (rawSpecifier) => {
-  const specifier = stripExtension(stripSuffix(rawSpecifier))
+  const specifier = stripExtension(normalizeSpecifier(rawSpecifier))
   return (
     isNodeBuiltin(specifier) || NEXT_SERVER_ONLY.test(specifier) || /^redis(?:\/|$)/.test(specifier)
   )
@@ -267,7 +276,7 @@ const runtimeSpecifiers = (sourceFile) => {
 
 /** File on disk a local specifier names, as an absolute path, or null. */
 const localFile = (fromFile, rawSpecifier) => {
-  const specifier = stripSuffix(rawSpecifier)
+  const specifier = normalizeSpecifier(rawSpecifier)
   const bases = []
   if (specifier.startsWith("@/")) {
     const rest = specifier.slice(2)
@@ -385,7 +394,7 @@ const serverGraph = (() => {
 })()
 
 const isServerOnly = (filename, rawSpecifier, client) => {
-  const specifier = stripSuffix(rawSpecifier)
+  const specifier = normalizeSpecifier(rawSpecifier)
   const bare = stripExtension(specifier)
   if (isNodeBuiltin(bare) || bare === "server-only" || /^redis(?:\/|$)/.test(bare)) {
     return true
@@ -472,51 +481,76 @@ const isRegistryAllowed = (target, owners) => {
   return owners.every((owner) => uiDependenciesOf(owner.name).includes(target))
 }
 
+/** Directory index path for a normalised consumer-relative path. */
+const indexCandidate = (landedPath) => {
+  const clean = landedPath.replace(/\/+$/, "")
+  return clean === "" || clean === "." ? "index" : `${clean}/index`
+}
+
+/**
+ * Normalise ./ and ../ segments in a consumer-relative path. Leading ..
+ * segments that climb above the consumer's project root are kept so the caller
+ * can reject them.
+ */
+const normalizeConsumerPath = (rawPath) => {
+  const parts = []
+  for (const part of rawPath.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop()
+      else parts.push(part)
+    } else parts.push(part)
+  }
+  return parts.join("/")
+}
+
 /**
  * A directory specifier such as ".", "..", "./" or "./folder/." names only
- * the directory's index, so it is shipped only when that index is.
+ * the directory's index, so it is shipped only when that index is. Ordinary
+ * file lookup uses moduleKey (so inside.js matches inside.ts), while directory
+ * index lookup keeps the written name (so inside.js never falls back to
+ * inside/index.ts).
  */
-const resolvesToProvided = (provided, installedTarget, directoryOnly) =>
+const resolvesToProvided = (provided, landedPath, directoryOnly) =>
   directoryOnly
-    ? provided.has(installedTarget.replace(/\/+$/, "") + "/index")
-    : provided.has(installedTarget) || provided.has(installedTarget + "/index")
+    ? provided.has(indexCandidate(landedPath))
+    : provided.has(moduleKey(landedPath)) || provided.has(indexCandidate(landedPath))
 
 /**
  * A local import from registry/ must land, after installation, on a file its
  * item ships. Relative imports resolve from the importing file's installed
  * target, because registry/ files move to components/ when installed.
  */
-const isUnshippedRegistryImport = (filename, specifier) => {
+const isUnshippedRegistryImport = (filename, rawSpecifier) => {
+  const specifier = normalizeSpecifier(rawSpecifier)
   const relative = isRelativeSpecifier(specifier)
   if (!relative && !specifier.startsWith("@/")) return false
   const source = moduleKey(toRepoPath(filename))
   const owners = ownersOf(source)
+  const directoryOnly = isDirectorySpecifier(specifier)
+  const installedImporter = installedBySource.get(source) ?? source
+  const rawLanded = relative
+    ? `${path.posix.dirname(installedImporter)}/${specifier}`
+    : specifier.slice(2)
+  const landedPath = normalizeConsumerPath(rawLanded)
+  // A local import that climbs above the consumer's project root cannot reach
+  // a shipped file, whatever the repo path resolves to.
+  if (landedPath === ".." || landedPath.startsWith("../")) return true
+  const landedKey = moduleKey(landedPath)
+  // Consumers have no registry/ folder: @/registry/... only resolves here.
+  if (!relative && /^registry(?:\/|$)/.test(landedKey)) return true
   // A directory specifier names only the directory's index, so the lib/utils
   // and declared UI exemptions, which provide ordinary files, never apply.
-  const directoryOnly = isDirectorySpecifier(specifier)
-  if (!relative) {
-    const target = resolvedTarget(filename, specifier)
-    if (target === null || (!directoryOnly && isRegistryAllowed(target, owners))) return false
-    // A components/ui alias that is not a declared shadcn dependency is unshipped.
-    if (!directoryOnly && target.startsWith("components/ui/")) return true
-    // Consumers have no registry/ folder: @/registry/... only resolves here.
-    if (/^registry(?:\/|$)/.test(stripExtension(specifier.slice(2)))) return true
-    // Site-only registry/ files are never installed, so their alias imports
-    // keep the original rule: app/ and lib/dev are never shipped.
-    if (owners.length === 0) return /^(?:app|lib\/dev)(?:\/|$)/.test(target)
+  if (!directoryOnly && isRegistryAllowed(landedKey, owners)) return false
+  // Site-only registry/ files are never installed, so their alias imports
+  // keep the original rule: app/, lib/dev and undeclared components/ui are blocked.
+  if (!relative && owners.length === 0) {
+    if (!directoryOnly && landedKey.startsWith("components/ui/")) return true
+    return /^(?:app|lib\/dev)(?:\/|$)/.test(landedKey)
   }
-  // Alias imports name the installed path in the consumer, so both forms are
-  // checked against what the item ships.
-  const installedImporter = installedBySource.get(source) ?? source
-  const landedPath = relative
-    ? path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
-    : path.posix.normalize(specifier.slice(2))
-  // A directory name keeps its extension: "./inside.js/." names inside.js/index.
-  const landed = directoryOnly ? landedPath : moduleKey(landedPath)
-  if (!directoryOnly && isRegistryAllowed(landed, owners)) return false
-  if (owners.length === 0) return !resolvesToProvided(allShipped, landed, directoryOnly)
+  if (owners.length === 0) return !resolvesToProvided(allShipped, landedPath, directoryOnly)
   return owners.some(
-    (owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed, directoryOnly)
+    (owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landedPath, directoryOnly)
   )
 }
 

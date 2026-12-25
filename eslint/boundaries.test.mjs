@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { ESLint } from "eslint"
@@ -949,7 +950,15 @@ describe("registry checks resolve directory specifiers to a shipped index", () =
         "scripts/check-registry-imports.ts",
         path.join(dir, "scripts/check-registry-imports.ts")
       )
-      fs.symlinkSync(path.resolve("node_modules"), path.join(dir, "node_modules"))
+      const nodeModules = (() => {
+        const local = path.resolve("node_modules")
+        if (fs.existsSync(local)) return local
+        const resolved = fileURLToPath(import.meta.resolve("eslint"))
+        const marker = path.sep + "node_modules" + path.sep
+        const idx = resolved.lastIndexOf(marker)
+        return idx !== -1 ? resolved.slice(0, idx + marker.length - 1) : local
+      })()
+      fs.symlinkSync(nodeModules, path.join(dir, "node_modules"))
       const script = [
         'import { ESLint } from "eslint"',
         'import { boundaries } from "./eslint/boundaries.mjs"',
@@ -989,14 +998,29 @@ describe("registry checks resolve directory specifiers to a shipped index", () =
       "@/components/demos/sub/inside/nested/..",
       "@/components/demos/sub/inside/",
       "@/components/demos/sub/inside",
+      "@/components/demos/sub/inside/index.js",
       "../../demos/sub/inside/.",
       "../../demos/sub/inside/",
       "../../demos/sub/inside",
-      "../../demos/sub/inside.js",
+      "../../demos/sub/inside/index.js",
     ]
     const results = shippedIndexResults(allowed)
     for (const specifier of allowed) {
       assert.deepEqual(results[specifier], [0, 0], specifier + ": " + JSON.stringify(results))
+    }
+  })
+
+  it("rejects extension-bearing imports when only an extensionless directory index is shipped", () => {
+    const rejected = [
+      "../../demos/sub/inside.js",
+      "@/components/demos/sub/inside.js",
+      "@/components/demos/sub/inside/../inside.js",
+      "../../demos/sub/inside.ts",
+      "@/components/demos/sub/inside.ts",
+    ]
+    const results = shippedIndexResults(rejected)
+    for (const specifier of rejected) {
+      assert.deepEqual(results[specifier], [1, 3], specifier + ": " + JSON.stringify(results))
     }
   })
 
@@ -1011,6 +1035,229 @@ describe("registry checks resolve directory specifiers to a shipped index", () =
     const results = shippedIndexResults(rejected)
     for (const specifier of rejected) {
       assert.deepEqual(results[specifier], [1, 3], specifier + ": " + JSON.stringify(results))
+    }
+  })
+})
+
+describe("boundary checks normalise backslash-separated relative specifiers", () => {
+  const registryFiles = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const rejectedRegistry = [
+    "..\\..\\..\\lib\\version",
+    "..\\..\\..\\lib\\utils\\.",
+    "..\\..\\..\\components\\ui\\skeleton\\nested\\..",
+    "..\\..\\..\\lib\\tfl\\arrivals-empty\\",
+  ]
+
+  for (const file of registryFiles) {
+    for (const specifier of rejectedRegistry) {
+      const source = "export { demo } from " + JSON.stringify(specifier)
+      it("rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")))
+      })
+
+      it("registry import check rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+        assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+      })
+    }
+  }
+
+  for (const [file, source] of [
+    ["app/fixture.tsx", '"use client"\nimport ' + JSON.stringify("..\\lib\\tfl\\client")],
+    ["lib/tfl/fixture.ts", '"use client"\nimport ' + JSON.stringify(".\\client")],
+    ["components/fixture.ts", "import " + JSON.stringify("..\\lib\\redis")],
+  ]) {
+    it("client boundary rejects " + JSON.stringify(source) + " in " + file, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+})
+
+describe("registry checks reject explicit UI index imports", () => {
+  const explicitUiIndexSpecifiers = [
+    "@/components/ui/skeleton/./index",
+    "@/components/ui/skeleton/index",
+    "@/components/ui/skeleton/index.ts",
+    "@/components/ui/skeleton/index.tsx",
+    "@/components/ui/skeleton/index.js",
+  ]
+
+  const helperFile = "lib/tfl/arrivals-prepare.ts"
+  for (const specifier of [...explicitUiIndexSpecifiers, "../../components/ui/skeleton/index"]) {
+    const source = 'export { demo } from "' + specifier + '"'
+    it("registry import check rejects " + JSON.stringify(specifier) + " in " + helperFile, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [helperFile]: "\n" + source + "\n" })
+      assert.ok(gaps.some((gap) => gap.includes(helperFile)), JSON.stringify(gaps))
+    })
+  }
+
+  for (const file of [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]) {
+    for (const specifier of [...explicitUiIndexSpecifiers, "../../../components/ui/skeleton/index"]) {
+      const source = 'export { demo } from "' + specifier + '"'
+      it("rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")))
+      })
+
+      it("registry import check rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+        assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+      })
+    }
+  }
+
+  for (const specifier of ["@/components/ui/skeleton", "@/components/ui/skeleton.tsx", "../../components/ui/skeleton"]) {
+    it("allows ordinary UI primitive " + specifier + " in " + helperFile, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      assert.deepEqual(
+        findRegistryImportGaps({ [helperFile]: '\nimport { Skeleton } from "' + specifier + '"\n' }),
+        []
+      )
+    })
+  }
+})
+
+describe("registry checks strip query and hash before normalising paths", () => {
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const rejected = [
+    "@/lib/version?raw/../tfl/arrivals-empty",
+    "@/lib/version#../tfl/arrivals-empty",
+    "../../../lib/version?x=../tfl/arrivals-empty",
+    "../../../lib/version#../tfl/arrivals-empty",
+    "@/lib/utils/.?raw",
+    "@/lib/utils/#frag",
+  ]
+
+  for (const file of files) {
+    for (const specifier of rejected) {
+      const source = 'import "' + specifier + '"'
+      it("rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")))
+      })
+
+      it("registry import check rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+        assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+      })
+    }
+  }
+
+  for (const specifier of ["@/lib/tfl/arrivals-empty?raw", "@/lib/utils?raw"]) {
+    it("allows shipped module with query " + specifier, async () => {
+      for (const file of files) {
+        assert.deepEqual(await boundaryMessages(file, 'import "' + specifier + '"'), [])
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        assert.deepEqual(findRegistryImportGaps({ [file]: '\nimport "' + specifier + '"\n' }), [])
+      }
+    })
+  }
+})
+
+describe("registry checks reject relocated utility and UI imports that escape the consumer root", () => {
+  const anchor = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const libProbe = "lib/tfl/probe.ts"
+  const regProbe = "registry/tfl/probe.ts"
+
+  it("rejects ../../lib/utils from files installed at a shallower target depth", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "registry-relocated-"))
+    try {
+      const registry = JSON.parse(fs.readFileSync("registry.json", "utf8"))
+      for (const item of registry.items) {
+        for (const file of item.files ?? []) {
+          fs.mkdirSync(path.dirname(path.join(dir, file.path)), { recursive: true })
+          fs.copyFileSync(file.path, path.join(dir, file.path))
+        }
+        if ((item.files ?? []).some((file) => file.path === anchor)) {
+          item.files.push(
+            { path: libProbe, type: "registry:lib", target: "lib/probe.ts" },
+            { path: regProbe, type: "registry:component", target: "lib/registry-probe.ts" }
+          )
+        }
+      }
+      for (const probe of [libProbe, regProbe]) {
+        fs.mkdirSync(path.dirname(path.join(dir, probe)), { recursive: true })
+        fs.writeFileSync(path.join(dir, probe), "export const probe = 1\n")
+      }
+      // Include the repo's utility and UI files so disk-path resolution matches
+      // the real repository layout before consumer relocation.
+      for (const repoFile of ["lib/utils.ts", "components/ui/skeleton.tsx"]) {
+        fs.mkdirSync(path.dirname(path.join(dir, repoFile)), { recursive: true })
+        fs.copyFileSync(repoFile, path.join(dir, repoFile))
+      }
+      fs.writeFileSync(path.join(dir, "registry.json"), JSON.stringify(registry))
+      for (const folder of ["eslint", "scripts"]) fs.mkdirSync(path.join(dir, folder))
+      fs.copyFileSync("eslint/boundaries.mjs", path.join(dir, "eslint/boundaries.mjs"))
+      fs.copyFileSync(
+        "scripts/check-registry-imports.ts",
+        path.join(dir, "scripts/check-registry-imports.ts")
+      )
+      const nodeModules = (() => {
+        const local = path.resolve("node_modules")
+        if (fs.existsSync(local)) return local
+        const resolved = fileURLToPath(import.meta.resolve("eslint"))
+        const marker = path.sep + "node_modules" + path.sep
+        const idx = resolved.lastIndexOf(marker)
+        return idx !== -1 ? resolved.slice(0, idx + marker.length - 1) : local
+      })()
+      fs.symlinkSync(nodeModules, path.join(dir, "node_modules"))
+      const script = [
+        'import { ESLint } from "eslint"',
+        'import { boundaries } from "./eslint/boundaries.mjs"',
+        'import { findRegistryImportGaps } from "./scripts/check-registry-imports.ts"',
+        "const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: boundaries })",
+        "const check = async (file, specifier) => {",
+        "  const source = 'export { x } from \"' + specifier + '\"'",
+        "  const [result] = await eslint.lintText(source, { filePath: file })",
+        "  const gaps = findRegistryImportGaps({ [file]: '\\n' + source + '\\n' })",
+        "  return [",
+        '    result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length,',
+        "    gaps.filter((gap) => gap.includes(file)).length,",
+        "  ]",
+        "}",
+        "const out = {",
+        '  libEscapeUtils: await check("lib/tfl/probe.ts", "../../lib/utils"),',
+        '  libEscapeUi: await check("lib/tfl/probe.ts", "../../components/ui/skeleton"),',
+        '  libValidUtils: await check("lib/tfl/probe.ts", "./utils"),',
+        '  libValidParentUtils: await check("lib/tfl/probe.ts", "../lib/utils"),',
+        '  regEscapeUtils: await check("registry/tfl/probe.ts", "../../lib/utils"),',
+        '  regValidUtils: await check("registry/tfl/probe.ts", "./utils"),',
+        "}",
+        "console.log(JSON.stringify(out))",
+      ].join("\n")
+      const run = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", script],
+        { cwd: dir, encoding: "utf8" }
+      )
+      assert.equal(run.status, 0, run.stderr)
+      const results = JSON.parse(run.stdout)
+      // lib/ files only receive the client-directive rule in ESLint; the
+      // standalone checker covers all 3 owning items.
+      assert.deepEqual(results.libEscapeUtils, [0, 3], JSON.stringify(results))
+      assert.deepEqual(results.libEscapeUi, [0, 3], JSON.stringify(results))
+      assert.deepEqual(results.libValidUtils, [0, 0], JSON.stringify(results))
+      assert.deepEqual(results.libValidParentUtils, [0, 0], JSON.stringify(results))
+      // registry/ files are checked by both ESLint and the standalone checker.
+      assert.deepEqual(results.regEscapeUtils, [1, 3], JSON.stringify(results))
+      assert.deepEqual(results.regValidUtils, [0, 0], JSON.stringify(results))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })

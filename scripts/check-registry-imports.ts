@@ -105,23 +105,37 @@ const isFile = (candidate: string): boolean => {
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
 
+/** Drop a bundler query or hash, as in "./styles.css?raw". */
+const stripSuffix = (specifier: string): string => specifier.replace(/[?#].*$/, "")
+
+/** Drop query/hash and normalise Windows separators before path classification. */
+const normalizeSpecifier = (specifier: string): string =>
+  stripSuffix(specifier).replace(/\\/g, "/")
+
 /**
  * Specifiers that name a directory: ".", "..", a trailing "/", or a last
  * segment of "." or "..", as in "./folder/.". They resolve only to the
  * directory's index, never to a sibling file with the directory's name.
  */
-const isDirectorySpecifier = (specifier: string): boolean =>
-  specifier.endsWith("/") || /(?:^|\/)\.\.?$/.test(specifier)
+const isDirectorySpecifier = (specifier: string): boolean => {
+  const clean = normalizeSpecifier(specifier)
+  return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
+}
 
 /** Relative specifiers, including the bare directory forms "." and "..". */
-const isRelativeSpecifier = (specifier: string): boolean =>
-  specifier === "." ||
-  specifier === ".." ||
-  specifier.startsWith("./") ||
-  specifier.startsWith("../")
+const isRelativeSpecifier = (specifier: string): boolean => {
+  const clean = normalizeSpecifier(specifier)
+  return (
+    clean === "." ||
+    clean === ".." ||
+    clean.startsWith("./") ||
+    clean.startsWith("../")
+  )
+}
 
 /** Repo-relative path of the local file a specifier names, if it is local. */
-const resolveLocal = (fromFile: string, specifier: string): string | undefined => {
+const resolveLocal = (fromFile: string, rawSpecifier: string): string | undefined => {
+  const specifier = normalizeSpecifier(rawSpecifier)
   let base: string
   if (specifier.startsWith("@/")) base = join(ROOT, specifier.slice(2))
   else if (isRelativeSpecifier(specifier)) {
@@ -138,8 +152,10 @@ const resolveLocal = (fromFile: string, specifier: string): string | undefined =
   return undefined
 }
 
-const isLocalSpecifier = (specifier: string): boolean =>
-  specifier.startsWith("@/") || isRelativeSpecifier(specifier)
+const isLocalSpecifier = (specifier: string): boolean => {
+  const clean = normalizeSpecifier(specifier)
+  return clean.startsWith("@/") || isRelativeSpecifier(clean)
+}
 
 /**
  * Key for comparing an import with the files an item ships. Ordinary modules
@@ -204,37 +220,44 @@ const uiDependencies = (name: string, seen = new Set<string>()): Set<string> => 
   return out
 }
 
-/**
- * A directory specifier such as ".", "..", "./" or "./folder/." names only
- * the directory's index, so it is shipped only when that index is.
- */
-const isProvided = (provided: Set<string>, candidate: string, directoryOnly: boolean): boolean =>
-  directoryOnly
-    ? provided.has(candidate.replace(/\/+$/, "") + "/index")
-    : provided.has(candidate) || provided.has(candidate + "/index")
+/** Directory index path for a normalised consumer-relative path. */
+const indexCandidate = (landedPath: string): string => {
+  const clean = landedPath.replace(/\/+$/, "")
+  return clean === "" || clean === "." ? "index" : `${clean}/index`
+}
 
 /**
- * Where a local import lands in a consumer's project, or undefined when it
- * cannot be resolved. Relative imports resolve from the importing file's
- * installed target, since registry/ files move to components/ on install.
+ * A directory specifier such as ".", "..", "./" or "./folder/." names only
+ * the directory's index, so it is shipped only when that index is. Ordinary
+ * file lookup uses moduleKey (so inside.js matches inside.ts), while directory
+ * index lookup keeps the written name (so inside.js never falls back to
+ * inside/index.ts).
  */
-const installedImport = (file: RegistryFile, spec: string): string | undefined => {
-  // A directory specifier names only the directory's index, and a directory
-  // name keeps its extension: "./inside.js/." names inside.js/index.
-  const key = isDirectorySpecifier(spec) ? (value: string) => value : moduleKey
-  let landed: string
+const isProvided = (provided: Set<string>, landedPath: string, directoryOnly: boolean): boolean =>
+  directoryOnly
+    ? provided.has(indexCandidate(landedPath))
+    : provided.has(moduleKey(landedPath)) || provided.has(indexCandidate(landedPath))
+
+/**
+ * Normalised written consumer-relative path where a local import lands.
+ * Relative imports resolve from the importing file's installed target, since
+ * registry/ files move to components/ on install.
+ */
+const installedImport = (file: RegistryFile, rawSpec: string): string => {
+  const spec = normalizeSpecifier(rawSpec)
+  let rawPath: string
   if (spec.startsWith("@/")) {
     // The alias is resolved in the consumer's project, so it names the
     // installed path; @/registry/... only exists in this repo.
-    landed = key(spec.slice(2))
+    rawPath = spec.slice(2)
   } else {
     const importer = installedPath(file)
-    landed = key(join(importer, "..", spec).split("\\").join("/"))
+    rawPath = `${dirname(importer)}/${spec}`
   }
   // Normalise ./ and ../ segments. A leading .. that climbs above the
   // consumer's project root is kept, so the caller can reject it.
   const parts: string[] = []
-  for (const part of landed.split("/")) {
+  for (const part of rawPath.split("/")) {
     if (part === "" || part === ".") continue
     if (part === "..") {
       if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop()
@@ -264,38 +287,34 @@ export const findRegistryImportGaps = (
       }
       if (!/\.(tsx?|jsx?)$/.test(file.path)) continue
       const source = readFileSync(abs, "utf8") + (extraSources[file.path] ?? "")
-      for (const spec of importSpecifiers(file.path, source)) {
+      for (const rawSpec of importSpecifiers(file.path, source)) {
+        const spec = normalizeSpecifier(rawSpec)
         if (!isLocalSpecifier(spec)) continue
-        // A directory specifier names only the directory's index, so the
-        // lib/utils and declared UI exemptions, which provide ordinary files,
-        // never apply.
         const directoryOnly = isDirectorySpecifier(spec)
-        if (!directoryOnly && spec === "@/lib/utils") continue
-        const diskPath = resolveLocal(file.path, spec)
-        if (!directoryOnly && diskPath === "lib/utils.ts") continue
-        const landed = installedImport(file, spec)
-        if (!directoryOnly && landed === "lib/utils") continue
-        // A relative import that climbs above the consumer's project root
-        // cannot reach a shipped file, whatever the repo path resolves to.
-        if (landed === ".." || landed?.startsWith("../")) {
-          missing.push(`${item.name}: ${file.path} imports ${spec}, which escapes the project root`)
+        const landedPath = installedImport(file, spec)
+        // A local import that climbs above the consumer's project root cannot
+        // reach a shipped file, whatever the repo path resolves to.
+        if (landedPath === ".." || landedPath.startsWith("../")) {
+          missing.push(`${item.name}: ${file.path} imports ${rawSpec}, which escapes the project root`)
           continue
         }
-        const uiTarget = directoryOnly
-          ? undefined
-          : [landed, diskPath?.replace(/\.(tsx?|jsx?|mjs)$/, "")].find((candidate) =>
-              candidate?.startsWith("components/ui/")
-            )
-        if (uiTarget) {
-          if (ui.has(uiTarget) || ui.has(uiTarget.replace(/\/index$/, ""))) continue
-          const message = `${item.name}: ${file.path} needs ${uiTarget}.ts, which none of its registryDependencies install`
+        const landedKey = moduleKey(landedPath)
+        // A directory specifier names only the directory's index, so the
+        // lib/utils and declared UI exemptions, which provide ordinary files,
+        // never apply. Exemptions are checked against the installed consumer
+        // path, never the repo source path.
+        if (!directoryOnly && landedKey === "lib/utils") continue
+        if (!directoryOnly && ui.has(landedKey)) continue
+        if (isProvided(provided, landedPath, directoryOnly)) continue
+        if (!directoryOnly && landedKey.startsWith("components/ui/")) {
+          const message = `${item.name}: ${file.path} needs ${landedKey}.ts, which none of its registryDependencies install`
           missing.push(message)
           continue
         }
-        if (landed && isProvided(provided, landed, isDirectorySpecifier(spec))) continue
+        const diskPath = resolveLocal(file.path, spec)
         const message = diskPath
           ? `${item.name}: ${file.path} needs ${diskPath}`
-          : `${item.name}: ${file.path} imports missing ${spec}`
+          : `${item.name}: ${file.path} imports missing ${rawSpec}`
         if (!IGNORED_GAPS.has(message)) missing.push(message)
       }
     }
