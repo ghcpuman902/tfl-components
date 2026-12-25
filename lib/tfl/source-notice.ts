@@ -616,12 +616,6 @@ const isLabelChar = (ch: string): boolean =>
   ch === "." ||
   ch === "-"
 
-/** Longest label read to the left of a separator. */
-const MAX_LABEL = 80
-
-/** Deepest nested brackets read inside one index, such as [a[b[0]]]. */
-const MAX_BRACKET_DEPTH = 16
-
 type Assignment = {
   /** Start of the label, including any opening formatting. */
   start: number
@@ -629,6 +623,61 @@ type Assignment = {
   separator: string
   /** Index of the first character after the separator. */
   valueStart: number
+}
+
+const isEscapedAt = (value: string, index: number, limit: number): boolean => {
+  let slashes = 0
+  let p = index - 1
+  while (p >= limit && value[p] === "\\") {
+    slashes++
+    p--
+  }
+  return (slashes & 1) === 1
+}
+
+type BracketMatch = {
+  open: number
+  balanced: boolean
+}
+
+/**
+ * Finds the matching "[" for a "]" at `close`, scanning backward to `limit`.
+ * Brackets inside quoted strings ('...' or "...") are ignored with backslash
+ * escapes respected, and no length or nesting cap is applied beyond `limit`.
+ * When a trailing bracket segment is malformed, falls back to the nearest "["
+ * seen in the same pass so earlier sensitive segments are not discarded.
+ */
+const findMatchingOpenBracket = (
+  value: string,
+  close: number,
+  limit: number
+): BracketMatch => {
+  let k = close - 1
+  let depth = 0
+  let quote = ""
+  let nearestOpen = -1
+  while (k >= limit) {
+    const c = value[k]!
+    if (c === "[" && nearestOpen === -1) nearestOpen = k
+    if (quote !== "") {
+      if (c === quote && !isEscapedAt(value, k, limit)) quote = ""
+      k--
+      continue
+    }
+    if ((c === "'" || c === '"') && !isEscapedAt(value, k, limit)) {
+      quote = c
+      k--
+      continue
+    }
+    if (c === "]") {
+      depth++
+    } else if (c === "[") {
+      if (depth === 0) return { open: k, balanced: true }
+      depth--
+    }
+    k--
+  }
+  return { open: nearestOpen, balanced: false }
 }
 
 /**
@@ -651,9 +700,15 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
     while (k >= limit && isLabelChar(value[k]!)) k--
     let p = k
     while (p >= limit && isSpaceChar(value[p]!)) p--
+    const startsWithDot = value[k + 1] === "."
     const continues =
       p >= limit &&
-      (value[p] === "]" || (value[p] === "." && p !== k))
+      (value[p] === "]" ||
+        (value[p] === "." && p !== k) ||
+        (startsWithDot && (isLabelChar(value[p]!) || value[p] === "]")) ||
+        (value[k] === "[" &&
+          k > limit &&
+          (value[k - 1] === "]" || isLabelChar(value[k - 1]!))))
     if (!continues) {
       let start = k + 1
       while (start > 0 && isFormatChar(value[start - 1]!)) start--
@@ -670,6 +725,7 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
   // before it still belong to the same chain (`config [password] . value`).
   let joined = false
   let read = false
+  let malformedUsed = false
   for (;;) {
     let j = i
     while (j >= limit && isSpaceChar(value[j]!)) j--
@@ -678,23 +734,11 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
     const ch = value[j]!
     if (ch === "]") {
       const close = j
-      // Match the opening bracket, counting nested indices such as [a[0]].
-      let k = close - 1
-      let depth = 0
-      while (k >= limit && close - k <= MAX_LABEL) {
-        const c = value[k]!
-        if (c === "]") {
-          if (depth === MAX_BRACKET_DEPTH) break
-          depth++
-        } else if (c === "[") {
-          if (depth === 0) break
-          depth--
-        }
-        k--
-      }
-      if (k < limit || value[k] !== "[") break
-      segments.push(value.slice(k, close + 1))
-      i = k - 1
+      const match = findMatchingOpenBracket(value, close, limit)
+      if (match.open < limit || (!match.balanced && malformedUsed)) break
+      if (!match.balanced) malformedUsed = true
+      segments.push(value.slice(match.open, close + 1))
+      i = match.open - 1
       joined = true
       read = true
       continue
@@ -706,10 +750,22 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
       joined = true
       continue
     }
+    if (
+      ch === "[" &&
+      !spaced &&
+      read &&
+      j > limit &&
+      (value[j - 1] === "]" || isLabelChar(value[j - 1]!))
+    ) {
+      segments.push("[")
+      i = j - 1
+      joined = false
+      continue
+    }
     if (ch !== "." && isLabelChar(ch) && (!spaced || joined || !read)) {
       const end = j + 1
       let k = j
-      while (k >= limit && isLabelChar(value[k]!)) k--
+      while (k >= limit && isLabelChar(value[k]!) && value[k] !== ".") k--
       segments.push(value.slice(k + 1, end))
       i = k
       joined = false
@@ -751,14 +807,18 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
   let i = index - 1
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   const end = i + 1
-  while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
+  while (i >= 0 && isLabelChar(value[i]!)) i--
   // The qualifier may itself be hyphenated, dotted or underscored
-  // ("X-API key", "BODS_API key"), so its last word decides.
+  // ("X-API key", "X-TfL key", "BODS-ApI key"), so check the final
+  // separator-delimited part whole before falling back to camel-case words.
   const qualifier = value.slice(i + 1, end)
-  // The whole qualifier is checked too, because camel-case splitting turns
-  // mixed-case names such as "TfL" into ["Tf", "L"].
-  const whole = normalizeParamName(qualifier).replace(/[0-9]+$/, "")
-  if (CREDENTIAL_QUALIFIERS.has(whole)) return true
+  const parts = qualifier.split(/[^a-zA-Z0-9]+/).filter(Boolean)
+  let lastPart = parts.length - 1
+  while (lastPart >= 0 && /^[0-9]+$/.test(parts[lastPart]!)) lastPart--
+  if (lastPart >= 0) {
+    const part = parts[lastPart]!.toLowerCase().replace(/[0-9]+$/, "")
+    if (CREDENTIAL_QUALIFIERS.has(part)) return true
+  }
   const words = labelWords(qualifier)
   const word = (words[words.length - 1] ?? "")
     .toLowerCase()
@@ -796,7 +856,23 @@ const chainProperties = (label: string): string[] => {
   const properties: string[] = []
   let current = ""
   let depth = 0
-  for (const ch of label) {
+  let quote = ""
+  for (let i = 0; i < label.length; i++) {
+    const ch = label[i]!
+    if (quote !== "") {
+      current += ch
+      if (ch === "\\" && i + 1 < label.length) {
+        current += label[++i]!
+      } else if (ch === quote) {
+        quote = ""
+      }
+      continue
+    }
+    if (depth > 0 && (ch === "'" || ch === '"')) {
+      quote = ch
+      current += ch
+      continue
+    }
     if (ch === "[") {
       if (depth === 0 && current !== "") {
         properties.push(current)

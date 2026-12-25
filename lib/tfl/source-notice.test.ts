@@ -2406,3 +2406,167 @@ describe("SourceNotice round-9 regressions", () => {
     }
   })
 })
+
+describe("SourceNotice round-10 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const lines = (leak: string): string =>
+    JSON.stringify(
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+          { ...SAMPLES.stale, name: leak },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ] as never,
+        "developer",
+        NOW
+      )
+    )
+
+  const secret = /hunter2|demo123/
+
+  const expectDropped = (leak: string) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(scrubSecrets(leak), secret, leak)
+    assert.doesNotMatch(lines(leak), secret, leak)
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+    const normalized = prose.replace(/\s+/g, " ")
+    assert.ok(lines(prose).includes(JSON.stringify(normalized).slice(1, -1)), prose)
+  }
+
+  it("handles long, deeply nested, quote-containing and malformed bracket chains", () => {
+    const host80 =
+      "prod-eu-west-1.reporting.read-replica.cluster-customer-database.example.internal"
+    const nested17 =
+      "config[DB_PASS]" + "[a".repeat(17) + "[0]" + "]".repeat(17) + "=hunter2"
+    const nested50 =
+      "config[DB_PASS]" + "[a".repeat(50) + "[0]" + "]".repeat(50) + "=hunter2"
+    const longIndex500 = `config[DB_PASS]["${"a".repeat(500)}"]=hunter2`
+
+    for (const leak of [
+      `config[DB_PASS]["${host80}"]=hunter2`,
+      `config[DB_PASS]["${"x".repeat(79)}"]=hunter2`,
+      longIndex500,
+      nested17,
+      nested50,
+      "config[DB_PASS]['a]']=hunter2",
+      "config[DB_PASS]['[a']=hunter2",
+      "config[DB_PASS]['a]']['b]']=hunter2",
+      'config[DB_PASS]["a]"]=hunter2',
+      'config[DB_PASS]["a\\"]b"]=hunter2',
+      'config[DB_PASS]["a\\\\"]b"]=hunter2',
+      'config[DB_PASS]["unterminated]=hunter2',
+      "config[DB_PASS][a]]]=hunter2",
+      "config[DB_PASS][unclosed=hunter2",
+      'config["a]"]["key"]=demo123',
+      'config [DB_PASS] ["a]"]=hunter2',
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const prose of [
+      'items["a]"].name=Oxford Circus',
+      `items["${"station-name ".repeat(8).trim()}"].name=Oxford Circus`,
+      "foo [key: hello]",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("keeps property chains connected across asymmetric whitespace before dots", () => {
+    for (const leak of [
+      "config.password .value=hunter2",
+      "config.DB_PASS .value=hunter2",
+      "config.stripeKey .value=demo123",
+      "config[0].key .value=hunter2",
+      "stripe .key: hunter2",
+      "config.password\n.value=hunter2",
+      "config.password\r\n.value=hunter2",
+      "config.password\t.value=hunter2",
+      "config [0] .key .value=hunter2",
+      "config[DB_PASS] .value=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const prose of ["a .b=1", "items[0] .name=Oxford Circus"]) {
+      expectKept(prose)
+    }
+    assert.equal(hasCredential("a\n.b=1"), false)
+    assert.equal(scrubSecrets("a\n.b=1"), "a\n.b=1")
+  })
+
+  it("recognizes mixed-case credential qualifiers after separator prefixes", () => {
+    for (const leak of [
+      "X-TfL key: demo123",
+      "X-ApI key: hunter2",
+      "BODS-ApI key: hunter2",
+      "x-tfl-api key: demo123",
+      "foo_TfL key: demo123",
+      "foo.BoDS key: demo123",
+      "X-SsH key: demo123",
+      "X-NrOD key: demo123",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const href of [
+      "/docs?section=X-TfL+key%3A+demo123",
+      "/docs#tab=X-ApI+key%3A+hunter2",
+      "/docs?section=BODS-ApI+key%3A+demo123",
+      "/docs?tab=foo_TfL%2Bkey%253A%2Bdemo123",
+      "/docs#section=x-tfl-api+key%3A+demo123",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+    }
+
+    for (const prose of [
+      "X-Primary key: id",
+      "the key: x",
+      "Sort by primary key: id",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("scans long, deeply nested and malformed bracket chains in linear time", () => {
+    const cases = [
+      `config[DB_PASS]["${"a".repeat(500)}"]=hunter2`,
+      "config[DB_PASS]" + "[a".repeat(50) + "[0]" + "]".repeat(50) + "=hunter2",
+      "[a]]]".repeat(200) + "=1",
+      "[".repeat(5000) + "=1",
+    ]
+    for (const input of cases) {
+      for (let i = 0; i < 5; i++) hasCredential(input)
+      const times = Array.from({ length: 41 }, () => {
+        const started = performance.now()
+        hasCredential(input)
+        return performance.now() - started
+      }).sort((a, b) => a - b)
+      assert.ok(times[20]! < 2, `median ${times[20]}ms for len=${input.length}`)
+    }
+  })
+})
