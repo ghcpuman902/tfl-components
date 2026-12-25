@@ -491,11 +491,14 @@ const isUnshippedRegistryImport = (filename, specifier) => {
   if (!relative && !specifier.startsWith("@/")) return false
   const source = moduleKey(toRepoPath(filename))
   const owners = ownersOf(source)
+  // A directory specifier names only the directory's index, so the lib/utils
+  // and declared UI exemptions, which provide ordinary files, never apply.
+  const directoryOnly = isDirectorySpecifier(specifier)
   if (!relative) {
     const target = resolvedTarget(filename, specifier)
-    if (target === null || isRegistryAllowed(target, owners)) return false
+    if (target === null || (!directoryOnly && isRegistryAllowed(target, owners))) return false
     // A components/ui alias that is not a declared shadcn dependency is unshipped.
-    if (target.startsWith("components/ui/")) return true
+    if (!directoryOnly && target.startsWith("components/ui/")) return true
     // Consumers have no registry/ folder: @/registry/... only resolves here.
     if (/^registry(?:\/|$)/.test(stripExtension(specifier.slice(2)))) return true
     // Site-only registry/ files are never installed, so their alias imports
@@ -505,13 +508,12 @@ const isUnshippedRegistryImport = (filename, specifier) => {
   // Alias imports name the installed path in the consumer, so both forms are
   // checked against what the item ships.
   const installedImporter = installedBySource.get(source) ?? source
-  const landed = moduleKey(
-    relative
-      ? path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
-      : path.posix.normalize(specifier.slice(2))
-  )
-  if (isRegistryAllowed(landed, owners)) return false
-  const directoryOnly = isDirectorySpecifier(specifier)
+  const landedPath = relative
+    ? path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
+    : path.posix.normalize(specifier.slice(2))
+  // A directory name keeps its extension: "./inside.js/." names inside.js/index.
+  const landed = directoryOnly ? landedPath : moduleKey(landedPath)
+  if (!directoryOnly && isRegistryAllowed(landed, owners)) return false
   if (owners.length === 0) return !resolvesToProvided(allShipped, landed, directoryOnly)
   return owners.some(
     (owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed, directoryOnly)

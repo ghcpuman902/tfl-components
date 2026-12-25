@@ -219,15 +219,18 @@ const isProvided = (provided: Set<string>, candidate: string, directoryOnly: boo
  * installed target, since registry/ files move to components/ on install.
  */
 const installedImport = (file: RegistryFile, spec: string): string | undefined => {
+  // A directory specifier names only the directory's index, and a directory
+  // name keeps its extension: "./inside.js/." names inside.js/index.
+  const key = isDirectorySpecifier(spec) ? (value: string) => value : moduleKey
+  let landed: string
   if (spec.startsWith("@/")) {
     // The alias is resolved in the consumer's project, so it names the
     // installed path; @/registry/... only exists in this repo.
-    return moduleKey(spec.slice(2))
+    landed = key(spec.slice(2))
+  } else {
+    const importer = installedPath(file)
+    landed = key(join(importer, "..", spec).split("\\").join("/"))
   }
-  const importer = installedPath(file)
-  const landed = moduleKey(
-    join(importer, "..", spec).split("\\").join("/")
-  )
   // Normalise ./ and ../ segments. A leading .. that climbs above the
   // consumer's project root is kept, so the caller can reject it.
   const parts: string[] = []
@@ -263,20 +266,26 @@ export const findRegistryImportGaps = (
       const source = readFileSync(abs, "utf8") + (extraSources[file.path] ?? "")
       for (const spec of importSpecifiers(file.path, source)) {
         if (!isLocalSpecifier(spec)) continue
-        if (spec === "@/lib/utils") continue
+        // A directory specifier names only the directory's index, so the
+        // lib/utils and declared UI exemptions, which provide ordinary files,
+        // never apply.
+        const directoryOnly = isDirectorySpecifier(spec)
+        if (!directoryOnly && spec === "@/lib/utils") continue
         const diskPath = resolveLocal(file.path, spec)
-        if (diskPath === "lib/utils.ts") continue
+        if (!directoryOnly && diskPath === "lib/utils.ts") continue
         const landed = installedImport(file, spec)
-        if (landed === "lib/utils") continue
+        if (!directoryOnly && landed === "lib/utils") continue
         // A relative import that climbs above the consumer's project root
         // cannot reach a shipped file, whatever the repo path resolves to.
         if (landed === ".." || landed?.startsWith("../")) {
           missing.push(`${item.name}: ${file.path} imports ${spec}, which escapes the project root`)
           continue
         }
-        const uiTarget = [landed, diskPath?.replace(/\.(tsx?|jsx?|mjs)$/, "")].find((candidate) =>
-          candidate?.startsWith("components/ui/")
-        )
+        const uiTarget = directoryOnly
+          ? undefined
+          : [landed, diskPath?.replace(/\.(tsx?|jsx?|mjs)$/, "")].find((candidate) =>
+              candidate?.startsWith("components/ui/")
+            )
         if (uiTarget) {
           if (ui.has(uiTarget) || ui.has(uiTarget.replace(/\/index$/, ""))) continue
           const message = `${item.name}: ${file.path} needs ${uiTarget}.ts, which none of its registryDependencies install`

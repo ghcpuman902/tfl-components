@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
@@ -854,4 +855,162 @@ describe("registry checks keep directory-only specifiers when comparing installe
       })
     }
   }
+})
+
+describe("registry checks apply directory-only rules before utility and UI exemptions", () => {
+  // lib/utils.ts and components/ui/skeleton.tsx reach consumers, but an index
+  // in a folder of the same name does not. A directory specifier names only
+  // that index, so the lib/utils and declared UI exemptions must not accept it.
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const directorySpecifiers = [
+    "../../../lib/utils/.",
+    "../../../lib/utils/nested/..",
+    "../../../lib/utils/",
+    "../../../lib/utils/./",
+    "@/lib/utils/.",
+    "@/lib/utils/",
+    "@/lib/utils/./",
+    "../../../components/ui/skeleton/.",
+    "../../../components/ui/skeleton/nested/..",
+    "../../../components/ui/skeleton/",
+    "../../../components/ui/skeleton/./",
+    "@/components/ui/skeleton/.",
+    "@/components/ui/skeleton/",
+    "@/components/ui/skeleton/./",
+  ]
+
+  for (const file of files) {
+    for (const specifier of directorySpecifiers) {
+      const source = 'export { demo } from "' + specifier + '"'
+      it("rejects " + JSON.stringify(source) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")))
+      })
+
+      it("registry import check rejects " + JSON.stringify(source) + " in " + file, async () => {
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+        assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+      })
+    }
+  }
+
+  for (const specifier of [
+    "@/lib/utils",
+    "../../../lib/utils",
+    "@/lib/utils.js",
+    "../../../lib/utils.ts",
+    "@/components/ui/skeleton",
+    "../../../components/ui/skeleton",
+    "@/components/ui/skeleton.tsx",
+  ]) {
+    it("allows " + specifier + ", which names the ordinary file", async () => {
+      for (const file of files) {
+        assert.deepEqual(await boundaryMessages(file, 'import { demo } from "' + specifier + '"'), [])
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        assert.deepEqual(
+          findRegistryImportGaps({ [file]: '\nimport { demo } from "' + specifier + '"\n' }),
+          []
+        )
+      }
+    })
+  }
+})
+
+describe("registry checks resolve directory specifiers to a shipped index", () => {
+  // A copy of the registry manifest ships components/demos/sub/inside/index.ts
+  // with the arrivals item. The copy, the validators and the shipped sources
+  // live in a folder only this run uses, so concurrent runs never share files.
+  const importer = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const index = "components/demos/sub/inside/index.ts"
+
+  const shippedIndexResults = (cases) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "registry-index-"))
+    try {
+      const registry = JSON.parse(fs.readFileSync("registry.json", "utf8"))
+      for (const item of registry.items) {
+        for (const file of item.files ?? []) {
+          fs.mkdirSync(path.dirname(path.join(dir, file.path)), { recursive: true })
+          fs.copyFileSync(file.path, path.join(dir, file.path))
+        }
+        if ((item.files ?? []).some((file) => file.path === importer)) {
+          item.files.push({ path: index, type: "registry:lib", target: index })
+        }
+      }
+      fs.mkdirSync(path.join(dir, path.dirname(index)), { recursive: true })
+      fs.writeFileSync(path.join(dir, index), "export const demo = 1\n")
+      fs.writeFileSync(path.join(dir, "registry.json"), JSON.stringify(registry))
+      for (const folder of ["eslint", "scripts"]) fs.mkdirSync(path.join(dir, folder))
+      fs.copyFileSync("eslint/boundaries.mjs", path.join(dir, "eslint/boundaries.mjs"))
+      fs.copyFileSync(
+        "scripts/check-registry-imports.ts",
+        path.join(dir, "scripts/check-registry-imports.ts")
+      )
+      fs.symlinkSync(path.resolve("node_modules"), path.join(dir, "node_modules"))
+      const script = [
+        'import { ESLint } from "eslint"',
+        'import { boundaries } from "./eslint/boundaries.mjs"',
+        'import { findRegistryImportGaps } from "./scripts/check-registry-imports.ts"',
+        "const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: boundaries })",
+        "const out = {}",
+        "for (const specifier of " + JSON.stringify(cases) + ") {",
+        "  const source = 'export { demo } from \"' + specifier + '\"'",
+        "  const [result] = await eslint.lintText(source, { filePath: " + JSON.stringify(importer) + " })",
+        "  const gaps = findRegistryImportGaps({ [" + JSON.stringify(importer) + "]: \"\\n\" + source + \"\\n\" })",
+        "  out[specifier] = [",
+        "    result.messages.some(({ fatal }) => fatal)",
+        '      ? "parse error"',
+        '      : result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length,',
+        "    gaps.filter((gap) => gap.includes('arrivals-board-view')).length,",
+        "  ]",
+        "}",
+        "console.log(JSON.stringify(out))",
+      ].join("\n")
+      // The validators read registry.json when they load, so they run in a fresh process.
+      const run = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", script],
+        { cwd: dir, encoding: "utf8" }
+      )
+      assert.equal(run.status, 0, run.stderr)
+      return JSON.parse(run.stdout)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("accepts alias and relative directory imports of the shipped index", () => {
+    const allowed = [
+      "@/components/demos/sub/inside/.",
+      "@/components/demos/sub/inside/./",
+      "@/components/demos/sub/inside/nested/..",
+      "@/components/demos/sub/inside/",
+      "@/components/demos/sub/inside",
+      "../../demos/sub/inside/.",
+      "../../demos/sub/inside/",
+      "../../demos/sub/inside",
+      "../../demos/sub/inside.js",
+    ]
+    const results = shippedIndexResults(allowed)
+    for (const specifier of allowed) {
+      assert.deepEqual(results[specifier], [0, 0], specifier + ": " + JSON.stringify(results))
+    }
+  })
+
+  it("rejects directory imports whose name carries an extension, which need inside.js/index", () => {
+    const rejected = [
+      "../../demos/sub/inside.js/.",
+      "../../demos/sub/inside.js/",
+      "../../demos/sub/inside.js/./",
+      "@/components/demos/sub/inside.js/.",
+      "@/components/demos/sub/inside.ts/.",
+    ]
+    const results = shippedIndexResults(rejected)
+    for (const specifier of rejected) {
+      assert.deepEqual(results[specifier], [1, 3], specifier + ": " + JSON.stringify(results))
+    }
+  })
 })
