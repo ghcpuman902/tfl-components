@@ -11,7 +11,7 @@ const registryMessage =
 const serverMessage =
   "Server-only modules belong in server code: app/ server components and route handlers, or a \"use server\" action such as lib/tfl/actions.ts. Fix: move the server work there and pass the result to client code, or call it through a Server Action."
 
-const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
+const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css"]
 
 const stripExtension = (value) => value.replace(/\.(?:[cm]?[jt]sx?|json|css)$/, "")
 
@@ -233,7 +233,7 @@ const localFile = (fromFile, rawSpecifier) => {
     for (const candidate of localCandidates(base)) {
       if (SOURCE_FILE.test(candidate) && isFile(candidate)) return candidate
     }
-    for (const ext of EXTENSIONS.slice(1, 6)) {
+    for (const ext of EXTENSIONS.slice(1, -2)) {
       if (isFile(path.join(base, "index" + ext))) return path.join(base, "index" + ext)
     }
   }
@@ -259,21 +259,10 @@ const knownServerOnly = (target) =>
  */
 const serverGraph = (() => {
   const modules = new Map()
-  // Root modules such as proxy.ts, next.config.ts and flags.ts can be imported
-  // by alias too, so they join the graph.
-  const rootFiles = fs
-    .readdirSync(ROOT, { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isFile() && SOURCE_FILE.test(entry.name) && !entry.name.endsWith(".d.ts")
-    )
-    .map((entry) => path.join(ROOT, entry.name))
-  const files = [
-    ...rootFiles,
-    ...["app", "lib", "components", "hooks", "registry"].flatMap((dir) =>
-      sourceFiles(path.join(ROOT, dir))
-    ),
-  ]
+  // Every repository source file joins the graph, scripts/ and other folders
+  // included, because the @/ alias can reach any of them. node_modules and
+  // .next are skipped.
+  const files = sourceFiles(ROOT)
   for (const file of files) {
     const sourceFile = ts.createSourceFile(
       file,
@@ -290,6 +279,8 @@ const serverGraph = (() => {
   const serverOnly = new Set()
   for (const [file, info] of modules) {
     if (knownServerOnly(stripExtension(toRepoPath(file)))) serverOnly.add(file)
+    // lib/tfl/client builds the site's TflClient from TFL_APP_KEY.
+    else if (stripExtension(toRepoPath(file)) === "lib/tfl/client") serverOnly.add(file)
     else if (info.specifiers.some(isServerPackage)) serverOnly.add(file)
   }
   let changed = true
@@ -320,10 +311,6 @@ const isServerOnly = (filename, rawSpecifier, client) => {
   const target = resolvedTarget(filename, specifier)
   if (target === null) return false
   if (knownServerOnly(target)) return true
-  // lib/tfl/client builds the site's TflClient from TFL_APP_KEY. Only a direct
-  // import is flagged: lib/tfl/brand.ts re-exports lib/tfl/line-spine, which
-  // imports it, so seeding the graph would flag client demos that use TFL_BLUE.
-  if (client && target === "lib/tfl/client") return true
   if (!client) return false
   const file = localFile(filename, specifier)
   if (!file) return false
@@ -423,14 +410,19 @@ const isUnshippedRegistryImport = (filename, specifier) => {
     if (target === null || isRegistryAllowed(target, owners)) return false
     // A components/ui alias that is not a declared shadcn dependency is unshipped.
     if (target.startsWith("components/ui/")) return true
-    // Alias imports keep the original rule: app/ and lib/dev are never shipped.
-    if (/^(?:app|lib\/dev)(?:\/|$)/.test(target)) return true
     // Consumers have no registry/ folder: @/registry/... only resolves here.
-    return /^registry(?:\/|$)/.test(stripExtension(specifier.slice(2)))
+    if (/^registry(?:\/|$)/.test(stripExtension(specifier.slice(2)))) return true
+    // Site-only registry/ files are never installed, so their alias imports
+    // keep the original rule: app/ and lib/dev are never shipped.
+    if (owners.length === 0) return /^(?:app|lib\/dev)(?:\/|$)/.test(target)
   }
+  // Alias imports name the installed path in the consumer, so both forms are
+  // checked against what the item ships.
   const installedImporter = installedBySource.get(source) ?? source
   const landed = stripExtension(
-    path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
+    relative
+      ? path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
+      : path.posix.normalize(specifier.slice(2))
   )
   if (isRegistryAllowed(landed, owners)) return false
   if (owners.length === 0) return !resolvesToProvided(allShipped, landed)

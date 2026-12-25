@@ -194,12 +194,15 @@ const installedImport = (file: RegistryFile, spec: string): string | undefined =
   const landed = stripExt(
     join(importer, "..", spec).split("\\").join("/")
   )
-  // Normalise ./ and ../ segments.
+  // Normalise ./ and ../ segments. A leading .. that climbs above the
+  // consumer's project root is kept, so the caller can reject it.
   const parts: string[] = []
   for (const part of landed.split("/")) {
     if (part === "" || part === ".") continue
-    if (part === "..") parts.pop()
-    else parts.push(part)
+    if (part === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop()
+      else parts.push(part)
+    } else parts.push(part)
   }
   return parts.join("/")
 }
@@ -231,6 +234,12 @@ export const findRegistryImportGaps = (
         if (diskPath === "lib/utils.ts") continue
         const landed = installedImport(file, spec)
         if (landed === "lib/utils") continue
+        // A relative import that climbs above the consumer's project root
+        // cannot reach a shipped file, whatever the repo path resolves to.
+        if (landed === ".." || landed?.startsWith("../")) {
+          missing.push(`${item.name}: ${file.path} imports ${spec}, which escapes the project root`)
+          continue
+        }
         const uiTarget = [landed, diskPath?.replace(/\.(tsx?|jsx?|mjs)$/, "")].find((candidate) =>
           candidate?.startsWith("components/ui/")
         )

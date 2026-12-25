@@ -51,9 +51,19 @@ describe("import boundaries", () => {
 // TypeScript fixtures use the project's own parser and config.
 const projectEslint = new ESLint()
 
+// A parse error or an ignored file leaves no boundary messages, which must not
+// pass as an allowed import.
+const boundaryMessagesOf = (result) => {
+  const broken = result.messages.filter(
+    ({ fatal, message }) => fatal || message.startsWith("File ignored")
+  )
+  assert.deepEqual(broken, [], `${result.filePath} was not linted`)
+  return result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/"))
+}
+
 const boundaryMessages = async (filePath, source) => {
   const [result] = await projectEslint.lintText(source, { filePath })
-  return result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/"))
+  return boundaryMessagesOf(result)
 }
 
 const CLIENT = '"use client"\n'
@@ -172,7 +182,7 @@ describe("client boundary server-only modules beyond the original list", () => {
     it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
       if (source === null) {
         const [result] = await projectEslint.lintFiles([file])
-        assert.deepEqual(result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")), [])
+        assert.deepEqual(boundaryMessagesOf(result), [])
         return
       }
       assert.deepEqual(await boundaryMessages(file, source), [])
@@ -271,7 +281,7 @@ describe("client boundary specifier normalisation", () => {
   }
 
   for (const [file, source] of [
-    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand"`],
+    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand-colours"`],
     ["app/fixture.tsx", 'import { getTflClient } from "@/lib/tfl/client"'],
     ["app/fixture.tsx", `${CLIENT}import type { ZipMember } from "../lib/tfl/network-model/zip-members.js"`],
   ]) {
@@ -353,6 +363,10 @@ describe("client boundary follows wrapped imports through intermediate helpers",
     requireCalleeParens: 'export const load = () => ((require))("node:fs")',
     requireCalleeNonNull: 'export const load = () => require!("node:fs")',
     heroPrecompute: 'export { decodeHeroCode } from "@/lib/landing/hero-precompute"',
+    script: 'export { buildColourTokens } from "@/scripts/build-colour-tokens"',
+    lineArrivals: 'export { fetchBatchedLineArrivals } from "@/lib/tfl/line-vehicle-arrivals"',
+    metadataFetcher: 'export { createTflMetadataFetcher } from "@/lib/tfl/observatory/fetch"',
+    tflClient: 'export { getTflClient } from "@/lib/tfl/client"',
     flags: 'export { heroVariantFlag } from "@/flags"',
     proxy: 'export { proxy } from "@/proxy"',
     nextConfig: 'export { default } from "@/next.config"',
@@ -362,8 +376,8 @@ describe("client boundary follows wrapped imports through intermediate helpers",
   // The server graph is built once when the config loads, so the helpers are
   // written first and linted in a fresh process. Each run gets its own
   // directory and removes only that one, so runs never touch other files.
-  const lintHelpers = () => {
-    const dir = fs.mkdtempSync("lib/tfl/.boundary-fixture-")
+  const lintHelpers = (parent = "lib/tfl") => {
+    const dir = fs.mkdtempSync(`${parent}/.boundary-fixture-`)
     const alias = "@/" + dir.split("\\").join("/")
     try {
       for (const [name, source] of Object.entries(helpers)) {
@@ -378,7 +392,9 @@ describe("client boundary follows wrapped imports through intermediate helpers",
             '"use client"\\nimport { load } from "' + ${JSON.stringify(alias)} + '/' + name + '"',
             { filePath: "app/fixture.tsx" }
           )
-          out[name] = result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length
+          out[name] = result.messages.some(({ fatal }) => fatal)
+            ? "parse error"
+            : result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length
         }
         console.log(JSON.stringify(out))
       `
@@ -400,18 +416,19 @@ describe("client boundary follows wrapped imports through intermediate helpers",
     }
   })
 
-  it("leaves a pre-existing boundary-fixtures directory alone", () => {
-    const existing = "lib/tfl/boundary-fixtures"
-    const created = !fs.existsSync(existing)
-    if (created) fs.mkdirSync(existing)
-    const marker = `${existing}/kept-${process.pid}.txt`
-    fs.writeFileSync(marker, "kept\n")
+  it("leaves files already in its parent directory alone", () => {
+    // The parent is unique to this run, so a concurrent run or a file that
+    // was already there is never created, overwritten or removed.
+    const parent = fs.mkdtempSync("lib/tfl/.boundary-parent-")
+    const marker = `${parent}/kept.txt`
+    fs.writeFileSync(marker, "kept\n", { flag: "wx" })
     try {
-      lintHelpers()
-      assert.ok(fs.existsSync(marker))
+      const counts = lintHelpers(parent)
+      assert.ok(counts.plain > 0, JSON.stringify(counts))
+      assert.equal(fs.readFileSync(marker, "utf8"), "kept\n")
+      assert.deepEqual(fs.readdirSync(parent), ["kept.txt"])
     } finally {
-      fs.rmSync(marker, { force: true })
-      if (created) fs.rmdirSync(existing)
+      fs.rmSync(parent, { recursive: true, force: true })
     }
   })
 })
@@ -438,7 +455,7 @@ describe("client boundary server-only lib/tfl modules found by the env audit", (
   for (const [file, source] of [
     ["app/fixture.tsx", 'import { fetchFreshArrivals } from "@/lib/tfl/fresh-arrivals"'],
     ["app/fixture.tsx", `${CLIENT}import type { DockEBikes } from "@/lib/tfl/santander-ebikes"`],
-    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand"`],
+    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand-colours"`],
     // bods-siri-vm reads BODS_API_KEY, but client hooks share its pure helpers.
     ["hooks/use-live-vehicle-tracking.ts", null],
     ["app/fixture.mts", `${CLIENT}import { cn } from "@/lib/utils"`],
@@ -446,7 +463,7 @@ describe("client boundary server-only lib/tfl modules found by the env audit", (
     it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
       if (source === null) {
         const [result] = await projectEslint.lintFiles([file])
-        assert.deepEqual(result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")), [])
+        assert.deepEqual(boundaryMessagesOf(result), [])
         return
       }
       assert.deepEqual(await boundaryMessages(file, source), [])
@@ -504,4 +521,91 @@ describe("registry import check sees wrapped require callees", () => {
       assert.ok(gaps.some((gap) => gap.includes(`${file} needs lib/version.ts`)))
     })
   }
+})
+
+describe("client boundary reaches Node-only modules outside the app folders", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { buildColourTokens } from "@/scripts/build-colour-tokens"`],
+    ["components/fixture.ts", `${CLIENT}import { buildColourTokens } from "../scripts/build-colour-tokens"`],
+    ["app/fixture.tsx", `${CLIENT}import "@/scripts/generate-og-line-label-map"`],
+    ["hooks/fixture.ts", 'import { findRegistryImportGaps } from "@/scripts/check-registry-imports"'],
+    ["lib/tfl/fixture.ts", `${CLIENT}import "../../scripts/check-registry-imports"`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+})
+
+describe("client boundary treats lib/tfl/client as server-only through other modules", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { fetchBatchedLineArrivals } from "@/lib/tfl/line-vehicle-arrivals"`],
+    ["app/fixture.tsx", `${CLIENT}import { createTflMetadataFetcher } from "@/lib/tfl/observatory/fetch"`],
+    ["components/fixture.ts", `${CLIENT}import { fetchBatchedLineArrivals } from "@/lib/tfl/line-vehicle-arrivals"`],
+    ["hooks/fixture.ts", 'import { createTflMetadataFetcher } from "@/lib/tfl/observatory/fetch"'],
+    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand"`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  it("allows lib/tfl/client in a server module", async () => {
+    assert.deepEqual(
+      await boundaryMessages("lib/tfl/fixture.ts", 'import { getTflClient } from "./client"'),
+      []
+    )
+  })
+})
+
+describe("registry alias imports are checked against installed paths", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+
+  it("rejects @/lib/version in a registry file", async () => {
+    const messages = await boundaryMessages(file, 'import { APP_VERSION } from "@/lib/version"')
+    assert.ok(messages.some(({ message }) => message.includes("registry/")))
+  })
+
+  it("allows alias imports of files the item ships", async () => {
+    assert.deepEqual(
+      await boundaryMessages(file, 'import { cn } from "@/lib/utils"'),
+      []
+    )
+  })
+})
+
+describe("registry import check rejects imports that escape the project root", () => {
+  const file = "lib/tfl/arrivals-prepare.ts"
+  for (const source of [
+    'export const probe = () =>\n  import("../../../lib/tfl/arrivals-empty" as string)',
+    'import { arrivalsEmpty } from "../../../lib/tfl/arrivals-empty"',
+    'const empty = require("../../../lib/tfl/arrivals-empty")',
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(
+        gaps.some((gap) => gap.includes(`${file} imports ../../../lib/tfl/arrivals-empty, which escapes`)),
+        JSON.stringify(gaps)
+      )
+    })
+  }
+
+  it("still resolves a relative import that stays inside the project root", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    assert.deepEqual(
+      findRegistryImportGaps({ [file]: '\nimport { arrivalsEmpty } from "./arrivals-empty"\n' }),
+      []
+    )
+  })
+})
+
+describe("boundary test helpers notice sources that do not parse", () => {
+  it("fails instead of reporting no boundary messages", async () => {
+    await assert.rejects(
+      boundaryMessages("app/fixture.tsx", `${CLIENT}import { cn } from "@/lib/utils"\nconst broken = (`)
+    )
+  })
 })
