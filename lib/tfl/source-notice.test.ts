@@ -2057,3 +2057,187 @@ describe("SourceNotice round-7 regressions", () => {
     assert.doesNotMatch(payload, /hunter2|demo123|ZGVtbzpodW50ZXIy/)
   })
 })
+
+describe("SourceNotice round-8 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const expectDropped = (leak: string, secret = /hunter2|demo123|abc123def456ghi789jkl012mn|Kj37e9hupjVZE1B4tidnMX/) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(scrubSecrets(leak), secret, leak)
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+  }
+
+  it("checks every segment of a nested property or index chain", () => {
+    for (const leak of [
+      "config[password][0]=hunter2",
+      "config[DB_PASS][0]=hunter2",
+      "config[DB_PASS].value=hunter2",
+      "credentials[0][value]=hunter2",
+      'config["DB_PASS"][0]="hunter2"',
+      'a.b["auth"][0].value=demo123',
+      "config [ password ] [ 0 ] = hunter2",
+      "config . password = hunter2",
+      "foo['auth'].bar=hunter2",
+      "token[1].x=demo123",
+      "config[stripeKey][0]=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const prose of [
+      "items[0].name=Oxford Circus",
+      "matrix[0][1]=2",
+      "user[email]=a",
+      "a.b.c=1",
+      "list[2]=x",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("recognizes compound key assignments and hyphenated API qualifiers", () => {
+    for (const leak of [
+      "AZURE_STORAGE_KEY=demo123",
+      "OPENAI_KEY=demo123",
+      "stripe.key=demo123",
+      "stripeKey=demo123",
+      "stripeKey: demo123",
+      "X-API key: hunter2",
+      "BODS-API key: hunter2",
+      "my-api key: hunter2",
+      "BODS_API key: hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const href of [
+      "/docs?section=X-API+key%3A+hunter2",
+      "/docs#tab=BODS-API+key%3A+hunter2",
+      "/docs?section=my-api+key%3A+hunter2",
+      "/docs?section=X-API%2Bkey%253A%2Bhunter2",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+    }
+    for (const prose of [
+      "bypass=true",
+      "author=alice",
+      "compass=1",
+      "trespass=1",
+      "authority: local",
+      "passport=1",
+      "underpass=1",
+      "bypassCache=1",
+      "db.compass=1",
+      "monkey=banana",
+      "hotkey=F5",
+      "Sort by primary key: id",
+      "Key: press Enter",
+      "the key: x",
+      "API_REFERENCE_KEY",
+      "apiReferenceKey",
+    ]) {
+      expectKept(prose)
+    }
+    assert.equal(
+      safeHref("/docs/api-reference-guide")?.href,
+      "/docs/api-reference-guide"
+    )
+  })
+
+  it("recognizes conventional session-cookie assignments", () => {
+    for (const leak of [
+      "PHPSESSID=abc123def456ghi789jkl012mn",
+      "JSESSIONID=Kj37e9hupjVZE1B4tidnMX",
+      "JSESSIONID=demo123",
+      "phpsessid=demo123",
+      "ASPSESSIONID=demo123",
+      "ASPSESSIONIDQWERTYUI=demo123",
+      "SESSIONID=demo123",
+      "SESSID=demo123",
+      "CFID=demo123",
+      "CFTOKEN=demo123",
+      "connect.sid=demo123",
+      "config[connect.sid]=demo123",
+      "cookies[PHPSESSID][0]=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const prose of ["sid=1", "consider=1", "confid=1", "jsession=1"]) {
+      expectKept(prose)
+    }
+  })
+
+  it("suppresses credential words followed by another word in the label", () => {
+    for (const leak of [
+      "password_value=hunter2",
+      "token_value=demo123",
+      "secret_value=demo123",
+      "api_key_value=demo123",
+      "auth_token_raw=demo123",
+      "password_str=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const leak of [
+      "DB_PASS=hunter2",
+      "auth.sessionId=demo123",
+      "config[password][0]=hunter2",
+      "passwordConfirmation=demo123",
+      "password_hash=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    // Flag-like names such as passThrough=1 and passwordRequired=true stay
+    // suppressed too: any sensitive word in the label counts.
+    for (const flag of ["passThrough=1", "passwordRequired=true"]) {
+      assert.equal(hasCredential(flag), true, flag)
+    }
+    // "Basic Setup" stays rejected: "Setup" is valid Base64 text.
+    assert.equal(safeHref("/docs?section=Basic+Setup"), null)
+  })
+
+  it("scrubs quoted values that contain escaped quotes", () => {
+    assert.equal(scrubSecrets('password="hello \\" hunter2"'), "")
+    assert.equal(scrubSecrets("password='a \\' hunter2'"), "")
+    assert.equal(scrubSecrets("password=`a \\` hunter2`"), "")
+    assert.equal(scrubSecrets("password='a \\\\' hunter2'"), "hunter2'")
+  })
+
+  it("rejects a second question mark before a parameter name", () => {
+    for (const href of ["/docs??page=1", "/docs?%3Fpage=1", "/docs#??tab=1"]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    for (const href of ["/docs?page=1", "/docs#?tab=1", "/docs#tab=overview"]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+  })
+
+  it("scans a long documentation URL with repeated parameters quickly", () => {
+    const url = "/docs?" + "page=1&".repeat(142) + "tab=%2525252520"
+    assert.equal(url.length, 1015)
+    assert.equal(hasCredential(url), false)
+    assert.equal(safeHref(url)?.href, url)
+    for (let i = 0; i < 5; i++) hasCredential(url)
+    const times = Array.from({ length: 41 }, () => {
+      const started = performance.now()
+      hasCredential(url)
+      return performance.now() - started
+    }).sort((a, b) => a - b)
+    assert.ok(times[20]! < 5, `median ${times[20]}`)
+  })
+})

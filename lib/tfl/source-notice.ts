@@ -253,6 +253,12 @@ const SENSITIVE_NAMES = new Set([
   "session",
   "sessionid",
   "sessionkey",
+  "phpsessid",
+  "jsessionid",
+  "sessid",
+  "cfid",
+  "cftoken",
+  "connectsid",
   "sig",
   "signature",
   "credential",
@@ -313,9 +319,16 @@ const endsWithQualified = (name: string): boolean => {
   return false
 }
 
+/**
+ * Classic ASP session cookies are named ASPSESSIONID followed by eight
+ * random letters, so the prefix itself identifies the cookie.
+ */
+const isAspSessionCookie = (name: string): boolean =>
+  /^aspsessionid[a-z]*$/.test(name)
+
 const isSensitiveNormalized = (name: string): boolean => {
   if (name === "") return false
-  if (SENSITIVE_NAMES.has(name)) return true
+  if (SENSITIVE_NAMES.has(name) || isAspSessionCookie(name)) return true
   if (SENSITIVE_ENDINGS.some((ending) => name.endsWith(ending))) return true
   return endsWithQualified(name)
 }
@@ -381,23 +394,26 @@ const hasSensitiveWord = (label: string): boolean => {
   )
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!
-    if (word !== "" && SENSITIVE_NAMES.has(word)) return true
+    if (word !== "" && (SENSITIVE_NAMES.has(word) || isAspSessionCookie(word)))
+      return true
     const next = words[i + 1]
     if (next !== undefined && SENSITIVE_NAMES.has(word + next)) return true
   }
   return false
 }
 
+/**
+ * Splits a property/index chain into its bracketed segments. Dots stay inside
+ * a segment because they separate words of one name (stripe.key, connect.sid).
+ */
+const chainSegments = (label: string): string[] =>
+  label.split(/[\[\]]+/).filter((segment) => segment.trim() !== "")
+
 const isSensitiveCredentialName = (rawLabel: string): boolean => {
-  const candidates = [rawLabel]
-  const open = rawLabel.indexOf("[")
-  const close = rawLabel.lastIndexOf("]")
-  if (open >= 0) {
-    candidates.push(rawLabel.slice(0, open))
-    candidates.push(
-      close > open ? rawLabel.slice(open + 1, close) : rawLabel.slice(open + 1)
-    )
-  }
+  const candidates =
+    rawLabel.includes("[") || rawLabel.includes(".")
+      ? [rawLabel, ...chainSegments(rawLabel)]
+      : [rawLabel]
   for (const candidate of candidates) {
     for (const form of decodeRepeated(candidate)) {
       const base = normalizeParamName(form).replace(/[0-9]+$/, "")
@@ -428,25 +444,60 @@ const isSafeLinkParamName = (key: string): boolean => {
   return /^[A-Za-z]+$/.test(name) && SAFE_LINK_PARAMS.has(name.toLowerCase())
 }
 
-let checkingLinkValue = false
+/**
+ * Results of parameter checks made during the current top-level scan. The
+ * same decoded query is reached through several overlapping paths (each
+ * decoded form of the text, the parsed URL and its raw query), and repeated
+ * parameters such as "page=1" recur, so each distinct check runs once.
+ */
+type ParamScanCache = {
+  checks: Map<string, boolean>
+  params: Map<string, boolean>
+  parts: Map<string, boolean>
+}
+
+let paramScanCache: ParamScanCache | null = null
+
+const withParamScanCache = <T>(scan: () => T): T => {
+  if (paramScanCache) return scan()
+  paramScanCache = { checks: new Map(), params: new Map(), parts: new Map() }
+  try {
+    return scan()
+  } finally {
+    paramScanCache = null
+  }
+}
+
+const cached = (
+  cache: Map<string, boolean> | undefined,
+  key: string,
+  compute: () => boolean
+): boolean => {
+  if (!cache) return compute()
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  const result = compute()
+  cache.set(key, result)
+  return result
+}
 
 /** True when a parameter value itself looks like a leaked secret. */
-const linkValueHasSecret = (value: string): boolean => {
+const linkValueHasSecret = (value: string): boolean =>
+  cached(paramScanCache?.checks, "v:" + value, () =>
+    computeLinkValueHasSecret(value)
+  )
+
+const computeLinkValueHasSecret = (value: string): boolean => {
   // Check the percent-decoded value and the form-decoded value, where "+"
   // stands for a space, so "Bearer+demo123" is read as "Bearer demo123".
-  const forms = [
+  const forms = new Set([
     ...decodeRepeated(value),
     ...decodeRepeated(value.replace(/\+/g, " ")),
-  ]
+  ])
   for (const form of forms) {
-    if (!checkingLinkValue) {
-      checkingLinkValue = true
-      try {
-        if (hasCredential(form)) return true
-      } finally {
-        checkingLinkValue = false
-      }
-    }
+    // Only the text checks: URL parameters inside the value are checked by
+    // paramsNotAllowlisted, so this never re-enters the URL scan.
+    if (hasCredentialText(form)) return true
     if (hasSecretPrefix(form)) return true
     if (/[0-9a-f]{16,}/i.test(form)) return true
     if (
@@ -460,29 +511,57 @@ const linkValueHasSecret = (value: string): boolean => {
   return false
 }
 
+const safeLinkParamName = (key: string): boolean =>
+  cached(paramScanCache?.checks, "k:" + key, () => isSafeLinkParamName(key))
+
 /**
  * Checks the k=v pairs of a query or of a fragment that contains "=".
  * Every name must be on the safe allowlist and no value may carry a secret.
  * Nested "?..." and encoded pairs inside values are checked too.
  */
-const paramsNotAllowlisted = (text: string, depth = 0): boolean => {
+const paramsNotAllowlisted = (text: string, depth = 0): boolean =>
+  cached(
+    paramScanCache?.params,
+    depth + ":" + text,
+    () => computeParamsNotAllowlisted(text, depth)
+  )
+
+const computeParamsNotAllowlisted = (text: string, depth: number): boolean => {
   for (const form of decodeRepeated(text)) {
-    const body = form.replace(/^[#?]/, "")
+    // Drop one leading "#" from a fragment, or one leading "?" from a nested
+    // part. A query keeps its leading "?", which URLSearchParams drops itself,
+    // so a second "?" stays part of the name ("??page" is named "?page").
+    const body = form.startsWith("#")
+      ? form.slice(1)
+      : depth > 0
+        ? form.replace(/^\?/, "")
+        : form
     const parts = [body]
-    const nested = body.indexOf("?")
+    const nested = body.indexOf("?", body.startsWith("?") ? 1 : 0)
     if (nested >= 0) parts.push(body.slice(nested + 1))
     for (const part of parts) {
-      for (const [key, value] of new URLSearchParams(part)) {
-        if (!isSafeLinkParamName(key)) return true
-        if (linkValueHasSecret(key) || linkValueHasSecret(value)) return true
-        if (
-          depth < 2 &&
-          /[?=]/.test(value) &&
-          paramsNotAllowlisted(value, depth + 1)
+      // Decoded forms of overlapping queries share identical parts.
+      if (
+        cached(paramScanCache?.parts, depth + ":" + part, () =>
+          partNotAllowlisted(part, depth)
         )
-          return true
-      }
+      )
+        return true
     }
+  }
+  return false
+}
+
+const partNotAllowlisted = (part: string, depth: number): boolean => {
+  for (const [key, value] of new URLSearchParams(part)) {
+    if (!safeLinkParamName(key)) return true
+    if (linkValueHasSecret(key) || linkValueHasSecret(value)) return true
+    if (
+      depth < 2 &&
+      /[?=]/.test(value) &&
+      paramsNotAllowlisted(value, depth + 1)
+    )
+      return true
   }
   return false
 }
@@ -502,7 +581,7 @@ const hasSecretParams = (url: URL): boolean => {
   return false
 }
 
-const credentialPatterns = (): RegExp[] => [
+const credentialPatterns = (value: string): RegExp[] => [
   new RegExp(SECRET_PREFIX_TOKEN_RE.source, "gi"),
   new RegExp(GOOGLE_SECRET_PREFIX_RE.source, "g"),
   new RegExp(AWS_ACCESS_KEY_RE.source, "g"),
@@ -511,8 +590,13 @@ const credentialPatterns = (): RegExp[] => [
   /\b[A-Za-z0-9_-]{28,}\b/g,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
   /\b(?:bearer|basic)\s+\S+/gi,
-  /(?:^|[\s/"'(=])[^\s/:@]+:[^\s/@]+@[^\s/]+/gi,
-  /\/\/[^\s/@]*@/g,
+  // Both login patterns need "@", so text without one skips them.
+  ...(value.includes("@")
+    ? [
+        /(?:^|[\s/"'(=])[^\s/:@]+:[^\s/@]+@[^\s/]+/gi,
+        /\/\/[^\s/@]*@/g,
+      ]
+    : []),
 ]
 
 const isFormatChar = (ch: string): boolean =>
@@ -555,28 +639,77 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
   let i = sep - 1
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   if (i < 0) return null
-  let label: string
-  if (value[i] === "]") {
-    const close = i
-    let j = close - 1
-    const limit = Math.max(0, close - MAX_LABEL)
-    while (j >= limit && value[j] !== "[" && value[j] !== "]") j--
-    if (j < limit || value[j] !== "[") return null
-    let k = j - 1
-    while (k >= 0 && isSpaceChar(value[k]!)) k--
-    const objEnd = k + 1
-    while (k >= 0 && isLabelChar(value[k]!) && objEnd - k <= MAX_LABEL) k--
-    label = value.slice(k + 1, objEnd) + value.slice(j, close + 1)
-    i = k
-  } else {
+  const limit = Math.max(0, sep - MAX_SCANNED_TEXT)
+  // Fast path for a plain label such as "page" or "NROD_PASSWORD" that is
+  // not followed in the chain by a bracket or a spaced dot.
+  if (isLabelChar(value[i]!) && value[i] !== ".") {
     const end = i + 1
-    while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
-    if (i + 1 === end) return null
-    label = value.slice(i + 1, end)
+    let k = i
+    while (k >= limit && isLabelChar(value[k]!)) k--
+    let p = k
+    while (p >= limit && isSpaceChar(value[p]!)) p--
+    const continues =
+      p >= limit &&
+      (value[p] === "]" || (value[p] === "." && p !== k))
+    if (!continues) {
+      let start = k + 1
+      while (start > 0 && isFormatChar(value[start - 1]!)) start--
+      return {
+        start,
+        label: value.slice(k + 1, end),
+        separator: value[sep]!,
+        valueStart: sep + 1,
+      }
+    }
   }
+  const segments: string[] = []
+  // Set when the segment to the right starts with "[" or ".", so spaces
+  // before it still belong to the same chain (`config [password] . value`).
+  let joined = false
+  let read = false
+  for (;;) {
+    let j = i
+    while (j >= limit && isSpaceChar(value[j]!)) j--
+    const spaced = j !== i
+    if (j < limit) break
+    const ch = value[j]!
+    if (ch === "]") {
+      const close = j
+      let k = close - 1
+      while (k >= limit && value[k] !== "[" && value[k] !== "]") k--
+      if (k < limit || value[k] !== "[") break
+      segments.push(value.slice(k, close + 1))
+      i = k - 1
+      joined = true
+      read = true
+      continue
+    }
+    if (ch === "." && read) {
+      i = j - 1
+      joined = true
+      continue
+    }
+    if (ch !== "." && isLabelChar(ch) && (!spaced || joined || !read)) {
+      const end = j + 1
+      let k = j
+      while (k >= limit && isLabelChar(value[k]!)) k--
+      segments.push(value.slice(k + 1, end))
+      i = k
+      joined = false
+      read = true
+      continue
+    }
+    break
+  }
+  if (!read) return null
   let start = i + 1
   while (start > 0 && isFormatChar(value[start - 1]!)) start--
-  return { start, label, separator: value[sep]!, valueStart: sep + 1 }
+  return {
+    start,
+    label: segments.reverse().join(""),
+    separator: value[sep]!,
+    valueStart: sep + 1,
+  }
 }
 
 /** Finds every "label: value" or "label=value" in one left-to-right pass. */
@@ -602,10 +735,12 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   const end = i + 1
   while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
-  const word = value
-    .slice(i + 1, end)
-    .replace(/^[^A-Za-z]+|[^A-Za-z0-9]+$/g, "")
+  // The qualifier may itself be hyphenated, dotted or underscored
+  // ("X-API key", "BODS_API key"), so its last word decides.
+  const words = labelWords(value.slice(i + 1, end))
+  const word = (words[words.length - 1] ?? "")
     .toLowerCase()
+    .replace(/[0-9]+$/, "")
   return word !== "" && CREDENTIAL_QUALIFIERS.has(word)
 }
 
@@ -615,11 +750,30 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
  * ("key: value") unless a qualifier such as "API" comes before it; "key="
  * is an assignment.
  */
+/**
+ * True for a compound label whose last word is "key", such as
+ * AZURE_STORAGE_KEY, stripe.key or stripeKey. Words such as hotkey or monkey
+ * are single words and do not count.
+ */
+const isCompoundKeyLabel = (label: string): boolean => {
+  const words = labelWords(label)
+  // Trailing index segments such as [0] do not change the named property.
+  let last = words.length - 1
+  while (last >= 0 && /^[0-9]+$/.test(words[last]!)) last--
+  if (last < 1) return false
+  return words[last]!.toLowerCase().replace(/[0-9]+$/, "") === "key"
+}
+
 const isCredentialLabel = (
   assignment: Assignment,
   value: string
 ): boolean => {
   if (isSensitiveCredentialName(assignment.label)) return true
+  if (
+    /key/i.test(assignment.label) &&
+    chainSegments(assignment.label).some(isCompoundKeyLabel)
+  )
+    return true
   const bare = normalizeParamName(assignment.label).replace(/[0-9]+$/, "")
   if (bare !== "key") return false
   if (assignment.separator === "=") return true
@@ -643,8 +797,16 @@ const scrubCredentialAssignments = (value: string): string => {
     const quote = value[end]
     if (quote === "'" || quote === '"' || quote === "`") {
       // A quoted value runs to its closing quote, even across spaces.
+      // A backslash-escaped quote does not close it.
       end++
-      while (end < value.length && value[end] !== quote) end++
+      while (end < value.length) {
+        if (value[end] === "\\") {
+          end += 2
+          continue
+        }
+        if (value[end] === quote) break
+        end++
+      }
       if (end < value.length) end++
     } else {
       while (end < value.length && !isSpaceChar(value[end]!)) end++
@@ -723,7 +885,7 @@ const hasSecretParamsInText = (value: string): boolean => {
 /** Keys, tokens and logins in free text, without looking at URL parameters. */
 function hasCredentialText(value: string): boolean {
   return (
-    credentialPatterns().some((pattern) => pattern.test(value)) ||
+    credentialPatterns(value).some((pattern) => pattern.test(value)) ||
     hasCredentialAssignment(value)
   )
 }
@@ -736,16 +898,22 @@ const MAX_SCANNED_TEXT = 1024
 
 /** True when text holds anything that looks like a key, token or login. */
 export const hasCredential = (value: string): boolean =>
-  value.length > MAX_SCANNED_TEXT ||
-  decodeRepeated(value).some(
-    (form) => hasCredentialText(form) || hasSecretParamsInText(form)
+  withParamScanCache(
+    () =>
+      value.length > MAX_SCANNED_TEXT ||
+      decodeRepeated(value).some(
+        (form) => hasCredentialText(form) || hasSecretParamsInText(form)
+      )
   )
 
 /** Drops text that looks like a key or token, in case one leaks into a field. */
-export const scrubSecrets = (value: string): string => {
+export const scrubSecrets = (value: string): string =>
+  withParamScanCache(() => scrubSecretText(value))
+
+const scrubSecretText = (value: string): string => {
   if (value.length > MAX_SCANNED_TEXT) return ""
   let next = value
-  for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
+  for (const pattern of credentialPatterns(value)) next = next.replace(pattern, "")
   next = scrubCredentialAssignments(next)
   next = urlTokensInText(next)
     .filter(textUrlHasSecret)
@@ -759,6 +927,11 @@ export const scrubSecrets = (value: string): string => {
  * control characters, URL logins, secret query or fragment parameters) is dropped.
  */
 export const safeHref = (
+  value: unknown
+): { href: string; external: boolean } | null =>
+  withParamScanCache(() => checkHref(value))
+
+const checkHref = (
   value: unknown
 ): { href: string; external: boolean } | null => {
   const input = str(value)
