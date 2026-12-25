@@ -96,7 +96,8 @@ const isNodeBuiltin = (specifier) =>
   NODE_BUILTINS.has(specifier.split("/")[0] ?? "")
 
 /** Next.js modules that only run on the server. */
-const NEXT_SERVER_ONLY = /^(?:server-only|next\/(?:headers|server|cache|og))(?:\/|$)/
+const NEXT_SERVER_ONLY =
+  /^(?:server-only|next\/(?:headers|server|cache|og)|flags\/next)(?:\/|$)/
 
 const isServerPackage = (rawSpecifier) => {
   const specifier = stripExtension(stripSuffix(rawSpecifier))
@@ -148,6 +149,12 @@ const unwrapExpression = (node) => {
   return current
 }
 
+/** A require call, also when the callee is wrapped: (require as typeof require)(...). */
+const isRequireCallee = (callee) => {
+  const inner = unwrapExpression(callee)
+  return ts.isIdentifier(inner) && inner.text === "require"
+}
+
 const literalText = (node) =>
   node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
 
@@ -196,8 +203,7 @@ const runtimeSpecifiers = (sourceFile) => {
       if (text) out.push(text)
     } else if (
       ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequireCallee(node.expression))
     ) {
       // Same unwrapping as the ESLint visitor: import(("node:fs")), "node:fs" as const, and so on.
       const text = literalText(unwrapExpression(node.arguments[0]))
@@ -236,7 +242,7 @@ const localFile = (fromFile, rawSpecifier) => {
 
 const knownServerOnly = (target) =>
   /^lib\/redis$/.test(target) ||
-  /^lib\/landing\/(?:font-metrics|tagline-gate)$/.test(target) ||
+  /^lib\/landing\/(?:font-metrics|tagline-gate|hero-precompute)$/.test(target) ||
   target === "lib/tfl/homepage-live/fixture" ||
   // Server operations that read a secret or call a server-only upstream
   // without importing a Node builtin, so the graph cannot find them itself.
@@ -253,20 +259,33 @@ const knownServerOnly = (target) =>
  */
 const serverGraph = (() => {
   const modules = new Map()
-  for (const dir of ["app", "lib", "components", "hooks", "registry"]) {
-    for (const file of sourceFiles(path.join(ROOT, dir))) {
-      const sourceFile = ts.createSourceFile(
-        file,
-        fs.readFileSync(file, "utf8"),
-        ts.ScriptTarget.Latest,
-        true,
-        scriptKind(file)
-      )
-      modules.set(file, {
-        directive: directiveOf(sourceFile),
-        specifiers: runtimeSpecifiers(sourceFile),
-      })
-    }
+  // Root modules such as proxy.ts, next.config.ts and flags.ts can be imported
+  // by alias too, so they join the graph.
+  const rootFiles = fs
+    .readdirSync(ROOT, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() && SOURCE_FILE.test(entry.name) && !entry.name.endsWith(".d.ts")
+    )
+    .map((entry) => path.join(ROOT, entry.name))
+  const files = [
+    ...rootFiles,
+    ...["app", "lib", "components", "hooks", "registry"].flatMap((dir) =>
+      sourceFiles(path.join(ROOT, dir))
+    ),
+  ]
+  for (const file of files) {
+    const sourceFile = ts.createSourceFile(
+      file,
+      fs.readFileSync(file, "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+      scriptKind(file)
+    )
+    modules.set(file, {
+      directive: directiveOf(sourceFile),
+      specifiers: runtimeSpecifiers(sourceFile),
+    })
   }
   const serverOnly = new Set()
   for (const [file, info] of modules) {
@@ -427,6 +446,12 @@ const WRAPPERS = new Set([
   "TSInstantiationExpression",
 ])
 
+const unwrapEsNode = (node) => {
+  let current = node
+  while (current && WRAPPERS.has(current.type)) current = current.expression
+  return current
+}
+
 const literalSource = (node) => {
   if (!node) return null
   if (WRAPPERS.has(node.type)) return literalSource(node.expression)
@@ -495,8 +520,12 @@ const importsRule = {
       TSImportEqualsDeclaration: (node) =>
         node.moduleReference?.expression &&
         check(node, node.moduleReference.expression, node.importKind === "type"),
-      "CallExpression[callee.name='require']": (node) =>
-        node.arguments[0] && check(node, node.arguments[0], false),
+      CallExpression: (node) => {
+        const callee = unwrapEsNode(node.callee)
+        if (callee?.type === "Identifier" && callee.name === "require" && node.arguments[0]) {
+          check(node, node.arguments[0], false)
+        }
+      },
     }
   },
 }
@@ -529,9 +558,7 @@ const clientDirectiveRule = {
       ImportExpression: guard(inner.ImportExpression),
       TSImportType: guard(inner.TSImportType),
       TSImportEqualsDeclaration: guard(inner.TSImportEqualsDeclaration),
-      "CallExpression[callee.name='require']": guard(
-        inner["CallExpression[callee.name='require']"]
-      ),
+      CallExpression: guard(inner.CallExpression),
     }
   },
 }

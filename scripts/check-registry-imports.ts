@@ -27,6 +27,12 @@ const unwrap = (node: ts.Node | undefined): ts.Node | undefined => {
   return current
 }
 
+/** A require call, also when the callee is wrapped: (require as typeof require)(...). */
+const isRequireCallee = (callee: ts.Expression): boolean => {
+  const inner = unwrap(callee)
+  return inner !== undefined && ts.isIdentifier(inner) && inner.text === "require"
+}
+
 const literalText = (node: ts.Node | undefined): string | undefined => {
   const inner = unwrap(node)
   return inner && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner))
@@ -56,8 +62,7 @@ export const importSpecifiers = (fileName: string, source: string): string[] => 
       add(node.moduleReference.expression)
     } else if (
       ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequireCallee(node.expression))
     ) {
       add(node.arguments[0])
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {

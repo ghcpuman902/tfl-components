@@ -340,7 +340,6 @@ describe("registry components/ui imports must be declared shadcn dependencies", 
 })
 
 describe("client boundary follows wrapped imports through intermediate helpers", () => {
-  const dir = "lib/tfl/boundary-fixtures"
   const helpers = {
     plain: 'export const load = () => import("node:fs")',
     parens: 'export const load = () => import(("node:fs"))',
@@ -350,13 +349,22 @@ describe("client boundary follows wrapped imports through intermediate helpers",
     angle: 'export const load = () => import(<string>"node:fs")',
     requireParens: 'export const load = () => require(("node:fs"))',
     nested: 'export const load = () => import(("node:fs" as const)!)',
+    requireCalleeAs: 'export const load = () => (require as typeof require)("node:fs")',
+    requireCalleeParens: 'export const load = () => ((require))("node:fs")',
+    requireCalleeNonNull: 'export const load = () => require!("node:fs")',
+    heroPrecompute: 'export { decodeHeroCode } from "@/lib/landing/hero-precompute"',
+    flags: 'export { heroVariantFlag } from "@/flags"',
+    proxy: 'export { proxy } from "@/proxy"',
+    nextConfig: 'export { default } from "@/next.config"',
     safe: 'export const load = () => import(("@/lib/utils"))',
   }
 
   // The server graph is built once when the config loads, so the helpers are
-  // written first and linted in a fresh process.
+  // written first and linted in a fresh process. Each run gets its own
+  // directory and removes only that one, so runs never touch other files.
   const lintHelpers = () => {
-    fs.mkdirSync(dir, { recursive: true })
+    const dir = fs.mkdtempSync("lib/tfl/.boundary-fixture-")
+    const alias = "@/" + dir.split("\\").join("/")
     try {
       for (const [name, source] of Object.entries(helpers)) {
         fs.writeFileSync(`${dir}/${name}.ts`, `${source}\n`)
@@ -367,7 +375,7 @@ describe("client boundary follows wrapped imports through intermediate helpers",
         const out = {}
         for (const name of ${JSON.stringify(Object.keys(helpers))}) {
           const [result] = await eslint.lintText(
-            '"use client"\\nimport { load } from "@/${dir}/' + name + '"',
+            '"use client"\\nimport { load } from "' + ${JSON.stringify(alias)} + '/' + name + '"',
             { filePath: "app/fixture.tsx" }
           )
           out[name] = result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length
@@ -384,11 +392,26 @@ describe("client boundary follows wrapped imports through intermediate helpers",
     }
   }
 
-  it("rejects a \"use client\" import of a helper whose dynamic import or require is wrapped", () => {
+  it("rejects a client import of a helper that reaches a server-only module", () => {
     const counts = lintHelpers()
     for (const name of Object.keys(helpers)) {
       if (name === "safe") assert.equal(counts[name], 0, name)
       else assert.ok(counts[name] > 0, `${name}: ${JSON.stringify(counts)}`)
+    }
+  })
+
+  it("leaves a pre-existing boundary-fixtures directory alone", () => {
+    const existing = "lib/tfl/boundary-fixtures"
+    const created = !fs.existsSync(existing)
+    if (created) fs.mkdirSync(existing)
+    const marker = `${existing}/kept-${process.pid}.txt`
+    fs.writeFileSync(marker, "kept\n")
+    try {
+      lintHelpers()
+      assert.ok(fs.existsSync(marker))
+    } finally {
+      fs.rmSync(marker, { force: true })
+      if (created) fs.rmdirSync(existing)
     }
   })
 })
@@ -427,6 +450,58 @@ describe("client boundary server-only lib/tfl modules found by the env audit", (
         return
       }
       assert.deepEqual(await boundaryMessages(file, source), [])
+    })
+  }
+})
+
+describe("client boundary server entry points and flag signing", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { decodeHeroCode } from "@/lib/landing/hero-precompute"`],
+    ["components/fixture.ts", 'import { decodeHeroCode } from "@/lib/landing/hero-precompute"'],
+    ["app/fixture.tsx", `${CLIENT}import { heroVariantFlag } from "@/flags"`],
+    ["hooks/fixture.ts", 'import { heroVariantFlag } from "@/flags"'],
+    ["app/fixture.tsx", `${CLIENT}import { flag } from "flags/next"`],
+    ["app/fixture.tsx", `${CLIENT}import { proxy } from "@/proxy"`],
+    ["components/fixture.tsx", `${CLIENT}import { proxy } from "@/proxy"`],
+    ["app/fixture.tsx", `${CLIENT}import nextConfig from "@/next.config"`],
+    ["lib/tfl/fixture.ts", `${CLIENT}import nextConfig from "../../next.config"`],
+    ["app/fixture.tsx", `${CLIENT}const fs = (require as typeof require)("node:fs")`],
+    ["components/fixture.ts", 'const fs = ((require))("node:fs")'],
+    ["hooks/fixture.ts", 'const fs = require!("node:fs")'],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  for (const [file, source] of [
+    ["app/fixture.tsx", 'import { decodeHeroCode } from "@/lib/landing/hero-precompute"'],
+    ["app/fixture.tsx", `${CLIENT}import type nextConfig from "@/next.config"`],
+    ["app/fixture.tsx", `${CLIENT}import { HERO_DEFAULT_VARIANT } from "@/lib/landing/hero-experiment"`],
+  ]) {
+    it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
+      assert.deepEqual(await boundaryMessages(file, source), [])
+    })
+  }
+})
+
+describe("registry import check sees wrapped require callees", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  for (const source of [
+    'const version = (require as typeof require)("../../../lib/version")',
+    'const version = ((require))("../../../lib/version")',
+    'const version = require!("../../../lib/version")',
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it(`registry import check rejects ${JSON.stringify(source)}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(gaps.some((gap) => gap.includes(`${file} needs lib/version.ts`)))
     })
   }
 })

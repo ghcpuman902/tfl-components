@@ -1,6 +1,7 @@
 import assert, { AssertionError } from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { describe, it } from "node:test"
+import { fileURLToPath } from "node:url"
 import { stripVTControlCharacters } from "node:util"
 import * as arrivalsEmpty from "@/lib/tfl/arrivals-empty"
 import * as boardPanelHold from "@/lib/tfl/board-panel-hold"
@@ -85,7 +86,7 @@ describe("ported checks fail with the fix in the message", () => {
 
 describe("the test runner output shows the fix", () => {
   it("prints Fix: for a failing check under --test-isolation=none", () => {
-    const fixture = new URL("./fix-output.fixture.ts", import.meta.url).pathname
+    const fixture = fileURLToPath(new URL("./fix-output.fixture.ts", import.meta.url))
     const run = spawnSync(
       process.execPath,
       ["--import", "tsx", "--test", "--test-isolation=none", fixture],
