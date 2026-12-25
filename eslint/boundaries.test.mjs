@@ -609,3 +609,101 @@ describe("boundary test helpers notice sources that do not parse", () => {
     )
   })
 })
+
+describe("client boundary follows bare directory imports", () => {
+  for (const [file, source] of [
+    ["lib/tfl/observatory/direct.ts", `${CLIENT}import { loadObservatoryPageData } from "."`],
+    ["lib/tfl/observatory/direct.ts", `${CLIENT}import { loadObservatoryPageData } from "./"`],
+    ["lib/tfl/observatory/nested/direct.ts", `${CLIENT}import { loadObservatoryPageData } from ".."`],
+    ["lib/tfl/observatory/nested/direct.ts", `${CLIENT}import { loadObservatoryPageData } from "../"`],
+    ["lib/tfl/network-model/direct.ts", `${CLIENT}const zip = await import(".")`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  it("rejects a client import of a helper that re-exports from its own directory", () => {
+    // The helper lives beside lib/tfl/observatory/index.ts, so "." names that
+    // index. The graph is built when the config loads, so lint runs in a fresh process.
+    const helper = `lib/tfl/observatory/.boundary-helper-${process.pid}-${Date.now()}.ts`
+    fs.writeFileSync(helper, 'export { loadObservatoryPageData } from "."\n', { flag: "wx" })
+    try {
+      const script = `
+        import { ESLint } from "eslint"
+        const eslint = new ESLint()
+        const [result] = await eslint.lintText(
+          '"use client"\\nimport { loadObservatoryPageData } from "@/' + ${JSON.stringify(helper.replace(/\\.ts$/, ""))} + '"',
+          { filePath: "app/fixture.tsx" }
+        )
+        console.log(JSON.stringify(result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length))
+      `
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+      })
+      assert.equal(run.status, 0, run.stderr)
+      assert.ok(JSON.parse(run.stdout) > 0, run.stdout)
+    } finally {
+      fs.rmSync(helper, { force: true })
+    }
+  })
+})
+
+describe("registry checks see bare directory imports", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  for (const source of ['import x from "."', 'import x from ".."']) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it(`registry import check rejects ${JSON.stringify(source)}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+    })
+  }
+})
+
+describe("registry checks keep asset extensions", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  for (const source of [
+    'import probeData from "@/lib/tfl/arrivals-empty.json"',
+    'import "@/lib/tfl/arrivals-empty.css"',
+    'import probeData from "../../../lib/tfl/arrivals-empty.json"',
+    'import "../../../lib/tfl/arrivals-empty.css"',
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it(`registry import check rejects ${JSON.stringify(source)}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+    })
+  }
+
+  it("allows an asset the item ships", async () => {
+    assert.deepEqual(
+      await boundaryMessages(
+        "registry/tfl/brand/tfl-roundel.tsx",
+        'import logo from "@/public/transit-logos/underground.svg"'
+      ),
+      []
+    )
+  })
+
+  it("registry import check allows an asset the item ships", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    assert.deepEqual(
+      findRegistryImportGaps({
+        "registry/tfl/brand/tfl-roundel.tsx":
+          '\nimport logo from "@/public/transit-logos/underground.svg"\\n',
+      }),
+      []
+    )
+  })
+})

@@ -105,11 +105,18 @@ const isFile = (candidate: string): boolean => {
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
 
+/** Relative specifiers, including the bare directory forms "." and "..". */
+const isRelativeSpecifier = (specifier: string): boolean =>
+  specifier === "." ||
+  specifier === ".." ||
+  specifier.startsWith("./") ||
+  specifier.startsWith("../")
+
 /** Repo-relative path of the local file a specifier names, if it is local. */
 const resolveLocal = (fromFile: string, specifier: string): string | undefined => {
   let base: string
   if (specifier.startsWith("@/")) base = join(ROOT, specifier.slice(2))
-  else if (specifier.startsWith("./") || specifier.startsWith("../")) {
+  else if (isRelativeSpecifier(specifier)) {
     base = resolve(ROOT, dirname(fromFile), specifier)
   } else return undefined
   for (const ext of EXTENSIONS) {
@@ -122,10 +129,10 @@ const resolveLocal = (fromFile: string, specifier: string): string | undefined =
 }
 
 const isLocalSpecifier = (specifier: string): boolean =>
-  specifier.startsWith("@/") || specifier.startsWith("./") || specifier.startsWith("../")
+  specifier.startsWith("@/") || isRelativeSpecifier(specifier)
 
-const stripExt = (value: string): string =>
-  value.replace(/\.(tsx?|jsx?|mjs|json|css)$/, "")
+/** Drop a JS/TS module extension. Asset extensions such as .json, .css and .svg stay. */
+const stripExt = (value: string): string => value.replace(/\.[cm]?[jt]sx?$/, "")
 
 const installedPath = (file: RegistryFile): string => stripExt(file.target ?? file.path)
 

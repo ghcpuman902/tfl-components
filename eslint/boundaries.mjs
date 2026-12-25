@@ -13,7 +13,18 @@ const serverMessage =
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css"]
 
-const stripExtension = (value) => value.replace(/\.(?:[cm]?[jt]sx?|json|css)$/, "")
+/** Drop a JS/TS module extension. Asset extensions such as .json, .css and .svg stay. */
+const stripExtension = (value) => value.replace(/\.(?:[cm]?[jt]sx?)$/, "")
+
+/** Relative specifiers, including the bare directory forms "." and "..". */
+const isRelativeSpecifier = (specifier) =>
+  specifier === "." ||
+  specifier === ".." ||
+  specifier.startsWith("./") ||
+  specifier.startsWith("../")
+
+/** Errors that mean a file or directory vanished, as a concurrent run's temp files do. */
+const isMissing = (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR"
 
 /** Drop a bundler query or hash, as in "./styles.css?raw". */
 const stripSuffix = (specifier) => specifier.replace(/[?#].*$/, "")
@@ -42,18 +53,21 @@ const localTarget = (filename, rawSpecifier) => {
   const specifier = stripSuffix(rawSpecifier)
   let absolute
   if (specifier.startsWith("@/")) absolute = path.join(ROOT, specifier.slice(2))
-  else if (specifier.startsWith("./") || specifier.startsWith("../")) {
+  else if (isRelativeSpecifier(specifier)) {
     absolute = path.resolve(path.dirname(filename), specifier)
   } else return null
   const rel = toRepoPath(absolute)
+  // ".." itself is a parent path, not an escape from the repository.
+  if (rel === "..") return rel
   return rel.startsWith("..") ? null : stripExtension(rel)
 }
 
 const isFile = (candidate) => {
   try {
     return fs.statSync(candidate).isFile()
-  } catch {
-    return false
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
   }
 }
 
@@ -107,19 +121,24 @@ const isServerPackage = (rawSpecifier) => {
 }
 
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
-const SKIP_DIRS = new Set(["node_modules", ".next"])
+// Build output, scratch folders and hidden folders such as the boundary
+// tests' own temp directories are not repository source.
+const SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage"])
+// Hidden folders and local scratch folders whose names start with an underscore.
+const skipDir = (name) => /^[._]/.test(name) || SKIP_DIRS.has(name)
 
 const sourceFiles = (dir, out = []) => {
   let entries
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return out
+  } catch (error) {
+    if (isMissing(error)) return out
+    throw error
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name)) sourceFiles(full, out)
+      if (!skipDir(entry.name)) sourceFiles(full, out)
     } else if (SOURCE_FILE.test(entry.name) && !entry.name.endsWith(".d.ts")) {
       out.push(full)
     }
@@ -226,7 +245,7 @@ const localFile = (fromFile, rawSpecifier) => {
       bases.push(path.join(ROOT, "registry/tfl", rest.slice("components/tfl/".length)))
     }
     bases.push(path.join(ROOT, rest))
-  } else if (specifier.startsWith("./") || specifier.startsWith("../")) {
+  } else if (isRelativeSpecifier(specifier)) {
     bases.push(path.resolve(path.dirname(fromFile), specifier))
   } else return null
   for (const base of bases) {
@@ -260,45 +279,75 @@ const knownServerOnly = (target) =>
 const serverGraph = (() => {
   const modules = new Map()
   // Every repository source file joins the graph, scripts/ and other folders
-  // included, because the @/ alias can reach any of them. node_modules and
-  // .next are skipped.
-  const files = sourceFiles(ROOT)
-  for (const file of files) {
-    const sourceFile = ts.createSourceFile(
-      file,
-      fs.readFileSync(file, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      scriptKind(file)
-    )
+  // included, because the @/ alias can reach any of them.
+  const serverOnly = new Set()
+  let dirty = true
+  for (const file of sourceFiles(ROOT)) loadModule(file)
+  function loadModule(file) {
+    if (modules.has(file)) return
+    let text
+    try {
+      text = fs.readFileSync(file, "utf8")
+    } catch (error) {
+      // Another test run may remove its own temp file between listing and reading.
+      if (isMissing(error)) return
+      throw error
+    }
+    const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file))
     modules.set(file, {
       directive: directiveOf(sourceFile),
       specifiers: runtimeSpecifiers(sourceFile),
     })
+    dirty = true
   }
-  const serverOnly = new Set()
-  for (const [file, info] of modules) {
-    if (knownServerOnly(stripExtension(toRepoPath(file)))) serverOnly.add(file)
-    // lib/tfl/client builds the site's TflClient from TFL_APP_KEY.
-    else if (stripExtension(toRepoPath(file)) === "lib/tfl/client") serverOnly.add(file)
-    else if (info.specifiers.some(isServerPackage)) serverOnly.add(file)
+
+  /** Load a module outside the scanned folders, such as a hidden temp directory, with its dependencies. */
+  function loadReachable(file, seen = new Set()) {
+    if (seen.has(file)) return
+    seen.add(file)
+    loadModule(file)
+    for (const specifier of modules.get(file)?.specifiers ?? []) {
+      const target = localFile(file, specifier)
+      if (target) loadReachable(target, seen)
+    }
   }
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const [file, info] of modules) {
-      if (serverOnly.has(file) || info.directive === "use server") continue
-      for (const specifier of info.specifiers) {
-        const target = localFile(file, specifier)
-        if (target && serverOnly.has(target) && modules.get(target)?.directive !== "use server") {
-          serverOnly.add(file)
-          changed = true
-          break
+
+  function propagate() {
+    while (dirty) {
+      dirty = false
+      serverOnly.clear()
+      for (const [file, info] of modules) {
+        if (knownServerOnly(stripExtension(toRepoPath(file)))) serverOnly.add(file)
+        // lib/tfl/client builds the site's TflClient from TFL_APP_KEY.
+        else if (stripExtension(toRepoPath(file)) === "lib/tfl/client") serverOnly.add(file)
+        else if (info.specifiers.some(isServerPackage)) serverOnly.add(file)
+      }
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const [file, info] of modules) {
+          if (serverOnly.has(file) || info.directive === "use server") continue
+          for (const specifier of info.specifiers) {
+            const target = localFile(file, specifier)
+            if (target && !modules.has(target)) loadReachable(target)
+            if (target && serverOnly.has(target) && modules.get(target)?.directive !== "use server") {
+              serverOnly.add(file)
+              changed = true
+              break
+            }
+          }
         }
       }
     }
   }
-  return { modules, serverOnly }
+
+  return {
+    isServerOnlyFile(file) {
+      if (!modules.has(file)) loadReachable(file)
+      propagate()
+      return serverOnly.has(file) && modules.get(file)?.directive !== "use server"
+    },
+  }
 })()
 
 const isServerOnly = (filename, rawSpecifier, client) => {
@@ -314,9 +363,7 @@ const isServerOnly = (filename, rawSpecifier, client) => {
   if (!client) return false
   const file = localFile(filename, specifier)
   if (!file) return false
-  return (
-    serverGraph.serverOnly.has(file) && serverGraph.modules.get(file)?.directive !== "use server"
-  )
+  return serverGraph.isServerOnlyFile(file)
 }
 
 const registry = JSON.parse(fs.readFileSync(path.join(ROOT, "registry.json"), "utf8"))
@@ -401,7 +448,7 @@ const resolvesToProvided = (provided, installedTarget) =>
  * target, because registry/ files move to components/ when installed.
  */
 const isUnshippedRegistryImport = (filename, specifier) => {
-  const relative = specifier.startsWith("./") || specifier.startsWith("../")
+  const relative = isRelativeSpecifier(specifier)
   if (!relative && !specifier.startsWith("@/")) return false
   const source = stripExtension(toRepoPath(filename))
   const owners = ownersOf(source)
