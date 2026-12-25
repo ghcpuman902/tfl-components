@@ -2567,6 +2567,8 @@ describe("SourceNotice round-10 regressions", () => {
       "]=x".repeat(341),
       "[".repeat(256) + "]=a".repeat(256),
       "[".repeat(96) + "12345.".repeat(96) + "x" + "]=a".repeat(96),
+      "x.".repeat(256) + "x key" + "[:]".repeat(169),
+      "*".repeat(512) + "a" + "[:]".repeat(170),
     ]
     for (const input of cases) {
       const stale = [{ ...SAMPLES.stale, name: input }] as never
@@ -2595,7 +2597,7 @@ describe("SourceNotice round-10 regressions", () => {
     }
     // Verify linear scaling (4x input length must stay well below quadratic 16x).
     const measureMedian = (input: string): number => {
-      for (let i = 0; i < 5; i++) hasCredential(input)
+      for (let i = 0; i < 10; i++) hasCredential(input)
       const times = Array.from({ length: 41 }, () => {
         const started = performance.now()
         hasCredential(input)
@@ -2603,21 +2605,33 @@ describe("SourceNotice round-10 regressions", () => {
       }).sort((a, b) => a - b)
       return times[20]!
     }
-    const smallNested = measureMedian("[".repeat(64) + "]=a".repeat(64))
-    const largeNested = measureMedian("[".repeat(256) + "]=a".repeat(256))
-    assert.ok(
-      largeNested < Math.max(1, smallNested * 8),
-      `nested scaling looks super-linear: n=64 ${smallNested}ms vs n=256 ${largeNested}ms`
+    const assertLinear = (label: string, smallInput: string, largeInput: string) => {
+      const small = measureMedian(smallInput)
+      const large = measureMedian(largeInput)
+      assert.ok(
+        large < Math.max(0.25, small * 8),
+        `${label} scaling looks super-linear: small=${small}ms vs large=${large}ms`
+      )
+    }
+    assertLinear(
+      "nested",
+      "[".repeat(64) + "]=a".repeat(64),
+      "[".repeat(256) + "]=a".repeat(256)
     )
-    const smallDigits = measureMedian(
-      "[".repeat(24) + "12345.".repeat(24) + "x" + "]=a".repeat(24)
-    )
-    const largeDigits = measureMedian(
+    assertLinear(
+      "digit-heavy",
+      "[".repeat(24) + "12345.".repeat(24) + "x" + "]=a".repeat(24),
       "[".repeat(96) + "12345.".repeat(96) + "x" + "]=a".repeat(96)
     )
-    assert.ok(
-      largeDigits < Math.max(1, smallDigits * 8),
-      `digit-heavy scaling looks super-linear: n=24 ${smallDigits}ms vs n=96 ${largeDigits}ms`
+    assertLinear(
+      "repeated bare-key qualifier",
+      "x.".repeat(64) + "x key" + "[:]".repeat(41),
+      "x.".repeat(256) + "x key" + "[:]".repeat(169)
+    )
+    assertLinear(
+      "repeated opening formatting",
+      "*".repeat(128) + "a" + "[:]".repeat(42),
+      "*".repeat(512) + "a" + "[:]".repeat(170)
     )
   })
 })
@@ -2909,6 +2923,198 @@ describe("SourceNotice round-12 regressions", () => {
       "X-Primary key: id",
       "the key: x",
       "Sort by primary key: id",
+    ]) {
+      expectKept(prose)
+    }
+  })
+})
+
+describe("SourceNotice round-13 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const lines = (leak: string): string =>
+    JSON.stringify(
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+          { ...SAMPLES.stale, name: leak },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ] as never,
+        "developer",
+        NOW
+      )
+    )
+
+  const secret = /hunter2|demo123/
+
+  const expectDropped = (leak: string) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(lines(leak), secret, leak)
+  }
+
+  const expectRejectedUrls = (urls: readonly string[]) => {
+    for (const href of urls) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+      assert.doesNotMatch(lines("See " + href), secret, href)
+    }
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+  }
+
+  it("preserves credential properties across quoted expressions containing brackets", () => {
+    for (const leak of [
+      'config[DB_PASS][("]")]=hunter2',
+      'config[DB_PASS][foo("]")]=hunter2',
+      'config[DB_PASS]["prod]" + env]=hunter2',
+      "config[DB_PASS][`]`+i]=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=DB_PASS%5B(%22%5D%22)%5D%3A+hunter2",
+      "/docs#tab=DB_PASS%5B(%22%5D%22)%5D%3A+hunter2",
+    ])
+  })
+
+  it("prevents earlier prose apostrophes from corrupting subsequent bracket groups", () => {
+    for (const leak of [
+      `['tis] config[DB_PASS]["a']/[b"]=hunter2`,
+      "['tis] config[OPENAI_KEY][users']=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=%5B'tis%5D+DB_PASS%5B%22a'%5D%2F%5Bb%22%5D%3A+hunter2",
+    ])
+  })
+
+  it("recovers sensitive prefixes across spaced balanced tails and unmatched quoted tails", () => {
+    for (const leak of [
+      "config[DB_PASS] [host=hunter2]",
+      'config[DB_PASS] ["a b"=hunter2]',
+      'config[DB_PASS]["a b=hunter2',
+      'config[DB_PASS]["a b=hunter2]',
+      'config[DB_PASS]["host=hunter2]',
+      "config[DB_PASS]['a/b=hunter2",
+      'config[DB_PASS]["a\\"b=hunter2',
+      "config[DB_PASS][a[b] [prod=hunter2]]",
+      "config[DB_PASS][O'Brien=hunter2]",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=config%5BDB_PASS%5D+%5Bhost%3A+hunter2%5D",
+      "/docs#tab=config%5BDB_PASS%5D%5B%22a+b%3A+hunter2",
+      "/docs?section=config%5BDB_PASS%5D%5B%22host%3A+hunter2%5D",
+    ])
+
+    for (const prose of [
+      "foo [key: hello]",
+      "Note [don't] foo [key: hello]",
+      "Note [don't] foo [key: hello] don't",
+      'Say "key": hello',
+      'Say "a key": hello',
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("recognizes underscore-formatted quoted and emphasized credential labels while keeping underscore segments", () => {
+    for (const leak of [
+      "__`password`__: hunter2",
+      "_`DB_PASS`_=hunter2",
+      '_"password"_=hunter2',
+      '__"password"__=hunter2',
+      "__**password**__: hunter2",
+      "_ password _=hunter2",
+      "config.password._=hunter2",
+      "config.password.__=hunter2",
+      "config.DB_PASS._=hunter2",
+      "config.stripeKey._=hunter2",
+      "_.key: hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=__%60password%60__%3A+hunter2",
+      "/docs#tab=_%22password%22_%3A+hunter2",
+    ])
+  })
+
+  it("retains non-ASCII, $ and underscore-only property prefixes before key", () => {
+    for (const leak of [
+      "設定.key.value=hunter2",
+      '設定["key"].value=hunter2',
+      "$.key.value=hunter2",
+      "_.key.value=hunter2",
+      "設定.key: hunter2",
+      "$.key: hunter2",
+      "_.key: hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=%E8%A8%AD%E5%AE%9A.key%3A+hunter2",
+      "/docs#tab=%24.key%3A+hunter2",
+      "/docs?section=_.key%3A+hunter2",
+    ])
+  })
+
+  it("recognizes partially separated credential qualifiers without flagging hyphenated prose", () => {
+    for (const leak of [
+      "A.PI key: hunter2",
+      "AP-I key: hunter2",
+      "A-PI key: hunter2",
+      "Tf.L key: hunter2",
+      "Tf-L key: hunter2",
+      "SS-H key: hunter2",
+      "BOD-S key: hunter2",
+      "B.O.DS key: hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    expectRejectedUrls([
+      "/docs?section=AP-I+key%3A+hunter2",
+      "/docs#tab=Tf.L+key%3A+hunter2",
+    ])
+
+    for (const prose of [
+      "Re-fresh key: F5",
+      "X-Primary key: id",
+      "the key: x",
+      "Sort by primary key: id",
+      "Jean-Paul key: F5",
+      "J.S. Smith key: F5",
+      "D-pad key: Enter",
+      "re-open key: F5",
     ]) {
       expectKept(prose)
     }
