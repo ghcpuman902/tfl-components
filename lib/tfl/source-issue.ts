@@ -43,7 +43,13 @@ export interface CredentialSpec {
   summary: string
 }
 
-/** Plain JSON. Safe to send from server to browser. Never contains a secret value. */
+/**
+ * Plain JSON copy of a source issue. It keeps the original metadata, including
+ * names, identifiers, credential summaries, URLs and relay hints, so it is not
+ * safe to send to the browser by itself. Pass issues through SourceNotice or
+ * buildSourceNoticeLines, or redact those fields, before sending untrusted
+ * metadata to the client.
+ */
 export type SourceIssue =
   | {
       type: "missing-credentials"

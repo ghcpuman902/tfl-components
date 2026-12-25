@@ -697,10 +697,12 @@ describe("SourceNotice review round 2", () => {
     ]) {
       assert.equal(safeHref(href), null, href)
     }
-    assert.deepEqual(safeHref("https://example.com/?monkey=abc&page=2"), {
-      href: "https://example.com/?monkey=abc&page=2",
+    assert.deepEqual(safeHref("https://example.com/?page=2"), {
+      href: "https://example.com/?page=2",
       external: true,
     })
+    // "monkey" is not a documentation parameter, so the allowlist drops it.
+    assert.equal(safeHref("https://example.com/?monkey=abc&page=2"), null)
   })
 
   it("never renders letter-prefixed hex or mixed-case secrets from identifiers", () => {
@@ -1005,7 +1007,7 @@ describe("SourceNotice review round 3", () => {
     for (const href of [
       "/docs?section=auth-guide",
       "/docs#overview",
-      "https://example.com/?monkey=abc&page=2",
+      "https://example.com/?page=2",
       "/docs?design=1",
     ]) {
       assert.equal(safeHref(href)?.href, href, href)
@@ -1268,7 +1270,7 @@ describe("SourceNotice round-4 security and serialization regressions", () => {
     for (const href of [
       "/docs?section=auth-guide",
       "/docs#overview",
-      "https://example.com/?monkey=abc&page=2",
+      "https://example.com/?page=2",
       "/docs?design=1",
     ]) {
       assert.equal(safeHref(href)?.href, href, href)
@@ -1363,10 +1365,8 @@ describe("SourceNotice round-5 security and hardening regressions", () => {
     for (const href of [
       "/docs?section=auth-guide",
       "/docs#overview",
-      "https://example.com/?monkey=abc&page=2",
+      "https://example.com/?page=2",
       "/docs?design=1",
-      "/docs?keyboard=1",
-      "/docs?keyword=search",
     ]) {
       assert.equal(safeHref(href)?.href, href, href)
     }
@@ -1389,12 +1389,13 @@ describe("SourceNotice round-5 security and hardening regressions", () => {
         credentials: {
           ...BODS,
           signupUrl: "/docs?section=auth-guide",
-          docsUrl: "https://example.com/?monkey=abc&page=2",
+          docsUrl: "https://example.com/?page=2",
         },
       },
     ])
     assert.match(good, /href="\/docs\?section=auth-guide"/)
-    assert.match(good, /href="https:\/\/example\.com\/\?monkey=abc&amp;page=2"/)
+    assert.match(good, /href="https:\/\/example\.com\/\?page=2"/)
+    assert.doesNotMatch(good, /monkey/)
   })
 
   it("rejects recognized secret prefixes wrapped in formatting or joined by a hyphen", () => {
@@ -1549,5 +1550,296 @@ describe("SourceNotice round-5 security and hardening regressions", () => {
     )
     assert.match(payload, /Bus GPS is off/)
     assert.doesNotMatch(payload, /hunter2|demo123|sk_live_AbCdEfGhIjKl/)
+  })
+})
+
+describe("SourceNotice round-6 structural redaction", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const ROUND6_ASSIGNMENTS = [
+    "clientsecret=demo123",
+    "accesstoken=demo123",
+    "sessionId=demo123",
+    'auth["password"] = "hunter2"',
+    "Relay: ` NROD_PASSWORD `=hunter2",
+  ]
+
+  const ROUND6_URLS = [
+    "/docs?passcode=demo123",
+    "https://id.example/#otp=demo123",
+    "/docs?totp=demo123",
+    "/docs?password1=demo123",
+    "/docs?passwordConfirmation=demo123",
+    "/docs?oauth_verifier=demo123",
+    "/docs?foo_cred=demo123",
+    "/docs?pin=1234",
+  ]
+
+  it("drops normalized credential assignments from all three text fields", () => {
+    for (const leak of [
+      ...ROUND6_ASSIGNMENTS,
+      "password1=demo123",
+      "passwordConfirmation: demo123",
+      "confirmPassword=demo123",
+      "oldPassword=demo123",
+      "newPassword=demo123",
+      "currentPassword=demo123",
+      "credentials['secret'] = demo123",
+      "credentials[password]=demo123",
+      'auth["password"]="hunter2"',
+      "oauth_verifier=demo123",
+      "passcode: demo123",
+      "session_id=demo123",
+    ]) {
+      assert.equal(hasCredential(leak), true, leak)
+      for (const html of fields(leak)) {
+        assert.doesNotMatch(html, /hunter2|demo123/, leak)
+      }
+      assert.doesNotMatch(scrubSecrets(leak), /hunter2|demo123/, leak)
+    }
+  })
+
+  it("keeps ordinary key prose and configuration names", () => {
+    for (const prose of [
+      "Key: press Enter",
+      "Use key: value pairs in the relay config",
+      "Sort by primary key: id",
+      "Order by the key: name",
+      "`key`: value",
+      "monkey: banana",
+      "hotkey: F5",
+      "compass=1",
+    ]) {
+      assert.equal(hasCredential(prose), false, prose)
+      assert.equal(scrubSecrets(prose), prose, prose)
+    }
+    for (const name of ["API_REFERENCE_KEY", "apiReferenceKey"]) {
+      assert.equal(hasCredential(name), false, name)
+    }
+  })
+
+  it("renders only links whose query and fragment parameters are allowlisted", () => {
+    for (const href of ROUND6_URLS) {
+      assert.equal(safeHref(href), null, href)
+    }
+    for (const href of [
+      "https://example.com/?monkey=abc&page=2",
+      "/docs?keyboard=1",
+      "/docs?keyword=search",
+      "/docs?section=auth-guide&unknown=1",
+      "/docs#otp=demo123",
+      "/docs#%6Ftp%3Ddemo123",
+      "/docs?%70asscode=demo123",
+      "/docs#sk_live_AbCdEfGhIjKl",
+      "/docs?section=" + "a1".repeat(20),
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    for (const href of [
+      "/docs",
+      "/docs/api-reference-guide",
+      "/docs?section=auth-guide",
+      "/docs#overview",
+      "/docs#configuration",
+      "/docs?page=2",
+      "/docs?design=1",
+      "/docs?section=auth-guide&page=2",
+      "/docs?SECTION=auth-guide",
+      "https://example.com/?page=2",
+      "https://www.bus-data.dft.gov.uk/",
+      "https://data.bus-data.dft.gov.uk/guidance/",
+    ]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?passcode=demo123",
+          docsUrl: "https://id.example/#otp=demo123",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /demo123|<a /)
+  })
+
+  it("matches every known secret prefix wrapped in punctuation", () => {
+    const prefixes = [
+      "sk_live_AbCdEfGhIjKl",
+      "pk_test_AbCdEfGhIjKl",
+      "rk_live_AbCdEfGhIjKl",
+      "tok_AbCdEfGh12",
+      "sec_AbCdEfGh12",
+      "pat_AbCdEfGh12",
+      "ghp_AbCdEfGhIjKl",
+      "gho_AbCdEfGhIjKl",
+      "ghu_AbCdEfGhIjKl",
+      "ghs_AbCdEfGhIjKl",
+      "ghr_AbCdEfGhIjKl",
+      "xoxb_AbCdEfGhIjKl",
+      "xoxp_AbCdEfGhIjKl",
+      "github_pat_AbCdEfGhIjKl",
+      "AIzaSyAbCdEfGhIjKl",
+      "AKIAIOSFODNN7EXAMPLE",
+      "api_live_AbCdEfGhIjKl",
+      "api_12345678",
+    ]
+    const wrappers: [string, string][] = [
+      ["_", "_"],
+      ["-", "-"],
+      ["*", "*"],
+      ["`", "`"],
+    ]
+    for (const secret of prefixes) {
+      assert.equal(hasCredential(secret), true, secret)
+      for (const [open, close] of wrappers) {
+        const leak = "Use " + open + secret + close
+        assert.equal(hasCredential(leak), true, leak)
+        for (const html of fields(leak)) {
+          assert.doesNotMatch(html, new RegExp(secret), leak)
+        }
+      }
+      for (const href of [
+        "/docs?x=_" + secret + "_",
+        "/docs#x=-" + secret + "-",
+        "/docs/" + secret + "_",
+      ]) {
+        assert.equal(safeHref(href), null, href)
+      }
+    }
+    for (const ok of [
+      "API_REFERENCE_KEY",
+      "apiReferenceKey",
+      "/docs/api-reference-guide",
+      "mask_live_abcdef",
+    ]) {
+      assert.equal(hasCredential(ok), false, ok)
+    }
+    assert.equal(
+      safeHref("/docs/api-reference-guide")?.href,
+      "/docs/api-reference-guide"
+    )
+  })
+
+  it("scans worst-case punctuation just below the length cap in linear time", () => {
+    const inputs = [
+      "_".repeat(26) + "*".repeat(960),
+      "_*".repeat(493),
+      "`".repeat(986),
+      ("_".repeat(10) + "* `").repeat(60),
+      "_".repeat(500) + ":".repeat(486),
+      "*".repeat(500) + "=".repeat(486),
+      "_".repeat(1024),
+      "` *_`".repeat(204),
+    ].map((value) => value.slice(0, 1024))
+    for (const value of inputs) {
+      hasCredential(value)
+      let worst = 0
+      for (let i = 0; i < 5; i++) {
+        const started = performance.now()
+        hasCredential(value)
+        worst = Math.max(worst, performance.now() - started)
+      }
+      assert.ok(worst < 5, value.length + " chars took " + worst.toFixed(2) + " ms")
+      const started = performance.now()
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES.stale, name: value },
+          { ...SAMPLES["unsupported-runtime"], relayHint: value },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: value },
+          },
+        ],
+        "developer"
+      )
+      const elapsed = performance.now() - started
+      assert.ok(elapsed < 10, "lines took " + elapsed.toFixed(2) + " ms")
+    }
+  })
+
+  it("keeps round-6 leaks out of the production RSC Flight payload", () => {
+    const rscScript = [
+      'import React from "react";',
+      'import rsdw from "next/dist/compiled/react-server-dom-webpack/server.edge";',
+      'import { buildSourceNoticeLines } from "./lib/tfl/source-notice";',
+      "const cases = JSON.parse(process.env.RSC_TEST_CASES ?? '[]');",
+      "const children = [];",
+      "for (const leak of cases) {",
+      "  const issues = [",
+      '    { type: "unsupported-runtime", providerId: "nrod", name: "Trains", needs: "relay", relayHint: leak.text },',
+      '    { type: "stale", providerId: "bods", name: leak.text, ageMs: 60000 },',
+      "    {",
+      '      type: "missing-credentials",',
+      '      providerId: "bods",',
+      '      name: "Bus GPS",',
+      "      credentials: {",
+      '        kind: "api-key",',
+      "        envVars: [],",
+      "        configKeys: [],",
+      "        free: true,",
+      "        signupUrl: leak.href,",
+      "        docsUrl: leak.fragment,",
+      "        summary: leak.text,",
+      "      },",
+      '      affects: ["vehicle-positions"],',
+      "    },",
+      "  ];",
+      '  const lines = buildSourceNoticeLines(issues, "developer");',
+      "  children.push(",
+      "    ...lines.map((line) =>",
+      "      React.createElement(",
+      '        "div",',
+      '        { key: line.key, "data-issue": line.type },',
+      "        line.headline,",
+      "        line.detail,",
+      "        line.hint,",
+      "        ...line.links.map((link) =>",
+      '          React.createElement("a", { key: link.label, href: link.href }, link.label)',
+      "        )",
+      "      )",
+      "    )",
+      "  );",
+      "}",
+      'const tree = React.createElement("div", null, children);',
+      "const stream = rsdw.renderToReadableStream(tree, {});",
+      "process.stdout.write(await new Response(stream).text());",
+    ].join("\n")
+
+    const cases = ROUND6_ASSIGNMENTS.map((text, index) => ({
+      text,
+      href: ROUND6_URLS[index]!,
+      fragment: ROUND6_URLS[index + 3]!,
+    }))
+    cases.push({
+      text: "Use _AKIAIOSFODNN7EXAMPLE_",
+      href: "/docs?x=_AKIAIOSFODNN7EXAMPLE_",
+      fragment: "/docs#x=-AKIAIOSFODNN7EXAMPLE-",
+    })
+    const payload = execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", "-e", rscScript],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          RSC_TEST_CASES: JSON.stringify(cases),
+        },
+        encoding: "utf8",
+      }
+    )
+    assert.match(payload, /Bus GPS is off/)
+    assert.doesNotMatch(payload, /hunter2|demo123|AKIAIOSFODNN7EXAMPLE/)
   })
 })

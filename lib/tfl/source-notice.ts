@@ -74,18 +74,37 @@ const CONFIG_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
  * Short prefixes require a _ or - separator so ordinary prose words stay
  * intact; api_ / api- requires an environment segment, mixed case or a digit
  * so legitimate names like API_REFERENCE_KEY and apiReferenceKey survive.
+ *
+ * The left boundary of every branch rejects only a preceding letter or digit,
+ * so punctuation such as _ or - before a prefix still matches. Each right
+ * boundary rejects only characters from that prefix's own token alphabet, so
+ * trailing punctuation outside that alphabet cannot hide the match.
  */
 const SECRET_PREFIX_TOKEN_RE =
   /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|tok|sec|pat|gh[pousr]|xox[abprs])[_-][A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/gi
 
-const CASE_SENSITIVE_SECRET_PREFIX_RE =
-  /(?<![A-Za-z0-9])(?:AIza[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|(?:api|API)[_-](?:(?:live|test|prod|dev|LIVE|TEST|PROD|DEV)[_-][A-Za-z0-9_-]{4,}|(?=[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]))(?:(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])|(?=[A-Za-z0-9_-]*[0-9]))[A-Za-z0-9_-]{8,}))(?![A-Za-z0-9_-])/g
+const GOOGLE_SECRET_PREFIX_RE =
+  /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/g
+
+/** AWS access key IDs use only uppercase letters and digits. */
+const AWS_ACCESS_KEY_RE = /(?<![A-Za-z0-9])AKIA[0-9A-Z]{8,}(?![0-9A-Z])/g
+
+const API_SECRET_PREFIX_RE =
+  /(?<![A-Za-z0-9])(?:api|API)[_-](?:(?:live|test|prod|dev|LIVE|TEST|PROD|DEV)[_-][A-Za-z0-9_-]{4,}|(?=[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]))(?:(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])|(?=[A-Za-z0-9_-]*[0-9]))[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/g
+
+const SECRET_PREFIX_PATTERNS = [
+  SECRET_PREFIX_TOKEN_RE,
+  GOOGLE_SECRET_PREFIX_RE,
+  AWS_ACCESS_KEY_RE,
+  API_SECRET_PREFIX_RE,
+]
 
 const hasSecretPrefix = (value: string): boolean => {
-  SECRET_PREFIX_TOKEN_RE.lastIndex = 0
-  if (SECRET_PREFIX_TOKEN_RE.test(value)) return true
-  CASE_SENSITIVE_SECRET_PREFIX_RE.lastIndex = 0
-  return CASE_SENSITIVE_SECRET_PREFIX_RE.test(value)
+  for (const pattern of SECRET_PREFIX_PATTERNS) {
+    pattern.lastIndex = 0
+    if (pattern.test(value)) return true
+  }
+  return false
 }
 
 /**
@@ -132,57 +151,24 @@ const strings = (value: unknown): string[] =>
 const RELATIVE_BASE = "https://tfl-notice.invalid"
 
 /**
- * Parameter names that carry a secret, after lowercasing and dropping _ and -.
- * Short words match only as the whole name or a _/- segment, so "monkey" and
- * "design" stay; longer words also match camelCase such as refreshToken.
+ * Link query and fragment parameters are restricted to a small allowlist of
+ * documentation navigation parameters. A denylist of credential names can
+ * never be complete (passcode, otp, password1, oauth_verifier, ...), so any
+ * parameter outside this list drops the link.
  */
-const SECRET_PARAM_WORDS = new Set([
-  "key",
-  "token",
-  "secret",
-  "pass",
-  "password",
-  "passwd",
-  "pwd",
-  "auth",
-  "authorization",
-  "proxyauthorization",
-  "bearer",
-  "cookie",
-  "setcookie",
-  "sig",
-  "signature",
-  "credential",
-  "credentials",
-  "jwt",
-  "session",
-  "sessionid",
-  "apikey",
-  "appkey",
-  "clientsecret",
-  "accesstoken",
-  "refreshtoken",
-  "idtoken",
-  "authtoken",
-  "sessiontoken",
-  "bearertoken",
-  "xapikey",
-  "passphrase",
+const SAFE_LINK_PARAMS = new Set([
+  "section",
+  "page",
+  "tab",
+  "view",
+  "mode",
+  "line",
+  "stop",
+  "lang",
+  "topic",
+  "anchor",
+  "design",
 ])
-const SECRET_PARAM_SUFFIXES = [
-  "token",
-  "secret",
-  "password",
-  "passwd",
-  "credential",
-  "credentials",
-  "signature",
-  "apikey",
-  "appkey",
-  "sessionid",
-  "authorization",
-  "cookie",
-]
 
 const decodeURIComponentSafe = (value: string): string => {
   try {
@@ -205,22 +191,23 @@ const decodeRepeated = (value: string): string[] => {
   return forms
 }
 
+/** Lowercases and drops everything except letters and digits. */
 const normalizeParamName = (key: string): string =>
   key.toLowerCase().replace(/[^a-z0-9]/g, "")
 
 /**
- * Words that turn a following "key" into a credential: "API key", "private
- * key", "BODS API key". Ordinary prose such as "the key" or "primary key"
- * is not listed.
+ * Words that turn a following credential noun into a credential:
+ * "API key", "private key", "BODS API key". Ordinary prose such as
+ * "the key" or "primary key" is not listed, and "public" is left out
+ * because a public key is not a secret.
  */
-const KEY_QUALIFIERS = new Set([
+const CREDENTIAL_QUALIFIERS = new Set([
   "api",
   "app",
   "access",
   "auth",
   "secret",
   "private",
-  "public",
   "signing",
   "encryption",
   "session",
@@ -242,63 +229,174 @@ const KEY_QUALIFIERS = new Set([
   "crypto",
 ])
 
-/**
- * True for a normalized name that ends in a qualified "key", such as
- * accesskey, privatekey or bodsapikey, in any capitalization. "monkey" and
- * "hotkey" do not qualify.
- */
-const isQualifiedKeyName = (normalized: string): boolean => {
-  if (!normalized.endsWith("key") || normalized.length <= 3) return false
-  const prefix = normalized.slice(0, -3)
-  for (const qualifier of KEY_QUALIFIERS) {
-    if (prefix === qualifier || prefix.endsWith(qualifier)) return true
-  }
-  return false
-}
+/** Whole normalized names that are credentials. */
+const SENSITIVE_NAMES = new Set([
+  "password",
+  "passwd",
+  "pwd",
+  "pass",
+  "passphrase",
+  "passcode",
+  "secret",
+  "token",
+  "otp",
+  "totp",
+  "hotp",
+  "pin",
+  "pincode",
+  "auth",
+  "authorization",
+  "proxyauthorization",
+  "bearer",
+  "cookie",
+  "setcookie",
+  "session",
+  "sessionid",
+  "sessionkey",
+  "sig",
+  "signature",
+  "credential",
+  "credentials",
+  "creds",
+  "jwt",
+  "oauthverifier",
+  "verifier",
+  "clientsecret",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "authtoken",
+  "sessiontoken",
+  "bearertoken",
+  "apikey",
+  "appkey",
+  "xapikey",
+  "privatekey",
+  "secretkey",
+  "accesskey",
+  "authkey",
+  "signingkey",
+  "encryptionkey",
+  "masterkey",
+])
 
-const isSecretParamName = (key: string): boolean => {
-  for (const form of decodeRepeated(key)) {
-    const normalized = normalizeParamName(form)
-    if (SECRET_PARAM_WORDS.has(normalized)) return true
-    if (isQualifiedKeyName(normalized)) return true
-    if (normalized.endsWith("passphrase")) return true
-    if (SECRET_PARAM_SUFFIXES.some((suffix) => normalized.endsWith(suffix)))
-      return true
-    const parts = form.split(/[^A-Za-z0-9]+/).filter(Boolean)
-    for (const part of parts) {
-      const lower = part.toLowerCase()
-      if (SECRET_PARAM_WORDS.has(lower)) return true
-      if (isQualifiedKeyName(lower)) return true
-      if (SECRET_PARAM_SUFFIXES.some((suffix) => lower.endsWith(suffix)))
-        return true
+/** Endings that make a longer name a credential, such as nrodpassword. */
+const SENSITIVE_ENDINGS = [
+  "password",
+  "passwd",
+  "passphrase",
+  "passcode",
+  "secret",
+  "token",
+  "credential",
+  "credentials",
+  "authorization",
+  "apikey",
+  "appkey",
+]
+
+/** Endings that are credentials only after a qualifier, such as privatekey. */
+const QUALIFIED_ENDINGS = ["key", "pwd", "pass", "pin", "auth", "cookie", "creds"]
+
+/** Qualifiers around password fields: passwordConfirmation, oldPassword. */
+const NAME_PREFIX_QUALIFIERS = ["confirm", "old", "new", "current", "repeat"]
+const NAME_SUFFIX_QUALIFIERS = ["confirmation", "confirm", "hash", "digest"]
+
+const endsWithQualified = (name: string): boolean => {
+  for (const ending of QUALIFIED_ENDINGS) {
+    if (!name.endsWith(ending) || name.length === ending.length) continue
+    const prefix = name.slice(0, -ending.length)
+    for (const qualifier of CREDENTIAL_QUALIFIERS) {
+      if (prefix === qualifier || prefix.endsWith(qualifier)) return true
     }
   }
   return false
 }
 
-const paramsHaveSecret = (params: URLSearchParams): boolean => {
-  for (const [key, value] of params) {
-    if (isSecretParamName(key)) return true
-    if (hasCredentialText(value) || hasCredentialText(key + "=" + value))
+const isSensitiveNormalized = (name: string): boolean => {
+  if (name === "") return false
+  if (SENSITIVE_NAMES.has(name)) return true
+  if (SENSITIVE_ENDINGS.some((ending) => name.endsWith(ending))) return true
+  return endsWithQualified(name)
+}
+
+/**
+ * One canonical check for credential names, shared by assignment labels and
+ * bracket keys. Formatting, quotes, brackets, separators, trailing digits and
+ * password qualifiers are normalized away first, so clientsecret,
+ * sessionId, password1, passwordConfirmation, auth["password"] and
+ * credentials['secret'] are all recognized. Bare "key" is not sensitive here;
+ * callers decide from the separator and the preceding word.
+ */
+const isSensitiveCredentialName = (rawLabel: string): boolean => {
+  const candidates = [rawLabel]
+  const open = rawLabel.indexOf("[")
+  const close = rawLabel.lastIndexOf("]")
+  if (open >= 0) {
+    candidates.push(rawLabel.slice(0, open))
+    candidates.push(
+      close > open ? rawLabel.slice(open + 1, close) : rawLabel.slice(open + 1)
+    )
+  }
+  for (const candidate of candidates) {
+    for (const form of decodeRepeated(candidate)) {
+      const base = normalizeParamName(form).replace(/[0-9]+$/, "")
+      const variants = [base]
+      for (const qualifier of NAME_PREFIX_QUALIFIERS) {
+        if (base.startsWith(qualifier) && base.length > qualifier.length)
+          variants.push(base.slice(qualifier.length))
+      }
+      for (const qualifier of NAME_SUFFIX_QUALIFIERS) {
+        if (base.endsWith(qualifier) && base.length > qualifier.length)
+          variants.push(base.slice(0, -qualifier.length))
+      }
+      if (variants.some(isSensitiveNormalized)) return true
+    }
+  }
+  return false
+}
+
+const isSafeLinkParamName = (key: string): boolean => {
+  const forms = decodeRepeated(key.replace(/\+/g, " "))
+  return SAFE_LINK_PARAMS.has(forms[forms.length - 1]!.trim().toLowerCase())
+}
+
+/** True when a parameter value itself looks like a leaked secret. */
+const linkValueHasSecret = (value: string): boolean => {
+  for (const form of decodeRepeated(value.replace(/\+/g, " "))) {
+    if (hasSecretPrefix(form)) return true
+    if (/[0-9a-f]{16,}/i.test(form)) return true
+    if (
+      form.length >= 32 &&
+      !/[\s]/.test(form) &&
+      /[0-9]/.test(form) &&
+      /[A-Za-z]/.test(form)
+    )
       return true
   }
   return false
 }
 
-/** Checks k=v pairs in a query or fragment, including nested ?... parts. */
-const queryTextHasSecret = (text: string, depth = 0): boolean => {
+/**
+ * Checks the k=v pairs of a query or of a fragment that contains "=".
+ * Every name must be on the safe allowlist and no value may carry a secret.
+ * Nested "?..." and encoded pairs inside values are checked too.
+ */
+const paramsNotAllowlisted = (text: string, depth = 0): boolean => {
   for (const form of decodeRepeated(text)) {
     const body = form.replace(/^[#?!/]+/, "")
-    if (paramsHaveSecret(new URLSearchParams(body))) return true
+    const parts = [body]
     const nested = body.indexOf("?")
-    if (
-      nested >= 0 &&
-      paramsHaveSecret(new URLSearchParams(body.slice(nested + 1)))
-    )
-      return true
-    if (depth < 2) {
-      for (const [, value] of new URLSearchParams(body)) {
-        if (/[?=]/.test(value) && queryTextHasSecret(value, depth + 1))
+    if (nested >= 0) parts.push(body.slice(nested + 1))
+    for (const part of parts) {
+      for (const [key, value] of new URLSearchParams(part)) {
+        if (!isSafeLinkParamName(key)) return true
+        if (linkValueHasSecret(key) || linkValueHasSecret(value)) return true
+        if (
+          depth < 2 &&
+          /[?=]/.test(value) &&
+          paramsNotAllowlisted(value, depth + 1)
+        )
           return true
       }
     }
@@ -306,16 +404,26 @@ const queryTextHasSecret = (text: string, depth = 0): boolean => {
   return false
 }
 
-/** True when a URL's query or fragment carries a secret parameter. */
+/** True when a URL's query or fragment is not safe to render. */
 const hasSecretParams = (url: URL): boolean => {
-  if (url.search !== "" && queryTextHasSecret(url.search)) return true
-  if (url.hash !== "" && queryTextHasSecret(url.hash)) return true
+  if (url.search !== "" && paramsNotAllowlisted(url.search)) return true
+  if (url.hash !== "") {
+    const forms = decodeRepeated(url.hash)
+    if (forms.some((form) => hasSecretPrefix(form))) return true
+    if (forms.some((form) => form.includes("="))) {
+      if (paramsNotAllowlisted(url.hash)) return true
+    } else if (forms.some((form) => linkValueHasSecret(form))) {
+      return true
+    }
+  }
   return false
 }
 
 const credentialPatterns = (): RegExp[] => [
   new RegExp(SECRET_PREFIX_TOKEN_RE.source, "gi"),
-  new RegExp(CASE_SENSITIVE_SECRET_PREFIX_RE.source, "g"),
+  new RegExp(GOOGLE_SECRET_PREFIX_RE.source, "g"),
+  new RegExp(AWS_ACCESS_KEY_RE.source, "g"),
+  new RegExp(API_SECRET_PREFIX_RE.source, "g"),
   /\b[0-9a-f]{16,}\b/gi,
   /\b[A-Za-z0-9_-]{28,}\b/g,
   /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+(?::[^\s/@]*)?@/gi,
@@ -324,122 +432,168 @@ const credentialPatterns = (): RegExp[] => [
   /\/\/[^\s/@]*@/g,
 ]
 
-/**
- * Matches the label and separator of an assignment without consuming the value,
- * so a leading prose label such as "Relay: NROD_PASSWORD=hunter2" cannot hide
- * an assignment that follows it.
- */
-const ASSIGNMENT_START_RE =
-  /([A-Za-z0-9_.\[\]-]{1,80})(?:[`*_]+)?["']?(?:[`*_]+)?\s*([:=])\s*(?=[`*_'"]*\S)/g
+const isFormatChar = (ch: string): boolean =>
+  ch === "`" || ch === "*" || ch === "_" || ch === "'" || ch === '"'
 
-const CREDENTIAL_LABEL_SUFFIXES = [
-  "password",
-  "passwd",
-  "pwd",
-  "secret",
-  "token",
-  "apikey",
-  "appkey",
-  "authorization",
-  "auth",
-  "bearer",
-  "cookie",
-  "signature",
-  "sig",
-  "credential",
-  "credentials",
-  "jwt",
-  "session",
-  "pass",
-  "key",
-]
+const isSpaceChar = (ch: string): boolean =>
+  ch === " " || ch === "\t" || ch === "\n" || ch === "\r"
 
-const isCredentialSegment = (
-  segment: string,
-  separator: string,
-  isSingle: boolean
-): boolean => {
-  const lower = segment.toLowerCase()
-  for (const suffix of CREDENTIAL_LABEL_SUFFIXES) {
-    if (!lower.endsWith(suffix)) continue
-    const start = segment.length - suffix.length
-    if (suffix === "key" && separator === ":" && isSingle && start === 0)
-      continue
-    if (start === 0) return true
-    const before = segment[start - 1]!
-    if (/[a-z0-9]/.test(before) && /[A-Z]/.test(segment[start]!)) return true
-  }
-  return false
+const isLabelChar = (ch: string): boolean =>
+  (ch >= "a" && ch <= "z") ||
+  (ch >= "A" && ch <= "Z") ||
+  (ch >= "0" && ch <= "9") ||
+  ch === "_" ||
+  ch === "." ||
+  ch === "-"
+
+/** Longest label read to the left of a separator. */
+const MAX_LABEL = 80
+
+type Assignment = {
+  /** Start of the label, including any opening formatting. */
+  start: number
+  label: string
+  separator: string
+  /** Index of the first character after the separator. */
+  valueStart: number
 }
 
 /**
- * True for labels such as password, NROD_PASSWORD, refresh_token, apiKey or
- * credentials[password]. The credential word must start a segment or follow a
- * camelCase boundary, so "compass=1" is not a credential. A bare "key:" is
- * prose ("key: value"); "key=" is an assignment.
+ * Reads the label to the left of a ":" or "=" with a single backward scan.
+ * Spaces and formatting (` * _ ' ") between the label and the separator are
+ * skipped, as are quotes around bracket keys, so ` NROD_PASSWORD `= and
+ * auth["password"] = are both read. No regular expression is involved, so
+ * the scan is linear in the input length.
  */
-const isCredentialLabel = (
-  label: string,
-  separator: string,
-  value = "",
-  index = 0
-): boolean => {
-  const segments = label.split(/[^A-Za-z0-9]+/).filter(Boolean)
-  if (segments.length === 0) return false
-  const normalized = normalizeParamName(label)
-  if (normalized.endsWith("passphrase") || isQualifiedKeyName(normalized))
-    return true
-  if (
-    separator === ":" &&
-    normalized === "key" &&
-    hasKeyQualifierBefore(value, index)
-  )
-    return true
-  if (separator === "=") {
-    return segments.some((segment) =>
-      isCredentialSegment(segment, separator, segments.length === 1)
-    )
+const labelBefore = (value: string, sep: number): Assignment | null => {
+  let i = sep - 1
+  while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
+  if (i < 0) return null
+  let label: string
+  if (value[i] === "]") {
+    const close = i
+    let j = close - 1
+    const limit = Math.max(0, close - MAX_LABEL)
+    while (j >= limit && value[j] !== "[" && value[j] !== "]") j--
+    if (j < limit || value[j] !== "[") return null
+    let k = j - 1
+    while (k >= 0 && isSpaceChar(value[k]!)) k--
+    const objEnd = k + 1
+    while (k >= 0 && isLabelChar(value[k]!) && objEnd - k <= MAX_LABEL) k--
+    label = value.slice(k + 1, objEnd) + value.slice(j, close + 1)
+    i = k
+  } else {
+    const end = i + 1
+    while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
+    if (i + 1 === end) return null
+    label = value.slice(i + 1, end)
   }
-  return isCredentialSegment(
-    segments[segments.length - 1]!,
-    separator,
-    segments.length === 1
-  )
+  let start = i + 1
+  while (start > 0 && isFormatChar(value[start - 1]!)) start--
+  return { start, label, separator: value[sep]!, valueStart: sep + 1 }
+}
+
+/** Finds every "label: value" or "label=value" in one left-to-right pass. */
+const findAssignments = (value: string): Assignment[] => {
+  const found: Assignment[] = []
+  for (let sep = 0; sep < value.length; sep++) {
+    const ch = value[sep]!
+    if (ch !== ":" && ch !== "=") continue
+    let v = sep + 1
+    while (v < value.length && isSpaceChar(value[v]!)) v++
+    while (v < value.length && isFormatChar(value[v]!)) v++
+    while (v < value.length && isSpaceChar(value[v]!)) v++
+    if (v >= value.length || isSpaceChar(value[v]!)) continue
+    const assignment = labelBefore(value, sep)
+    if (assignment) found.push(assignment)
+  }
+  return found
 }
 
 /** True when the word before a bare "key" label is a credential qualifier. */
 const hasKeyQualifierBefore = (value: string, index: number): boolean => {
-  const before = value.slice(0, index).replace(/[`*_'"\s]+$/, "")
-  const word = before.match(/([A-Za-z][A-Za-z0-9]*)$/)?.[1]?.toLowerCase()
-  return word !== undefined && KEY_QUALIFIERS.has(word)
+  let i = index - 1
+  while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
+  const end = i + 1
+  while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
+  const word = value
+    .slice(i + 1, end)
+    .replace(/^[^A-Za-z]+|[^A-Za-z0-9]+$/g, "")
+    .toLowerCase()
+  return word !== "" && CREDENTIAL_QUALIFIERS.has(word)
 }
 
-const hasCredentialAssignment = (value: string): boolean => {
-  for (const match of value.matchAll(ASSIGNMENT_START_RE)) {
-    if (isCredentialLabel(match[1]!, match[2]!, value, match.index)) return true
-  }
-  return false
+/**
+ * True for labels such as password, NROD_PASSWORD, refresh_token, apiKey,
+ * clientsecret, sessionId or credentials[password]. A bare "key:" is prose
+ * ("key: value") unless a qualifier such as "API" comes before it; "key="
+ * is an assignment.
+ */
+const isCredentialLabel = (
+  assignment: Assignment,
+  value: string
+): boolean => {
+  if (isSensitiveCredentialName(assignment.label)) return true
+  const bare = normalizeParamName(assignment.label).replace(/[0-9]+$/, "")
+  if (bare !== "key") return false
+  if (assignment.separator === "=") return true
+  return hasKeyQualifierBefore(value, assignment.start)
 }
+
+const hasCredentialAssignment = (value: string): boolean =>
+  findAssignments(value).some((assignment) =>
+    isCredentialLabel(assignment, value)
+  )
 
 const scrubCredentialAssignments = (value: string): string => {
   let out = ""
   let cursor = 0
-  const re = new RegExp(ASSIGNMENT_START_RE.source, "g")
-  let match: RegExpExecArray | null
-  while ((match = re.exec(value)) !== null) {
-    if (!isCredentialLabel(match[1]!, match[2]!, value, match.index)) continue
-    out += value.slice(cursor, match.index)
-    let end = re.lastIndex
-    while (end < value.length && !/\s/.test(value[end]!)) end++
+  for (const assignment of findAssignments(value)) {
+    if (assignment.start < cursor) continue
+    if (!isCredentialLabel(assignment, value)) continue
+    out += value.slice(cursor, assignment.start)
+    let end = assignment.valueStart
+    while (end < value.length && isSpaceChar(value[end]!)) end++
+    while (end < value.length && !isSpaceChar(value[end]!)) end++
     cursor = end
-    re.lastIndex = end
   }
   return out + value.slice(cursor)
 }
 
-/** URL-like pieces of text, plus bare ?query and #fragment pieces. */
-const URL_IN_TEXT_RE =
-  /(?:[a-z][a-z0-9+.-]*:)?\/\/[^\s"'<>]+|\/?[^\s"'<>/?#]*[?#][^\s"'<>]*/gi
+const isTokenBreak = (ch: string): boolean =>
+  ch === '"' ||
+  ch === "'" ||
+  ch === "<" ||
+  ch === ">" ||
+  ch === " " ||
+  ch === "\t" ||
+  ch === "\n" ||
+  ch === "\r" ||
+  ch === "\f" ||
+  ch === "\v"
+
+/**
+ * Splits text into whitespace- and quote-delimited tokens in one pass. Only
+ * tokens containing "?" or "#" can carry query or fragment parameters, and
+ * scanning tokens instead of matching a regular expression keeps this linear.
+ */
+const urlTokensInText = (value: string): string[] => {
+  const tokens: string[] = []
+  let start = -1
+  let hasQuery = false
+  for (let i = 0; i <= value.length; i++) {
+    const ch = i < value.length ? value[i]! : " "
+    if (isTokenBreak(ch)) {
+      if (start >= 0 && hasQuery) tokens.push(value.slice(start, i))
+      start = -1
+      hasQuery = false
+      continue
+    }
+    if (start < 0) start = i
+    if (ch === "?" || ch === "#") hasQuery = true
+  }
+  return tokens
+}
 
 const textUrlHasSecret = (candidate: string): boolean => {
   const trimmed = candidate.replace(/[),.;:]+$/, "")
@@ -452,7 +606,12 @@ const textUrlHasSecret = (candidate: string): boolean => {
         // Fall through to scanning the raw query and fragment.
       }
       const cut = form.search(/[?#]/)
-      if (queryTextHasSecret(form.slice(cut))) return true
+      try {
+        const rest = new URL("/" + form.slice(cut), RELATIVE_BASE)
+        if (hasSecretParams(rest)) return true
+      } catch {
+        return true
+      }
     }
   }
   return false
@@ -460,7 +619,7 @@ const textUrlHasSecret = (candidate: string): boolean => {
 
 const hasSecretParamsInText = (value: string): boolean => {
   for (const form of decodeRepeated(value)) {
-    for (const candidate of form.match(URL_IN_TEXT_RE) ?? []) {
+    for (const candidate of urlTokensInText(form)) {
       if (textUrlHasSecret(candidate)) return true
     }
   }
@@ -494,9 +653,9 @@ export const scrubSecrets = (value: string): string => {
   let next = value
   for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
   next = scrubCredentialAssignments(next)
-  next = next.replace(URL_IN_TEXT_RE, (candidate) =>
-    textUrlHasSecret(candidate) ? "" : candidate
-  )
+  next = urlTokensInText(next)
+    .filter(textUrlHasSecret)
+    .reduce((text, candidate) => text.replace(candidate, ""), next)
   return next.replace(/\s{2,}/g, " ").trim()
 }
 
