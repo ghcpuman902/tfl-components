@@ -34,7 +34,7 @@ import {
 } from "@/lib/tfl/board-customise"
 import {
   ROW_HOVER,
-  SCROLL_GUTTER,
+  SCROLL_HIDDEN_BAR,
 } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
 
@@ -152,9 +152,9 @@ export const StatusEditor = ({ api }: { api: CustomiseController }) => {
       data-network-lines
       className={
         discoverySheet
-          ? cn("min-h-0 flex-1 basis-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+          ? cn("min-h-0 flex-1 basis-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
           : discoveryWide
-            ? cn("min-h-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+            ? cn("min-h-0 scroll-py-1 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
             : "space-y-1"
       }
     >

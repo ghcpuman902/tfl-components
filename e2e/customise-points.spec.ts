@@ -54,16 +54,23 @@ test.describe("Customise desktop points", () => {
     })
   }
 
-  test("bus results keep a stable scrollbar gutter and clip below the search border", async ({ page }) => {
+  test("bus results reserve no scrollbar gutter and clip below the search border", async ({ page }) => {
     await openPart(page, /^(Edit )?Buses$/)
     const results = await search(page, "Street")
     await expect.poll(() => results.evaluate((element) => element.scrollHeight - element.clientHeight), { timeout: 30_000 }).toBeGreaterThan(1)
     const style = await results.evaluate((element) => ({
       overflow: getComputedStyle(element).overflowY,
       gutter: getComputedStyle(element).scrollbarGutter,
+      bar: getComputedStyle(element).scrollbarWidth,
+      inset: (element as HTMLElement).offsetWidth - element.clientWidth,
     }))
     expect(["auto", "scroll"]).toContain(style.overflow)
-    expect(style.gutter).toContain("stable")
+    expect(style.gutter).toBe("auto")
+    expect(style.bar).toBe("none")
+    expect(style.inset).toBe(0)
+    // With no scrollbar, a fade at the bottom edge shows that more results continue below.
+    await expect.poll(() => results.evaluate((element) => getComputedStyle(element).maskImage)).toContain("gradient")
+    await expect.poll(() => results.evaluate((element) => parseFloat(getComputedStyle(element).getPropertyValue("--scroll-fade-b")) || 0)).toBeGreaterThan(0)
     await results.evaluate((element) => { element.scrollTop = element.scrollHeight / 2 })
     const clipping = await results.evaluate((scroller) => {
       const searchArea = scroller.previousElementSibling?.previousElementSibling
@@ -152,4 +159,31 @@ test.describe("Customise desktop points", () => {
     // Both the line list and its hide zone are contained in the same section.
     await expect(section.locator('ol[aria-label="Lines, in board order"] ~ div [data-hide-zone]')).toHaveCount(1)
   })
+})
+
+test("Line status list reserves no scrollbar gutter and fades where more lines continue", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openPart(page, /^(Edit )?Line status$/)
+  const lines = page.locator(`${sheet} [data-network-lines]`)
+  await expect(lines.locator("[data-status-line]").first()).toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => lines.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1)
+  const style = await lines.evaluate((element) => ({
+    gutter: getComputedStyle(element).scrollbarGutter,
+    bar: getComputedStyle(element).scrollbarWidth,
+    inset: (element as HTMLElement).offsetWidth - element.clientWidth,
+  }))
+  expect(style.gutter).toBe("auto")
+  expect(style.bar).toBe("none")
+  expect(style.inset).toBe(0)
+  await expect.poll(() => lines.evaluate((element) => parseFloat(getComputedStyle(element).getPropertyValue("--scroll-fade-b")) || 0)).toBeGreaterThan(0)
+
+  const insets = await lines.evaluate((list) => {
+    const box = list.getBoundingClientRect()
+    return [...list.querySelectorAll("[data-status-line]")].map((row) => {
+      const at = row.getBoundingClientRect()
+      return { left: at.left - box.left, right: box.right - at.right }
+    })
+  })
+  expect(insets.length).toBeGreaterThan(0)
+  for (const { left, right } of insets) expect(Math.abs(left - right)).toBeLessThanOrEqual(1)
 })

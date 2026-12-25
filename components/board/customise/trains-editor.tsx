@@ -22,7 +22,7 @@ import {
   SectionHeading,
 } from "@/components/board/customise/parts"
 import type { CustomiseController } from "@/components/board/customise/types"
-import { SCROLL_GUTTER, SearchResultRow } from "@/components/home/place-search"
+import { SCROLL_HIDDEN_BAR, SearchResultRow } from "@/components/home/place-search"
 import { KeptStationName } from "@/components/board/customise/kept-stop-name"
 import {
   addLine,
@@ -252,9 +252,9 @@ export const TrainsEditor = ({ api }: { api: CustomiseController }) => {
         className={
           discoverySheet
             ? // Takes only the space left under the field and the map, so neither shrinks over it.
-              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              cn("min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
             : discoveryWide
-              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_GUTTER)
+              ? cn("min-h-0 overflow-y-auto overscroll-contain px-4", SCROLL_HIDDEN_BAR)
               : "space-y-1"
         }
       >

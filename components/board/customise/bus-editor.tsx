@@ -64,7 +64,7 @@ import {
 import { routesOf } from "@/lib/tfl/customise-selection"
 import type { ExplorerPoint } from "@/lib/tfl/explorer-point-normalise"
 import { dayRoutes } from "@/lib/tfl/homepage-live/search-groups"
-import { ROW_HOVER, SCROLL_GUTTER, SearchRowBody } from "@/components/home/place-search"
+import { ROW_HOVER, SCROLL_HIDDEN_BAR, SearchRowBody } from "@/components/home/place-search"
 import { cn } from "@/lib/utils"
 
 /** A mouse on a device that hovers: a tap (and the page moving under it) never lights a row. */
@@ -500,12 +500,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
           discoverySheet
             ? cn(
                 "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4",
-                SCROLL_GUTTER
+                SCROLL_HIDDEN_BAR
               )
             : discoveryWide
               ? cn(
                   "min-h-0 overflow-y-auto overscroll-contain px-4",
-                  SCROLL_GUTTER
+                  SCROLL_HIDDEN_BAR
                 )
               : "space-y-1"
         }
@@ -521,12 +521,12 @@ export const BusEditor = ({ api }: { api: CustomiseController }) => {
             ? // Takes only the space left under the field and the map, so neither shrinks over it.
               cn(
                 "min-h-0 flex-1 basis-0 overflow-y-auto overscroll-contain px-4",
-                SCROLL_GUTTER
+                SCROLL_HIDDEN_BAR
               )
             : discoveryWide
               ? cn(
                   "min-h-0 overflow-y-auto overscroll-contain px-4",
-                  SCROLL_GUTTER
+                  SCROLL_HIDDEN_BAR
                 )
               : "space-y-1"
         }
