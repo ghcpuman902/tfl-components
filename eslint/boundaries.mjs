@@ -16,6 +16,28 @@ const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".
 /** Drop a JS/TS module extension. Asset extensions such as .json, .css and .svg stay. */
 const stripExtension = (value) => value.replace(/\.(?:[cm]?[jt]sx?)$/, "")
 
+/**
+ * Key for comparing a registry import with the files an item ships. Ordinary
+ * modules (.ts, .tsx, .js, .jsx or no extension) lose their extension, as an
+ * emitted .js import names its .ts source. The ES module family (.mjs, .mts)
+ * and the CommonJS family (.cjs, .cts) keep a family suffix, because
+ * TypeScript never resolves them to an ordinary module. Asset extensions
+ * such as .json, .css and .svg stay.
+ */
+const moduleKey = (value) => {
+  if (/\.(?:mjs|mts)$/.test(value)) return value.replace(/\.(?:mjs|mts)$/, ".mjs")
+  if (/\.(?:cjs|cts)$/.test(value)) return value.replace(/\.(?:cjs|cts)$/, ".cjs")
+  return value.replace(/\.(?:[jt]sx?)$/, "")
+}
+
+/**
+ * Specifiers that name a directory: ".", "..", a trailing "/", or a last
+ * segment of "." or "..", as in "./folder/.". They resolve only to the
+ * directory's index, never to a sibling file with the directory's name.
+ */
+const isDirectorySpecifier = (specifier) =>
+  specifier.endsWith("/") || /(?:^|\/)\.\.?$/.test(specifier)
+
 /** Relative specifiers, including the bare directory forms "." and "..". */
 const isRelativeSpecifier = (specifier) =>
   specifier === "." ||
@@ -76,6 +98,15 @@ const resolvedTarget = (filename, specifier) => {
   const target = localTarget(filename, specifier)
   if (target === null) return null
   const written = stripSuffix(specifier)
+  if (isDirectorySpecifier(written)) {
+    const base = path.join(ROOT, target)
+    for (const ext of EXTENSIONS.slice(1)) {
+      if (isFile(path.join(base, "index" + ext))) {
+        return stripExtension(toRepoPath(path.join(base, "index" + ext)))
+      }
+    }
+    return target
+  }
   const emitted = written.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
   const bases = [path.join(ROOT, target)]
   if (emitted) {
@@ -123,7 +154,7 @@ const isServerPackage = (rawSpecifier) => {
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
 // Build output, scratch folders and hidden folders such as the boundary
 // tests' own temp directories are not repository source.
-const SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage"])
+const SKIP_DIRS = new Set(["node_modules", ".next", "dist", "build", "coverage", "out", "reference"])
 // Hidden folders and local scratch folders whose names start with an underscore.
 const skipDir = (name) => /^[._]/.test(name) || SKIP_DIRS.has(name)
 
@@ -248,9 +279,12 @@ const localFile = (fromFile, rawSpecifier) => {
   } else if (isRelativeSpecifier(specifier)) {
     bases.push(path.resolve(path.dirname(fromFile), specifier))
   } else return null
+  const directoryOnly = isDirectorySpecifier(specifier)
   for (const base of bases) {
-    for (const candidate of localCandidates(base)) {
-      if (SOURCE_FILE.test(candidate) && isFile(candidate)) return candidate
+    if (!directoryOnly) {
+      for (const candidate of localCandidates(base)) {
+        if (SOURCE_FILE.test(candidate) && isFile(candidate)) return candidate
+      }
     }
     for (const ext of EXTENSIONS.slice(1, -2)) {
       if (isFile(path.join(base, "index" + ext))) return path.join(base, "index" + ext)
@@ -372,7 +406,7 @@ const itemsByName = new Map(registryItems.map((item) => [item.name, item]))
 
 const dependencyName = (dep) => dep.match(/\/r\/([^./]+)\.json$/)?.[1]
 
-const installedPath = (file) => stripExtension(file.target ?? file.path)
+const installedPath = (file) => moduleKey(file.target ?? file.path)
 
 /** Installed paths an item and its registryDependencies copy into a consumer. */
 const providedBy = (name, seen = new Set()) => {
@@ -395,13 +429,13 @@ const allShipped = new Set(registryItems.flatMap((item) => providedBy(item.name)
 const installedBySource = new Map()
 for (const item of registryItems) {
   for (const file of item.files ?? []) {
-    installedBySource.set(stripExtension(file.path), installedPath(file))
+    installedBySource.set(moduleKey(file.path), installedPath(file))
   }
 }
 
 const ownersOf = (repoPath) =>
   registryItems.filter((item) =>
-    (item.files ?? []).some((file) => stripExtension(file.path) === repoPath)
+    (item.files ?? []).some((file) => moduleKey(file.path) === repoPath)
   )
 
 /**
@@ -450,7 +484,7 @@ const resolvesToProvided = (provided, installedTarget) =>
 const isUnshippedRegistryImport = (filename, specifier) => {
   const relative = isRelativeSpecifier(specifier)
   if (!relative && !specifier.startsWith("@/")) return false
-  const source = stripExtension(toRepoPath(filename))
+  const source = moduleKey(toRepoPath(filename))
   const owners = ownersOf(source)
   if (!relative) {
     const target = resolvedTarget(filename, specifier)
@@ -466,7 +500,7 @@ const isUnshippedRegistryImport = (filename, specifier) => {
   // Alias imports name the installed path in the consumer, so both forms are
   // checked against what the item ships.
   const installedImporter = installedBySource.get(source) ?? source
-  const landed = stripExtension(
+  const landed = moduleKey(
     relative
       ? path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
       : path.posix.normalize(specifier.slice(2))

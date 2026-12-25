@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
-import { describe, it } from "node:test"
+import path from "node:path"
+import { after, before, describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { ESLint } from "eslint"
 
@@ -706,4 +707,203 @@ describe("registry checks keep asset extensions", () => {
       []
     )
   })
+})
+
+// Temp fixtures shared by concurrent runs of this file. A run records itself
+// in <dir>/users before the fixtures exist and removes its record when done.
+// Every change holds <dir>/lock, and a record whose process has exited is
+// ignored, so a crashed run cannot block or strand the others.
+const fixtureDir = (name) => "lib/tfl/.boundary-" + name
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+
+const isAlive = (pid) => {
+  try {
+    process.kill(Number(pid), 0)
+    return true
+  } catch (error) {
+    return error.code === "EPERM"
+  }
+}
+
+const withFixtureLock = (dir, change) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.mkdirSync(dir + "/lock")
+      break
+    } catch (error) {
+      // The last run to leave removes the fixture folder, lock folder included.
+      if (error.code === "ENOENT") {
+        fs.mkdirSync(dir, { recursive: true })
+        continue
+      }
+      if (error.code !== "EEXIST") throw error
+      if (attempt > 3000) throw new Error("timed out waiting for " + dir + "/lock")
+      pause()
+    }
+  }
+  try {
+    return change()
+  } finally {
+    fs.rmSync(dir + "/lock", { recursive: true, force: true })
+  }
+}
+
+const useSharedFixtures = (name, fixtures) => {
+  const dir = fixtureDir(name)
+  fs.mkdirSync(dir, { recursive: true })
+  withFixtureLock(dir, () => {
+    fs.mkdirSync(dir + "/users", { recursive: true })
+    fs.writeFileSync(dir + "/users/" + process.pid, "")
+    for (const [file, text] of fixtures) {
+      try {
+        fs.writeFileSync(file, text, { flag: "wx" })
+        fs.appendFileSync(dir + "/created", file + "\n")
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error
+      }
+    }
+  })
+}
+
+const releaseSharedFixtures = (name) => {
+  const dir = fixtureDir(name)
+  fs.rmSync(dir + "/users/" + process.pid, { force: true })
+  withFixtureLock(dir, () => {
+    for (const pid of fs.readdirSync(dir + "/users")) {
+      if (!isAlive(pid)) fs.rmSync(dir + "/users/" + pid, { force: true })
+    }
+    if (fs.readdirSync(dir + "/users").length > 0) return
+    let created = []
+    try {
+      created = fs.readFileSync(dir + "/created", "utf8").split("\n").filter(Boolean)
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error
+    }
+    for (const file of created) fs.rmSync(file, { force: true })
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+}
+
+describe("client boundary resolves directory-only specifiers past a same-named sibling", () => {
+  // lib/tfl/observatory.ts sits beside the server-only directory index
+  // lib/tfl/observatory/index.ts.
+  const name = "observatory-sibling"
+  const fixtures = [["lib/tfl/observatory.ts", "export const harmless = 42\n"]]
+
+  const cases = [
+    ["lib/tfl/observatory/direct.ts", "."],
+    ["lib/tfl/observatory/direct.ts", "./"],
+    ["lib/tfl/observatory/direct.ts", "./."],
+    ["lib/tfl/observatory/nested/direct.ts", ".."],
+    ["lib/tfl/observatory/nested/direct.ts", "../"],
+    ["lib/tfl/observatory/nested/direct.ts", "../."],
+  ]
+
+  it("rejects directory imports beside a harmless sibling, directly and through a helper", () => {
+    useSharedFixtures(name, fixtures)
+    const helpers = cases.map(
+      ([file], index) =>
+        path.posix.dirname(file) + "/.boundary-sibling-" + process.pid + "-" + index + ".ts"
+    )
+    try {
+      const sources = cases.map(([file, specifier]) => [
+        file,
+        CLIENT + "export { loadObservatoryPageData } from " + JSON.stringify(specifier),
+      ])
+      cases.forEach(([, specifier], index) => {
+        fs.mkdirSync(path.posix.dirname(helpers[index]), { recursive: true })
+        fs.writeFileSync(
+          helpers[index],
+          "export { loadObservatoryPageData } from " + JSON.stringify(specifier) + "\n",
+          { flag: "wx" }
+        )
+        sources.push([
+          "app/fixture.tsx",
+          CLIENT + 'import "@/' + helpers[index].replace(/\.ts$/, "") + '"',
+        ])
+      })
+      // The harmless sibling itself stays importable.
+      sources.push([
+        "lib/tfl/observatory/direct.ts",
+        CLIENT + 'import { harmless } from "../observatory"',
+      ])
+      // The graph is built when the config loads, so lint runs in a fresh process.
+      const script = [
+        'import { ESLint } from "eslint"',
+        "const eslint = new ESLint()",
+        "const out = []",
+        "for (const [filePath, source] of " + JSON.stringify(sources) + ") {",
+        "  const [result] = await eslint.lintText(source, { filePath })",
+        '  out.push(result.messages.some(({ fatal }) => fatal)',
+        '    ? "parse error"',
+        '    : result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length)',
+        "}",
+        "console.log(JSON.stringify(out))",
+      ].join("\n")
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+      })
+      assert.equal(run.status, 0, run.stderr)
+      const counts = JSON.parse(run.stdout)
+      counts.slice(0, -1).forEach((count, index) => {
+        assert.ok(count > 0 && count !== "parse error", index + ": " + JSON.stringify(counts))
+      })
+      assert.equal(counts.at(-1), 0, JSON.stringify(counts))
+    } finally {
+      for (const helper of helpers) fs.rmSync(helper, { force: true })
+      // The nested folder exists only for the ".." helpers.
+      try {
+        fs.rmdirSync("lib/tfl/observatory/nested")
+      } catch {}
+      releaseSharedFixtures(name)
+    }
+  })
+})
+
+describe("registry checks keep module extension families", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const name = "module-families"
+  const fixtures = [
+    ["lib/tfl/arrivals-empty.mjs", "export const demo = 1\n"],
+    ["lib/tfl/arrivals-empty.cjs", "exports.demo = 2\n"],
+    ["lib/tfl/arrivals-empty.mts", "export const demo = 1\n"],
+    ["lib/tfl/arrivals-empty.cts", "export const demo = 1\n"],
+  ]
+
+  before(() => useSharedFixtures(name, fixtures))
+  after(() => releaseSharedFixtures(name))
+
+  for (const specifier of [
+    "@/lib/tfl/arrivals-empty.mjs",
+    "@/lib/tfl/arrivals-empty.cjs",
+    "@/lib/tfl/arrivals-empty.mts",
+    "@/lib/tfl/arrivals-empty.cts",
+    "../../../lib/tfl/arrivals-empty.mjs",
+    "../../../lib/tfl/arrivals-empty.cjs",
+    "../../../lib/tfl/arrivals-empty.mts",
+    "../../../lib/tfl/arrivals-empty.cts",
+  ]) {
+    const source = 'import { demo } from "' + specifier + '"'
+    it("rejects " + JSON.stringify(source) + " when only the .ts file is shipped", async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it("registry import check rejects " + JSON.stringify(source) + " when only the .ts file is shipped", async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+      assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+    })
+  }
+
+  for (const specifier of ["@/lib/tfl/arrivals-empty.js", "../../../lib/tfl/arrivals-empty.js", "@/lib/tfl/arrivals-empty"]) {
+    it("allows " + specifier + ", which names the shipped .ts file", async () => {
+      assert.deepEqual(await boundaryMessages(file, 'import { arrivalsEmpty } from "' + specifier + '"'), [])
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      assert.deepEqual(
+        findRegistryImportGaps({ [file]: '\nimport { arrivalsEmpty } from "' + specifier + '"\n' }),
+        []
+      )
+    })
+  }
 })

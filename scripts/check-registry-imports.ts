@@ -105,6 +105,14 @@ const isFile = (candidate: string): boolean => {
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
 
+/**
+ * Specifiers that name a directory: ".", "..", a trailing "/", or a last
+ * segment of "." or "..", as in "./folder/.". They resolve only to the
+ * directory's index, never to a sibling file with the directory's name.
+ */
+const isDirectorySpecifier = (specifier: string): boolean =>
+  specifier.endsWith("/") || /(?:^|\/)\.\.?$/.test(specifier)
+
 /** Relative specifiers, including the bare directory forms "." and "..". */
 const isRelativeSpecifier = (specifier: string): boolean =>
   specifier === "." ||
@@ -119,8 +127,10 @@ const resolveLocal = (fromFile: string, specifier: string): string | undefined =
   else if (isRelativeSpecifier(specifier)) {
     base = resolve(ROOT, dirname(fromFile), specifier)
   } else return undefined
-  for (const ext of EXTENSIONS) {
-    if (isFile(base + ext)) return relative(ROOT, base + ext)
+  if (!isDirectorySpecifier(specifier)) {
+    for (const ext of EXTENSIONS) {
+      if (isFile(base + ext)) return relative(ROOT, base + ext)
+    }
   }
   for (const ext of EXTENSIONS.slice(1)) {
     if (isFile(join(base, "index" + ext))) return relative(ROOT, join(base, "index" + ext))
@@ -131,10 +141,21 @@ const resolveLocal = (fromFile: string, specifier: string): string | undefined =
 const isLocalSpecifier = (specifier: string): boolean =>
   specifier.startsWith("@/") || isRelativeSpecifier(specifier)
 
-/** Drop a JS/TS module extension. Asset extensions such as .json, .css and .svg stay. */
-const stripExt = (value: string): string => value.replace(/\.[cm]?[jt]sx?$/, "")
+/**
+ * Key for comparing an import with the files an item ships. Ordinary modules
+ * (.ts, .tsx, .js, .jsx or no extension) lose their extension, as an emitted
+ * .js import names its .ts source. The ES module family (.mjs, .mts) and the
+ * CommonJS family (.cjs, .cts) keep a family suffix, because TypeScript never
+ * resolves them to an ordinary module. Asset extensions such as .json, .css
+ * and .svg stay.
+ */
+const moduleKey = (value: string): string => {
+  if (/\.(?:mjs|mts)$/.test(value)) return value.replace(/\.(?:mjs|mts)$/, ".mjs")
+  if (/\.(?:cjs|cts)$/.test(value)) return value.replace(/\.(?:cjs|cts)$/, ".cjs")
+  return value.replace(/\.(?:[jt]sx?)$/, "")
+}
 
-const installedPath = (file: RegistryFile): string => stripExt(file.target ?? file.path)
+const installedPath = (file: RegistryFile): string => moduleKey(file.target ?? file.path)
 
 /** Installed paths an item and its registryDependencies copy into a consumer. */
 const providedTargets = (name: string, seen = new Set<string>()): Set<string> => {
@@ -157,7 +178,7 @@ const providedTargets = (name: string, seen = new Set<string>()): Set<string> =>
 const installedBySource = new Map<string, string>()
 for (const item of items) {
   for (const file of item.files ?? []) {
-    installedBySource.set(stripExt(file.path), installedPath(file))
+    installedBySource.set(moduleKey(file.path), installedPath(file))
   }
 }
 
@@ -195,10 +216,10 @@ const installedImport = (file: RegistryFile, spec: string): string | undefined =
   if (spec.startsWith("@/")) {
     // The alias is resolved in the consumer's project, so it names the
     // installed path; @/registry/... only exists in this repo.
-    return stripExt(spec.slice(2))
+    return moduleKey(spec.slice(2))
   }
   const importer = installedPath(file)
-  const landed = stripExt(
+  const landed = moduleKey(
     join(importer, "..", spec).split("\\").join("/")
   )
   // Normalise ./ and ../ segments. A leading .. that climbs above the
