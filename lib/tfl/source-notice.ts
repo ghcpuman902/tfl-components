@@ -409,27 +409,38 @@ const hasSensitiveWord = (label: string): boolean => {
 const chainSegments = (label: string): string[] =>
   label.split(/[\[\]]+/).filter((segment) => segment.trim() !== "")
 
-const isSensitiveCredentialName = (rawLabel: string): boolean => {
-  const candidates =
-    rawLabel.includes("[") || rawLabel.includes(".")
-      ? [rawLabel, ...chainSegments(rawLabel)]
-      : [rawLabel]
-  for (const candidate of candidates) {
-    for (const form of decodeRepeated(candidate)) {
-      const base = normalizeParamName(form).replace(/[0-9]+$/, "")
-      const variants = [base]
-      for (const qualifier of NAME_PREFIX_QUALIFIERS) {
-        if (base.startsWith(qualifier) && base.length > qualifier.length)
-          variants.push(base.slice(qualifier.length))
-      }
-      for (const qualifier of NAME_SUFFIX_QUALIFIERS) {
-        if (base.endsWith(qualifier) && base.length > qualifier.length)
-          variants.push(base.slice(0, -qualifier.length))
-      }
-      if (variants.some(isSensitiveNormalized)) return true
-      if (hasSensitiveWord(form)) return true
+const isSensitiveCandidate = (candidate: string): boolean => {
+  for (const form of decodeRepeated(candidate)) {
+    const base = normalizeParamName(form).replace(/[0-9]+$/, "")
+    const variants = [base]
+    for (const qualifier of NAME_PREFIX_QUALIFIERS) {
+      if (base.startsWith(qualifier) && base.length > qualifier.length)
+        variants.push(base.slice(qualifier.length))
+    }
+    for (const qualifier of NAME_SUFFIX_QUALIFIERS) {
+      if (base.endsWith(qualifier) && base.length > qualifier.length)
+        variants.push(base.slice(0, -qualifier.length))
+    }
+    if (variants.some(isSensitiveNormalized)) return true
+    if (hasSensitiveWord(form)) return true
+  }
+  return false
+}
+
+const isSensitiveCredentialName = (
+  rawLabel: string,
+  safeSegments?: Set<string>
+): boolean => {
+  if (safeSegments?.has(rawLabel)) return false
+  if (isSensitiveCandidate(rawLabel)) return true
+  if (rawLabel.includes("[") || rawLabel.includes(".")) {
+    for (const segment of chainSegments(rawLabel)) {
+      if (safeSegments?.has(segment)) continue
+      if (isSensitiveCandidate(segment)) return true
+      safeSegments?.add(segment)
     }
   }
+  safeSegments?.add(rawLabel)
   return false
 }
 
@@ -608,13 +619,17 @@ const isSpaceChar = (ch: string): boolean =>
   (ch >= "\t" && ch <= "\r") ||
   (ch > "\u007f" && /\s/.test(ch))
 
+const UNICODE_IDENT_RE = /[\p{ID_Continue}]/u
+
 const isLabelChar = (ch: string): boolean =>
   (ch >= "a" && ch <= "z") ||
   (ch >= "A" && ch <= "Z") ||
   (ch >= "0" && ch <= "9") ||
   ch === "_" ||
+  ch === "$" ||
   ch === "." ||
-  ch === "-"
+  ch === "-" ||
+  (ch > "\u007f" && UNICODE_IDENT_RE.test(ch))
 
 type Assignment = {
   /** Start of the label, including any opening formatting. */
@@ -635,97 +650,95 @@ const isEscapedAt = (value: string, index: number, limit: number): boolean => {
   return (slashes & 1) === 1
 }
 
-type BracketMatch = {
-  open: number
-  balanced: boolean
+type BracketTable = {
+  matchOpen: Int32Array
+  matchClose: Int32Array
 }
 
 /**
- * Finds the matching "[" for a "]" at `close`, scanning backward to `limit`.
- * Brackets inside quoted strings ('...' or "...") are ignored with backslash
- * escapes respected, and no length or nesting cap is applied beyond `limit`.
- * When a trailing bracket segment is malformed, falls back to the nearest "["
- * seen in the same pass so earlier sensitive segments are not discarded.
+ * Precomputes balanced "[" / "]" pairs in one left-to-right pass over `value`,
+ * ignoring brackets inside single-, double- or backtick-quoted strings with
+ * backslash escapes respected. Unclosed quotes (no later unescaped closing
+ * quote) do not swallow subsequent bracket groups.
  */
-const findMatchingOpenBracket = (
-  value: string,
-  close: number,
-  limit: number
-): BracketMatch => {
-  let k = close - 1
-  let depth = 0
-  let quote = ""
-  let nearestOpen = -1
-  while (k >= limit) {
-    const c = value[k]!
-    if (c === "[" && nearestOpen === -1) nearestOpen = k
-    if (quote !== "") {
-      if (c === quote && !isEscapedAt(value, k, limit)) quote = ""
-      k--
-      continue
-    }
-    if ((c === "'" || c === '"') && !isEscapedAt(value, k, limit)) {
-      quote = c
-      k--
-      continue
-    }
-    if (c === "]") {
-      depth++
-    } else if (c === "[") {
-      if (depth === 0) return { open: k, balanced: true }
-      depth--
-    }
-    k--
+const buildBracketTable = (value: string): BracketTable => {
+  const n = value.length
+  const matchOpen = new Int32Array(n).fill(-1)
+  const matchClose = new Int32Array(n).fill(-1)
+  if (!value.includes("[") && !value.includes("]")) {
+    return { matchOpen, matchClose }
   }
-  return { open: nearestOpen, balanced: false }
+  let lastSingle = -1
+  let lastDouble = -1
+  let lastBacktick = -1
+  for (let i = 0; i < n; i++) {
+    const ch = value[i]!
+    if (ch === "'" && !isEscapedAt(value, i, 0)) lastSingle = i
+    else if (ch === '"' && !isEscapedAt(value, i, 0)) lastDouble = i
+    else if (ch === "`" && !isEscapedAt(value, i, 0)) lastBacktick = i
+  }
+  const openStack: number[] = []
+  let quote = ""
+  for (let i = 0; i < n; i++) {
+    const ch = value[i]!
+    if (quote !== "") {
+      if (ch === "\\") {
+        i++
+        continue
+      }
+      if (ch === quote) quote = ""
+      continue
+    }
+    if (openStack.length > 0 && (ch === "'" || ch === '"' || ch === "`")) {
+      const last =
+        ch === "'" ? lastSingle : ch === '"' ? lastDouble : lastBacktick
+      if (i < last) {
+        quote = ch
+        continue
+      }
+    }
+    if (ch === "[") {
+      openStack.push(i)
+    } else if (ch === "]") {
+      if (openStack.length > 0) {
+        const open = openStack.pop()!
+        matchOpen[i] = open
+        matchClose[open] = i
+      }
+    }
+  }
+  return { matchOpen, matchClose }
+}
+
+const hasAssignmentValueAfter = (value: string, sep: number): boolean => {
+  let v = sep + 1
+  while (v < value.length && isSpaceChar(value[v]!)) v++
+  while (v < value.length && isFormatChar(value[v]!)) v++
+  while (v < value.length && isSpaceChar(value[v]!)) v++
+  return v < value.length && !isSpaceChar(value[v]!)
 }
 
 /**
- * Reads the label to the left of a ":" or "=" with a single backward scan.
- * Spaces and formatting (` * _ ' ") between the label and the separator are
- * skipped, as are quotes around bracket keys, so ` NROD_PASSWORD `= and
- * auth["password"] = are both read. No regular expression is involved, so
- * the scan is linear in the input length.
+ * Reads the label to the left of a ":" or "=" using the precomputed bracket
+ * table. Balanced bracket groups are jumped in O(1); a balanced "[" enclosing
+ * the separator (such as "foo [key: hello]" or "[a=x][a=x]") stops the chain,
+ * while unmatched "[" or "]" segments from malformed tails keep scanning so
+ * earlier sensitive properties are preserved.
  */
-const labelBefore = (value: string, sep: number): Assignment | null => {
+const labelBefore = (
+  value: string,
+  sep: number,
+  brackets: BracketTable
+): Assignment | null => {
   let i = sep - 1
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   if (i < 0) return null
   const limit = Math.max(0, sep - MAX_SCANNED_TEXT)
-  // Fast path for a plain label such as "page" or "NROD_PASSWORD" that is
-  // not followed in the chain by a bracket or a spaced dot.
-  if (isLabelChar(value[i]!) && value[i] !== ".") {
-    const end = i + 1
-    let k = i
-    while (k >= limit && isLabelChar(value[k]!)) k--
-    let p = k
-    while (p >= limit && isSpaceChar(value[p]!)) p--
-    const startsWithDot = value[k + 1] === "."
-    const continues =
-      p >= limit &&
-      (value[p] === "]" ||
-        (value[p] === "." && p !== k) ||
-        (startsWithDot && (isLabelChar(value[p]!) || value[p] === "]")) ||
-        (value[k] === "[" &&
-          k > limit &&
-          (value[k - 1] === "]" || isLabelChar(value[k - 1]!))))
-    if (!continues) {
-      let start = k + 1
-      while (start > 0 && isFormatChar(value[start - 1]!)) start--
-      return {
-        start,
-        label: value.slice(k + 1, end),
-        separator: value[sep]!,
-        valueStart: sep + 1,
-      }
-    }
-  }
   const segments: string[] = []
-  // Set when the segment to the right starts with "[" or ".", so spaces
-  // before it still belong to the same chain (`config [password] . value`).
+  // Set when the segment to the right starts with "[", "." or an unmatched
+  // bracket, so spaces before it still belong to the same chain.
   let joined = false
   let read = false
-  let malformedUsed = false
   for (;;) {
     let j = i
     while (j >= limit && isSpaceChar(value[j]!)) j--
@@ -733,14 +746,35 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
     if (j < limit) break
     const ch = value[j]!
     if (ch === "]") {
-      const close = j
-      const match = findMatchingOpenBracket(value, close, limit)
-      if (match.open < limit || (!match.balanced && malformedUsed)) break
-      if (!match.balanced) malformedUsed = true
-      segments.push(value.slice(match.open, close + 1))
-      i = match.open - 1
+      const open = brackets.matchOpen[j]!
+      if (open >= limit) {
+        segments.push(value.slice(open, j + 1))
+        i = open - 1
+        joined = true
+        read = true
+        continue
+      }
+      if (open === -1) {
+        let k = j
+        while (k >= limit && value[k] === "]" && brackets.matchOpen[k] === -1) {
+          k--
+        }
+        segments.push("]")
+        i = k
+        joined = true
+        continue
+      }
+      break
+    }
+    if (ch === "[") {
+      if (brackets.matchClose[j] !== -1) break
+      let k = j
+      while (k >= limit && value[k] === "[" && brackets.matchClose[k] === -1) {
+        k--
+      }
+      segments.push("[")
+      i = k
       joined = true
-      read = true
       continue
     }
     if (ch === "." && read) {
@@ -750,17 +784,20 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
       joined = true
       continue
     }
-    if (
-      ch === "[" &&
-      !spaced &&
-      read &&
-      j > limit &&
-      (value[j - 1] === "]" || isLabelChar(value[j - 1]!))
-    ) {
-      segments.push("[")
-      i = j - 1
-      joined = false
-      continue
+    if (ch === "'" || ch === '"' || ch === "`") {
+      // Allow a stray quote inside a malformed bracket tail, but never cross
+      // a quote into unrelated prose (such as 'Say "key": hello').
+      if (joined) {
+        i = j - 1
+        continue
+      }
+      let p = j - 1
+      while (p >= limit && isSpaceChar(value[p]!)) p--
+      if (p >= limit && value[p] === "[" && brackets.matchClose[p] === -1) {
+        i = j - 1
+        continue
+      }
+      break
     }
     if (ch !== "." && isLabelChar(ch) && (!spaced || joined || !read)) {
       const end = j + 1
@@ -777,9 +814,11 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
   if (!read) return null
   let start = i + 1
   while (start > 0 && isFormatChar(value[start - 1]!)) start--
+  const label =
+    segments.length === 1 ? segments[0]! : segments.reverse().join("")
   return {
     start,
-    label: segments.reverse().join(""),
+    label,
     separator: value[sep]!,
     valueStart: sep + 1,
   }
@@ -788,15 +827,13 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
 /** Finds every "label: value" or "label=value" in one left-to-right pass. */
 const findAssignments = (value: string): Assignment[] => {
   const found: Assignment[] = []
+  let brackets: BracketTable | null = null
   for (let sep = 0; sep < value.length; sep++) {
     const ch = value[sep]!
     if (ch !== ":" && ch !== "=") continue
-    let v = sep + 1
-    while (v < value.length && isSpaceChar(value[v]!)) v++
-    while (v < value.length && isFormatChar(value[v]!)) v++
-    while (v < value.length && isSpaceChar(value[v]!)) v++
-    if (v >= value.length || isSpaceChar(value[v]!)) continue
-    const assignment = labelBefore(value, sep)
+    if (!hasAssignmentValueAfter(value, sep)) continue
+    brackets ??= buildBracketTable(value)
+    const assignment = labelBefore(value, sep, brackets)
     if (assignment) found.push(assignment)
   }
   return found
@@ -808,10 +845,13 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   const end = i + 1
   while (i >= 0 && isLabelChar(value[i]!)) i--
-  // The qualifier may itself be hyphenated, dotted or underscored
-  // ("X-API key", "X-TfL key", "BODS-ApI key"), so check the final
-  // separator-delimited part whole before falling back to camel-case words.
+  // The qualifier may be spelled with internal separators ("A.P.I key",
+  // "A-P-I key", "S.S.H key", "T.F.L key") or carry a prefix ("X-API key",
+  // "X-TfL key", "BODS-ApI key"), so check the whole normalized qualifier,
+  // the final separator-delimited part, and the final camel-case word.
   const qualifier = value.slice(i + 1, end)
+  const whole = normalizeParamName(qualifier).replace(/[0-9]+$/, "")
+  if (whole !== "" && CREDENTIAL_QUALIFIERS.has(whole)) return true
   const parts = qualifier.split(/[^a-zA-Z0-9]+/).filter(Boolean)
   let lastPart = parts.length - 1
   while (lastPart >= 0 && /^[0-9]+$/.test(parts[lastPart]!)) lastPart--
@@ -868,7 +908,7 @@ const chainProperties = (label: string): string[] => {
       }
       continue
     }
-    if (depth > 0 && (ch === "'" || ch === '"')) {
+    if (depth > 0 && (ch === "'" || ch === '"' || ch === "`")) {
       quote = ch
       current += ch
       continue
@@ -920,9 +960,10 @@ const hasQualifiedKeyProperty = (label: string): boolean => {
 
 const isCredentialLabel = (
   assignment: Assignment,
-  value: string
+  value: string,
+  safeSegments?: Set<string>
 ): boolean => {
-  if (isSensitiveCredentialName(assignment.label)) return true
+  if (isSensitiveCredentialName(assignment.label, safeSegments)) return true
   if (hasQualifiedKeyProperty(assignment.label)) return true
   const bare = normalizeParamName(assignment.label).replace(/[0-9]+$/, "")
   if (bare !== "key") return false
@@ -930,17 +971,29 @@ const isCredentialLabel = (
   return hasKeyQualifierBefore(value, assignment.start)
 }
 
-const hasCredentialAssignment = (value: string): boolean =>
-  findAssignments(value).some((assignment) =>
-    isCredentialLabel(assignment, value)
-  )
+const hasCredentialAssignment = (value: string): boolean => {
+  let brackets: BracketTable | null = null
+  let safeSegments: Set<string> | undefined
+  for (let sep = 0; sep < value.length; sep++) {
+    const ch = value[sep]!
+    if (ch !== ":" && ch !== "=") continue
+    if (!hasAssignmentValueAfter(value, sep)) continue
+    brackets ??= buildBracketTable(value)
+    safeSegments ??= new Set<string>()
+    const assignment = labelBefore(value, sep, brackets)
+    if (assignment && isCredentialLabel(assignment, value, safeSegments))
+      return true
+  }
+  return false
+}
 
 const scrubCredentialAssignments = (value: string): string => {
   let out = ""
   let cursor = 0
+  const safeSegments = new Set<string>()
   for (const assignment of findAssignments(value)) {
     if (assignment.start < cursor) continue
-    if (!isCredentialLabel(assignment, value)) continue
+    if (!isCredentialLabel(assignment, value, safeSegments)) continue
     out += value.slice(cursor, assignment.start)
     let end = assignment.valueStart
     while (end < value.length && isSpaceChar(value[end]!)) end++

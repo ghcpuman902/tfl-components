@@ -2552,21 +2552,181 @@ describe("SourceNotice round-10 regressions", () => {
     }
   })
 
-  it("scans long, deeply nested and malformed bracket chains in linear time", () => {
+  it("scans long, deeply nested, malformed and multi-separator bracket chains in linear time", () => {
     const cases = [
-      `config[DB_PASS]["${"a".repeat(500)}"]=hunter2`,
+      `config[DB_PASS]["${"a.".repeat(250)}"]=hunter2`,
       "config[DB_PASS]" + "[a".repeat(50) + "[0]" + "]".repeat(50) + "=hunter2",
+      "config[DB_PASS]" + "[".repeat(1001) + "=hunter2",
       "[a]]]".repeat(200) + "=1",
-      "[".repeat(5000) + "=1",
+      "[".repeat(1022) + "=1",
+      "[a=x]".repeat(204),
+      "[a:b]".repeat(204),
+      "[1:2]".repeat(204),
+      "[i:]".repeat(255),
+      "[[a]=1]".repeat(146),
+      "]=x".repeat(341),
     ]
     for (const input of cases) {
-      for (let i = 0; i < 5; i++) hasCredential(input)
-      const times = Array.from({ length: 41 }, () => {
+      const stale = [{ ...SAMPLES.stale, name: input }] as never
+      for (let i = 0; i < 5; i++) {
+        hasCredential(input)
+        buildSourceNoticeLines(stale, "developer", NOW)
+      }
+      const scanTimes = Array.from({ length: 41 }, () => {
         const started = performance.now()
         hasCredential(input)
         return performance.now() - started
       }).sort((a, b) => a - b)
-      assert.ok(times[20]! < 2, `median ${times[20]}ms for len=${input.length}`)
+      const lineTimes = Array.from({ length: 41 }, () => {
+        const started = performance.now()
+        buildSourceNoticeLines(stale, "developer", NOW)
+        return performance.now() - started
+      }).sort((a, b) => a - b)
+      assert.ok(
+        scanTimes[20]! < 2,
+        `hasCredential median ${scanTimes[20]}ms for len=${input.length}`
+      )
+      assert.ok(
+        lineTimes[20]! < 2,
+        `buildSourceNoticeLines median ${lineTimes[20]}ms for len=${input.length}`
+      )
+    }
+  })
+})
+
+describe("SourceNotice round-11 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const lines = (leak: string): string =>
+    JSON.stringify(
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+          { ...SAMPLES.stale, name: leak },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ] as never,
+        "developer",
+        NOW
+      )
+    )
+
+  const secret = /hunter2|demo123/
+
+  const expectDropped = (leak: string) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(scrubSecrets(leak), secret, leak)
+    assert.doesNotMatch(lines(leak), secret, leak)
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+    const normalized = prose.replace(/\s+/g, " ")
+    assert.ok(lines(prose).includes(JSON.stringify(normalized).slice(1, -1)), prose)
+  }
+
+  it("preserves earlier sensitive properties across malformed bracket tails", () => {
+    const boundary1024 = "config[DB_PASS]" + "[".repeat(1001) + "=hunter2"
+    assert.equal(boundary1024.length, 1024)
+    for (const leak of [
+      "config[DB_PASS]['a[b']]=hunter2",
+      "config[DB_PASS]['[']]=hunter2",
+      "config[DB_PASS][a]][b]]=hunter2",
+      "config[DB_PASS][ unclosed=hunter2",
+      "config[DB_PASS] [unclosed=hunter2",
+      'config[DB_PASS]["host"=hunter2',
+      "config[DB_PASS][=hunter2",
+      boundary1024,
+      `config[DB_PASS]["${"a.".repeat(250)}"]=hunter2`,
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const prose of [
+      "foo [key: hello]",
+      "Note [don't] foo [key: hello]",
+      'Say "key": hello',
+      'items["a]"].name=Oxford Circus',
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("retains whole normalized qualifiers alongside prefixed final-part qualifiers", () => {
+    for (const leak of [
+      "A.P.I key: hunter2",
+      "A-P-I key: hunter2",
+      "S.S.H key: hunter2",
+      "T.F.L key: hunter2",
+      "X-TfL key: demo123",
+      "X-ApI key: hunter2",
+      "BODS-ApI key: hunter2",
+      "x-tfl-api key: demo123",
+      "foo_TfL key: demo123",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const href of [
+      "/docs?section=A.P.I+key%3A+hunter2",
+      "/docs#tab=S.S.H+key%3A+demo123",
+      "/docs?section=X-TfL+key%3A+demo123",
+      "/docs#tab=X-ApI+key%3A+hunter2",
+      "/docs?section=BODS-ApI+key%3A+demo123",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+    }
+
+    for (const prose of [
+      "X-Primary key: id",
+      "the key: x",
+      "Sort by primary key: id",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("handles $, Unicode identifier suffixes and backtick-quoted indices", () => {
+    for (const leak of [
+      "config.password.$value=hunter2",
+      "config.DB_PASS.$value=hunter2",
+      "config.password.値=hunter2",
+      "config.stripeKey.$value=hunter2",
+      "config.stripeKey.値=hunter2",
+      "config[DB_PASS][`a[`]=hunter2",
+      "config[DB_PASS][`a\\`[`]=hunter2",
+      "config[`a[`][`key`]=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const prose of [
+      "$value=1",
+      "café: open",
+      "items[0].$name=Oxford Circus",
+      "items[0].値=Oxford Circus",
+      "items[`a[`].name=Oxford Circus",
+    ]) {
+      expectKept(prose)
     }
   })
 })
