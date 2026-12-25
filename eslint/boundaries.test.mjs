@@ -1341,6 +1341,90 @@ describe("registry checks read query and hash suffixes across line terminators a
   }
 })
 
+describe("literal readings follow normalised paths, emitted extensions and aliases", () => {
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const helperFile = "lib/tfl/arrivals-prepare.ts"
+  const gapsFor = async (file, source) => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    return findRegistryImportGaps({ [file]: "\n" + source + "\n" }).filter((gap) => gap.includes(file))
+  }
+  const exportOf = (specifier) => "export { APP_VERSION } from " + JSON.stringify(specifier)
+
+  // TypeScript resolves each of these, read as written, to a file the arrivals items do not ship.
+  const unshippedLiteralReadings = [
+    "@/lib/utils#x/../version/.",
+    "../../../lib/utils#x/../version/.",
+    "@/lib/utils#x/../version/nested/..",
+    "@/lib/utils#x/../version.js",
+    "@/lib/utils#x/../version.jsx",
+    "@/components/tfl/arrivals/chip-text#x/../bus-arrivals",
+    "@/lib/utils#x/../../registry.json",
+  ]
+
+  for (const file of files) {
+    for (const specifier of unshippedLiteralReadings) {
+      it("rejects literal reading " + JSON.stringify(specifier) + " in " + file, async () => {
+        const source = exportOf(specifier)
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")), JSON.stringify(messages))
+        assert.equal((await gapsFor(file, source)).length, 3)
+      })
+    }
+  }
+
+  for (const specifier of unshippedLiteralReadings) {
+    it("registry import check rejects literal reading " + JSON.stringify(specifier) + " in " + helperFile, async () => {
+      assert.equal((await gapsFor(helperFile, exportOf(specifier))).length, 3)
+    })
+  }
+
+  for (const specifier of ["@/lib/utils#x/../tfl/client/.", "@/lib/utils#x/../tfl/client.jsx"]) {
+    for (const file of ["lib/tfl/fixture.ts", "app/fixture.tsx"]) {
+      it("client boundary rejects literal reading " + JSON.stringify(specifier) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, '"use client"\nimport ' + JSON.stringify(specifier))
+        assert.ok(messages.some(({ message }) => message.includes("Server-only")), JSON.stringify(messages))
+      })
+    }
+  }
+
+  // Normalising the literal reading keeps shipped targets allowed.
+  for (const specifier of ["@/lib/utils#x/../utils/.", "@/lib/utils#x/../utils.jsx"]) {
+    it("allows literal reading " + JSON.stringify(specifier) + " of a shipped target", async () => {
+      for (const file of [...files, helperFile]) {
+        const source = exportOf(specifier)
+        if (file !== helperFile) assert.deepEqual(await boundaryMessages(file, source), [])
+        assert.deepEqual(await gapsFor(file, source), [])
+      }
+    })
+  }
+})
+
+describe("literal lookups tolerate query contents that cannot name a file", () => {
+  const longQuery = "@/lib/utils?x=" + "a".repeat(3000)
+  const nulQuery = "@/lib/utils?x=\u0000"
+
+  for (const specifier of [longQuery, nulQuery]) {
+    it("lints " + JSON.stringify(specifier.slice(0, 24)) + " without crashing", async () => {
+      const source = "import " + JSON.stringify(specifier)
+      for (const file of ["registry/tfl/arrivals/arrivals-board-view.tsx", "registry/tfl/arrivals/arrivals-bound-group.tsx"]) {
+        assert.deepEqual(await boundaryMessages(file, source), [])
+      }
+      for (const file of ["lib/tfl/fixture.ts", "app/fixture.tsx"]) {
+        assert.deepEqual(await boundaryMessages(file, '"use client"\n' + source), [])
+      }
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const helper = "registry/tfl/arrivals/arrivals-board-view.tsx"
+      assert.deepEqual(
+        findRegistryImportGaps({ [helper]: "\n" + source + "\n" }).filter((gap) => gap.includes(helper)),
+        []
+      )
+    })
+  }
+})
+
 describe("registry checks follow each owner's installed target", () => {
   const probe = "registry/tfl/probe.ts"
 
@@ -1356,7 +1440,17 @@ describe("registry checks follow each owner's installed target", () => {
           ["bus-arrivals-board", "lib/tfl/b.ts"],
           ["river-bus-arrivals-board", "lib/tfl/c.ts"],
         ]
-        if (shallowLast) targets.push(targets.shift())
+        if (shallowLast) {
+          // ownersOf reads registry.items in manifest order, so move the shallow
+          // owner (rail) after the other two owners to list it last.
+          const ownerNames = targets.map(([name]) => name)
+          const positions = registry.items.flatMap((item, index) => (ownerNames.includes(item.name) ? [index] : []))
+          const reordered = positions.map((index) => registry.items[index])
+          reordered.push(reordered.shift())
+          positions.forEach((index, i) => {
+            registry.items[index] = reordered[i]
+          })
+        }
         for (const item of registry.items) {
           for (const file of item.files ?? []) {
             fs.mkdirSync(path.dirname(path.join(dir, file.path)), { recursive: true })

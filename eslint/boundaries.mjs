@@ -55,6 +55,25 @@ const literalSpecifier = (rawSpecifier) => {
 }
 
 /**
+ * The literal reading with "." and ".." segments resolved, as resolvers
+ * normalise the path before looking it up: "@/lib/utils#x/../version/." and
+ * "@/lib/utils#x/../version/nested/.." both name lib/version. A trailing "/"
+ * stays, so a path that still ends in "/" remains a directory specifier.
+ */
+const normalizedLiteralSpecifier = (rawSpecifier) => {
+  const literal = literalSpecifier(rawSpecifier)
+  if (literal === null) return null
+  const alias = literal.startsWith("@/")
+  const body = alias ? literal.slice(2) : literal
+  let normalized = path.posix.normalize(body)
+  // "./a/." normalises to "a"; keep it relative so it still resolves from the importer.
+  if (!alias && /^\.\.?\//.test(body) && !/^\.\.?(\/|$)/.test(normalized)) {
+    normalized = "./" + normalized
+  }
+  return alias ? "@/" + normalized : normalized
+}
+
+/**
  * Specifiers that name a directory: ".", "..", a trailing "/", or a last
  * segment of "." or "..", as in "./folder/.". They resolve only to the
  * directory's index, never to a sibling file with the directory's name.
@@ -78,7 +97,7 @@ const isRelativeSpecifier = (specifier, literal = false) => {
 /** An emitted .js specifier can name the .ts source it was compiled from. */
 const EMITTED_TO_SOURCE = {
   ".js": [".ts", ".tsx", ".mjs", ".cjs"],
-  ".jsx": [".tsx"],
+  ".jsx": [".tsx", ".ts"],
   ".mjs": [".mts"],
   ".cjs": [".cts"],
 }
@@ -108,11 +127,21 @@ const localTarget = (filename, rawSpecifier, literal = false) => {
   return rel.startsWith("..") ? null : stripExtension(rel)
 }
 
+/**
+ * Errors that mean a candidate cannot name a file at all: a NUL byte or a
+ * path or segment longer than the filesystem allows. Speculative lookups of
+ * query contents, such as "@/lib/utils?x=" followed by thousands of
+ * characters, treat these as "no such file" instead of aborting the lint run.
+ */
+const isImpossiblePath = (error) =>
+  error?.code === "ERR_INVALID_ARG_VALUE" || error?.code === "ENAMETOOLONG"
+
 const isFile = (candidate) => {
+  if (candidate.includes("\0")) return false
   try {
     return fs.statSync(candidate).isFile()
   } catch (error) {
-    if (isMissing(error)) return false
+    if (isMissing(error) || isImpossiblePath(error)) return false
     throw error
   }
 }
@@ -290,7 +319,7 @@ const runtimeSpecifiers = (sourceFile) => {
 }
 
 /** File on disk a local specifier names, as an absolute path, or null. */
-const localFile = (fromFile, rawSpecifier, literal = false) => {
+const localFile = (fromFile, rawSpecifier, literal = false, includeAssets = false) => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
   const bases = []
   if (specifier.startsWith("@/")) {
@@ -307,7 +336,7 @@ const localFile = (fromFile, rawSpecifier, literal = false) => {
   for (const base of bases) {
     if (!directoryOnly) {
       for (const candidate of localCandidates(base)) {
-        if (SOURCE_FILE.test(candidate) && isFile(candidate)) return candidate
+        if ((includeAssets || SOURCE_FILE.test(candidate)) && isFile(candidate)) return candidate
       }
     }
     for (const ext of EXTENSIONS.slice(1, -2)) {
@@ -323,7 +352,7 @@ const localFile = (fromFile, rawSpecifier, literal = false) => {
  * Resolvers try the request as written before its query or fragment reading.
  */
 const literalFile = (fromFile, rawSpecifier) => {
-  const literal = literalSpecifier(rawSpecifier)
+  const literal = normalizedLiteralSpecifier(rawSpecifier)
   if (literal === null) return null
   const file = localFile(fromFile, literal, true)
   return file && file !== localFile(fromFile, rawSpecifier) ? file : null
@@ -415,7 +444,7 @@ const serverGraph = (() => {
                 break
               }
             }
-            if (changed) break
+            if (serverOnly.has(file)) break
           }
         }
       }
@@ -450,7 +479,7 @@ const isServerOnly = (filename, rawSpecifier, client) => {
   if (isServerOnlyReading(filename, normalizeSpecifier(rawSpecifier), client, false)) return true
   // TypeScript can resolve "?" and "#" as path characters, so a literal reading
   // that names an existing file counts too.
-  const literal = literalSpecifier(rawSpecifier)
+  const literal = normalizedLiteralSpecifier(rawSpecifier)
   return (
     literal !== null &&
     localFile(filename, literal, true) !== null &&
@@ -618,10 +647,12 @@ const isUnshippedRegistryImport = (filename, rawSpecifier) => {
   if (isUnshippedRegistryReading(filename, rawSpecifier, false)) return true
   // TypeScript can resolve "?" and "#" as path characters, so a literal reading
   // that names an existing file must be shipped too.
-  const literal = literalSpecifier(rawSpecifier)
+  // Registry files may import assets such as registry.json, so the literal
+  // lookup here accepts any file, unlike the server graph's source-only lookup.
+  const literal = normalizedLiteralSpecifier(rawSpecifier)
   return (
     literal !== null &&
-    localFile(filename, literal, true) !== null &&
+    localFile(filename, literal, true, true) !== null &&
     isUnshippedRegistryReading(filename, literal, true)
   )
 }

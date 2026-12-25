@@ -5,7 +5,7 @@
  * do not copy.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { dirname, join, relative, resolve } from "node:path"
+import { dirname, join, posix, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
 import registry from "../registry.json" with { type: "json" }
@@ -96,6 +96,8 @@ const depName = (dep: string): string | undefined => {
 }
 
 const isFile = (candidate: string): boolean => {
+  // A NUL byte cannot name a file; treat it as "no such file" like any failed lookup.
+  if (candidate.includes("\0")) return false
   try {
     return statSync(candidate).isFile()
   } catch {
@@ -127,6 +129,41 @@ const literalSpecifier = (rawSpecifier: string): string | null => {
 }
 
 /**
+ * The literal reading with "." and ".." segments resolved, as resolvers
+ * normalise the path before looking it up: "@/lib/utils#x/../version/." and
+ * "@/lib/utils#x/../version/nested/.." both name lib/version. A trailing "/"
+ * stays, so a path that still ends in "/" remains a directory specifier.
+ */
+const normalizedLiteralSpecifier = (rawSpecifier: string): string | null => {
+  const literal = literalSpecifier(rawSpecifier)
+  if (literal === null) return null
+  const alias = literal.startsWith("@/")
+  const body = alias ? literal.slice(2) : literal
+  let normalized = posix.normalize(body)
+  // "./a/." normalises to "a"; keep it relative so it still resolves from the importer.
+  if (!alias && /^\.\.?\//.test(body) && !/^\.\.?(\/|$)/.test(normalized)) {
+    normalized = "./" + normalized
+  }
+  return alias ? "@/" + normalized : normalized
+}
+
+/** An emitted .js specifier can name the .ts source it was compiled from. */
+const EMITTED_TO_SOURCE: Record<string, string[]> = {
+  ".js": [".ts", ".tsx", ".mjs", ".cjs"],
+  ".jsx": [".tsx", ".ts"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+}
+
+/** Files a local specifier can name: the path as written, then its TypeScript source. */
+const localCandidates = (base: string): string[] => {
+  const emitted = base.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
+  if (!emitted) return EXTENSIONS.map((ext) => base + ext)
+  const stem = base.slice(0, -emitted.length)
+  return [base, ...(EMITTED_TO_SOURCE[emitted] ?? []).map((ext) => stem + ext)]
+}
+
+/**
  * Specifiers that name a directory: ".", "..", a trailing "/", or a last
  * segment of "." or "..", as in "./folder/.". They resolve only to the
  * directory's index, never to a sibling file with the directory's name.
@@ -154,18 +191,27 @@ const resolveLocal = (
   literal = false
 ): string | undefined => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
-  let base: string
-  if (specifier.startsWith("@/")) base = join(ROOT, specifier.slice(2))
-  else if (isRelativeSpecifier(specifier, literal)) {
-    base = resolve(ROOT, dirname(fromFile), specifier)
-  } else return undefined
-  if (!isDirectorySpecifier(specifier, literal)) {
-    for (const ext of EXTENSIONS) {
-      if (isFile(base + ext)) return relative(ROOT, base + ext)
+  const bases: string[] = []
+  if (specifier.startsWith("@/")) {
+    const rest = specifier.slice(2)
+    // tsconfig maps @/components/tfl/* to registry/tfl/* first.
+    if (rest.startsWith("components/tfl/")) {
+      bases.push(join(ROOT, "registry/tfl", rest.slice("components/tfl/".length)))
     }
-  }
-  for (const ext of EXTENSIONS.slice(1)) {
-    if (isFile(join(base, "index" + ext))) return relative(ROOT, join(base, "index" + ext))
+    bases.push(join(ROOT, rest))
+  } else if (isRelativeSpecifier(specifier, literal)) {
+    bases.push(resolve(ROOT, dirname(fromFile), specifier))
+  } else return undefined
+  const directoryOnly = isDirectorySpecifier(specifier, literal)
+  for (const base of bases) {
+    if (!directoryOnly) {
+      for (const candidate of localCandidates(base)) {
+        if (isFile(candidate)) return relative(ROOT, candidate)
+      }
+    }
+    for (const ext of EXTENSIONS.slice(1)) {
+      if (isFile(join(base, "index" + ext))) return relative(ROOT, join(base, "index" + ext))
+    }
   }
   return undefined
 }
@@ -181,7 +227,7 @@ const isLocalSpecifier = (specifier: string, literal = false): boolean => {
  * request as written before its query or fragment reading.
  */
 const literalReading = (fromFile: string, rawSpecifier: string): string | null => {
-  const literal = literalSpecifier(rawSpecifier)
+  const literal = normalizedLiteralSpecifier(rawSpecifier)
   if (literal === null) return null
   const file = resolveLocal(fromFile, literal, true)
   return file !== undefined && file !== resolveLocal(fromFile, rawSpecifier) ? literal : null
