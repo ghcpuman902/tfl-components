@@ -1712,6 +1712,10 @@ describe("SourceNotice round-6 structural redaction", () => {
       for (const href of [
         "/docs?x=_" + secret + "_",
         "/docs#x=-" + secret + "-",
+        // Allowlisted names, so only the prefix check can reject these.
+        "/docs?section=_" + secret + "_",
+        "/docs#tab=-" + secret + "-",
+        "/docs?page=" + secret,
         "/docs/" + secret + "_",
       ]) {
         assert.equal(safeHref(href), null, href)
@@ -1823,8 +1827,8 @@ describe("SourceNotice round-6 structural redaction", () => {
     }))
     cases.push({
       text: "Use _AKIAIOSFODNN7EXAMPLE_",
-      href: "/docs?x=_AKIAIOSFODNN7EXAMPLE_",
-      fragment: "/docs#x=-AKIAIOSFODNN7EXAMPLE-",
+      href: "/docs?section=_AKIAIOSFODNN7EXAMPLE_",
+      fragment: "/docs#tab=-AKIAIOSFODNN7EXAMPLE-",
     })
     const payload = execFileSync(
       process.execPath,
@@ -1841,5 +1845,215 @@ describe("SourceNotice round-6 structural redaction", () => {
     )
     assert.match(payload, /Bus GPS is off/)
     assert.doesNotMatch(payload, /hunter2|demo123|AKIAIOSFODNN7EXAMPLE/)
+  })
+})
+
+describe("SourceNotice round-7 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const B1_LEAKS = [
+    "DB_PASS=hunter2",
+    "DB_PWD=hunter2",
+    "MYSQL_PWD=hunter2",
+    "REDIS_AUTH=hunter2",
+    "dbPass=hunter2",
+    "auth.sessionId=demo123",
+    "APP_SESSION_ID=demo123",
+    'config["DB_PASS"] = "hunter2"',
+  ]
+
+  const B2_LEAKS = [
+    "password\u00a0=\u00a0hunter2",
+    "password\u2009: hunter2",
+    "Relay: `\u00a0NROD_PASSWORD\u00a0`=hunter2",
+  ]
+
+  const B3_URLS = [
+    "/docs?section=Bearer+demo123",
+    "/docs?section=Basic+ZGVtbzpodW50ZXIy",
+    "/docs?section=API+key%3A+hunter2",
+    "/docs#tab=password+%3A+hunter2",
+  ]
+
+  const flight = (cases: unknown[]): string => {
+    const rscScript = [
+      'import React from "react";',
+      'import rsdw from "next/dist/compiled/react-server-dom-webpack/server.edge";',
+      'import { buildSourceNoticeLines } from "./lib/tfl/source-notice";',
+      "const cases = JSON.parse(process.env.RSC_TEST_CASES ?? '[]');",
+      "const children = [];",
+      "for (const leak of cases) {",
+      "  const issues = [",
+      '    { type: "unsupported-runtime", providerId: "nrod", name: "Trains", needs: "relay", relayHint: leak.text },',
+      '    { type: "stale", providerId: "bods", name: leak.text, ageMs: 60000 },',
+      "    {",
+      '      type: "missing-credentials",',
+      '      providerId: "bods",',
+      '      name: "Bus GPS",',
+      "      credentials: {",
+      '        kind: "api-key",',
+      "        envVars: [],",
+      "        configKeys: [],",
+      "        free: true,",
+      "        signupUrl: leak.href,",
+      "        docsUrl: leak.fragment,",
+      "        summary: leak.text,",
+      "      },",
+      '      affects: ["vehicle-positions"],',
+      "    },",
+      "  ];",
+      '  const lines = buildSourceNoticeLines(issues, "developer");',
+      "  children.push(",
+      "    ...lines.map((line) =>",
+      "      React.createElement(",
+      '        "div",',
+      '        { key: line.key, "data-issue": line.type },',
+      "        line.headline,",
+      "        line.detail,",
+      "        line.hint,",
+      "        ...line.links.map((link) =>",
+      '          React.createElement("a", { key: link.label, href: link.href }, link.label)',
+      "        )",
+      "      )",
+      "    )",
+      "  );",
+      "}",
+      'const tree = React.createElement("div", null, children);',
+      "const stream = rsdw.renderToReadableStream(tree, {});",
+      "process.stdout.write(await new Response(stream).text());",
+    ].join("\n")
+    return execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", "-e", rscScript],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          RSC_TEST_CASES: JSON.stringify(cases),
+        },
+        encoding: "utf8",
+      }
+    )
+  }
+
+  it("drops credential words at separator and camelCase boundaries", () => {
+    for (const leak of [
+      ...B1_LEAKS,
+      "db_pass: hunter2",
+      "redis.auth=hunter2",
+      "MYSQL_PWD: hunter2",
+      "app-session-id=demo123",
+      "config['DB_PWD'] = hunter2",
+    ]) {
+      assert.equal(hasCredential(leak), true, leak)
+      for (const html of fields(leak)) {
+        assert.doesNotMatch(html, /hunter2|demo123/, leak)
+      }
+      assert.doesNotMatch(scrubSecrets(leak), /hunter2|demo123/, leak)
+    }
+  })
+
+  it("keeps ordinary words that merely contain pass, pwd or auth", () => {
+    for (const prose of [
+      "bypass=true",
+      "author=alice",
+      "compass=1",
+      "trespass=1",
+      "authority: local",
+      "passport=1",
+      "Sort by primary key: id",
+      "Key: press Enter",
+      "the key: x",
+      "`key`: value",
+      "monkey: banana",
+      "hotkey: F5",
+    ]) {
+      assert.equal(hasCredential(prose), false, prose)
+      assert.equal(scrubSecrets(prose), prose, prose)
+    }
+  })
+
+  it("recognizes assignments separated by Unicode whitespace", () => {
+    for (const leak of B2_LEAKS) {
+      assert.equal(hasCredential(leak), true, leak)
+      for (const html of fields(leak)) {
+        assert.doesNotMatch(html, /hunter2/, leak)
+      }
+    }
+    assert.doesNotMatch(scrubSecrets(B2_LEAKS[0]!), /hunter2/)
+    assert.doesNotMatch(scrubSecrets(B2_LEAKS[1]!), /hunter2/)
+  })
+
+  it("rejects allowlisted parameters whose form-decoded values are credentials", () => {
+    for (const href of B3_URLS) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+    }
+    for (const href of [
+      "/docs?section=auth-guide",
+      "/docs?page=2",
+      "/docs#tab=overview",
+      "/docs?section=C%2B%2B",
+    ]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?section=Bearer+demo123",
+          docsUrl: "/docs#tab=password+%3A+hunter2",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /demo123|hunter2|<a /)
+  })
+
+  it("matches allowlisted parameter names exactly", () => {
+    for (const href of [
+      "/docs?!page=1",
+      "/docs?/page=1",
+      "/docs?+page+=1",
+      "/docs?page%20=1",
+      "/docs?%20page=1",
+      "/docs#tab!=1",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+    for (const href of ["/docs?page=1", "/docs?%73ection=a", "/docs?SeCtiOn=auth"]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+  })
+
+  it("scrubs whole quoted credential values that contain spaces", () => {
+    assert.equal(scrubSecrets("password='hello hunter2'"), "")
+    assert.equal(scrubSecrets('password="hello hunter2"'), "")
+    assert.equal(scrubSecrets("Set password=` hello hunter2 ` now"), "Set now")
+  })
+
+  it("keeps round-7 leaks out of the production RSC Flight payload", () => {
+    const cases = [...B1_LEAKS, ...B2_LEAKS].map((text) => ({
+      text,
+      href: "",
+      fragment: "",
+    }))
+    cases.push(
+      { text: "Feed", href: B3_URLS[0]!, fragment: B3_URLS[1]! },
+      { text: "Feed", href: B3_URLS[2]!, fragment: B3_URLS[3]! }
+    )
+    const payload = flight(cases)
+    assert.match(payload, /Bus GPS is off/)
+    assert.doesNotMatch(payload, /hunter2|demo123|ZGVtbzpodW50ZXIy/)
   })
 })

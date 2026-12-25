@@ -328,6 +328,66 @@ const isSensitiveNormalized = (name: string): boolean => {
  * credentials['secret'] are all recognized. Bare "key" is not sensitive here;
  * callers decide from the separator and the preceding word.
  */
+/**
+ * Splits a label into words at separators (_, -, ., brackets, spaces) and at
+ * camelCase boundaries, so DB_PASS gives [db, pass], dbPass gives [db, pass]
+ * and compass stays [compass].
+ */
+const labelWords = (label: string): string[] => {
+  const words: string[] = []
+  let current = ""
+  for (let i = 0; i < label.length; i++) {
+    const ch = label[i]!
+    const alnum =
+      (ch >= "a" && ch <= "z") ||
+      (ch >= "A" && ch <= "Z") ||
+      (ch >= "0" && ch <= "9")
+    if (!alnum) {
+      if (current) words.push(current)
+      current = ""
+      continue
+    }
+    const prev = label[i - 1] ?? ""
+    const next = label[i + 1] ?? ""
+    const upper = ch >= "A" && ch <= "Z"
+    const camel =
+      upper &&
+      ((prev >= "a" && prev <= "z") || (prev >= "0" && prev <= "9"))
+    const acronym =
+      upper &&
+      prev >= "A" &&
+      prev <= "Z" &&
+      next >= "a" &&
+      next <= "z"
+    if ((camel || acronym) && current) {
+      words.push(current)
+      current = ""
+    }
+    current += ch
+  }
+  if (current) words.push(current)
+  return words
+}
+
+/**
+ * True when a word of the label, or two neighbouring words joined (session +
+ * id), is a sensitive name such as pass, pwd, auth or sessionid. Words inside
+ * ordinary English words such as compass, bypass, trespass or author do not
+ * count because they are not separate words.
+ */
+const hasSensitiveWord = (label: string): boolean => {
+  const words = labelWords(label).map((word) =>
+    word.toLowerCase().replace(/[0-9]+$/, "")
+  )
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!
+    if (word !== "" && SENSITIVE_NAMES.has(word)) return true
+    const next = words[i + 1]
+    if (next !== undefined && SENSITIVE_NAMES.has(word + next)) return true
+  }
+  return false
+}
+
 const isSensitiveCredentialName = (rawLabel: string): boolean => {
   const candidates = [rawLabel]
   const open = rawLabel.indexOf("[")
@@ -351,19 +411,42 @@ const isSensitiveCredentialName = (rawLabel: string): boolean => {
           variants.push(base.slice(0, -qualifier.length))
       }
       if (variants.some(isSensitiveNormalized)) return true
+      if (hasSensitiveWord(form)) return true
     }
   }
   return false
 }
 
+/**
+ * Exact match after percent-decoding and lowercasing. Punctuation, "+" and
+ * whitespace around the name are not stripped, so "!page", "/page" and
+ * "+page+" are not "page".
+ */
 const isSafeLinkParamName = (key: string): boolean => {
-  const forms = decodeRepeated(key.replace(/\+/g, " "))
-  return SAFE_LINK_PARAMS.has(forms[forms.length - 1]!.trim().toLowerCase())
+  const forms = decodeRepeated(key)
+  const name = forms[forms.length - 1]!
+  return /^[A-Za-z]+$/.test(name) && SAFE_LINK_PARAMS.has(name.toLowerCase())
 }
+
+let checkingLinkValue = false
 
 /** True when a parameter value itself looks like a leaked secret. */
 const linkValueHasSecret = (value: string): boolean => {
-  for (const form of decodeRepeated(value.replace(/\+/g, " "))) {
+  // Check the percent-decoded value and the form-decoded value, where "+"
+  // stands for a space, so "Bearer+demo123" is read as "Bearer demo123".
+  const forms = [
+    ...decodeRepeated(value),
+    ...decodeRepeated(value.replace(/\+/g, " ")),
+  ]
+  for (const form of forms) {
+    if (!checkingLinkValue) {
+      checkingLinkValue = true
+      try {
+        if (hasCredential(form)) return true
+      } finally {
+        checkingLinkValue = false
+      }
+    }
     if (hasSecretPrefix(form)) return true
     if (/[0-9a-f]{16,}/i.test(form)) return true
     if (
@@ -384,7 +467,7 @@ const linkValueHasSecret = (value: string): boolean => {
  */
 const paramsNotAllowlisted = (text: string, depth = 0): boolean => {
   for (const form of decodeRepeated(text)) {
-    const body = form.replace(/^[#?!/]+/, "")
+    const body = form.replace(/^[#?]/, "")
     const parts = [body]
     const nested = body.indexOf("?")
     if (nested >= 0) parts.push(body.slice(nested + 1))
@@ -435,8 +518,11 @@ const credentialPatterns = (): RegExp[] => [
 const isFormatChar = (ch: string): boolean =>
   ch === "`" || ch === "*" || ch === "_" || ch === "'" || ch === '"'
 
+/** Any Unicode whitespace, as \s matches, including non-breaking and thin spaces. */
 const isSpaceChar = (ch: string): boolean =>
-  ch === " " || ch === "\t" || ch === "\n" || ch === "\r"
+  ch === " " ||
+  (ch >= "\t" && ch <= "\r") ||
+  (ch > "\u007f" && /\s/.test(ch))
 
 const isLabelChar = (ch: string): boolean =>
   (ch >= "a" && ch <= "z") ||
@@ -554,7 +640,15 @@ const scrubCredentialAssignments = (value: string): string => {
     out += value.slice(cursor, assignment.start)
     let end = assignment.valueStart
     while (end < value.length && isSpaceChar(value[end]!)) end++
-    while (end < value.length && !isSpaceChar(value[end]!)) end++
+    const quote = value[end]
+    if (quote === "'" || quote === '"' || quote === "`") {
+      // A quoted value runs to its closing quote, even across spaces.
+      end++
+      while (end < value.length && value[end] !== quote) end++
+      if (end < value.length) end++
+    } else {
+      while (end < value.length && !isSpaceChar(value[end]!)) end++
+    }
     cursor = end
   }
   return out + value.slice(cursor)
