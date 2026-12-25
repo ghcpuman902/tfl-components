@@ -10,6 +10,7 @@ import {
   buildSourceNoticeLines,
   safeHref,
   scrubSecrets,
+  hasCredential,
 } from "@/lib/tfl/source-notice"
 
 const BODS = {
@@ -1284,5 +1285,269 @@ describe("SourceNotice round-4 security and serialization regressions", () => {
       },
     ])
     assert.doesNotMatch(html, /demo123|hunter2|<a /)
+  })
+})
+
+describe("SourceNotice round-5 security and hardening regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  it("drops formatted and multiword credential labels from all three text fields", () => {
+    for (const leak of [
+      "Relay: `NROD_PASSWORD`=hunter2",
+      "`NROD_PASSWORD`: hunter2",
+      "**API_KEY**=hunter2",
+      "*password*: hunter2",
+      "__NROD_PASSWORD__: hunter2",
+      "BODS API key: demo123",
+      "TfL API key: abc123",
+      "auth key: abc123",
+      "private key: abc123",
+      "accesskey: demo123",
+      "passphrase: hunter2",
+      "pass_phrase: hunter2",
+    ]) {
+      for (const html of fields(leak)) {
+        assert.doesNotMatch(html, /hunter2|demo123|abc123/, leak)
+      }
+      assert.doesNotMatch(scrubSecrets(leak), /hunter2|demo123|abc123/, leak)
+    }
+  })
+
+  it("keeps bare key prose that is not a credential label", () => {
+    for (const relayHint of [
+      "Key: press Enter",
+      "Use key: value pairs in the relay config",
+      "Sort by primary key: id",
+    ]) {
+      assert.match(
+        text(render([{ ...SAMPLES["unsupported-runtime"], relayHint }])),
+        new RegExp(relayHint.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "\\."),
+        relayHint
+      )
+    }
+  })
+
+  it("rejects normalized credential query and fragment parameters in links", () => {
+    for (const href of [
+      "/docs?passphrase=hunter2",
+      "https://id.example/#passphrase=hunter2",
+      "/docs?pass_phrase=hunter2",
+      "/docs?privatekey=demo123",
+      "/docs?private_key=demo123",
+      "/docs?privateKey=demo123",
+      "/docs?accesskey=demo123",
+      "/docs?access_key=demo123",
+      "/docs?ACCESS-KEY=demo123",
+      "/docs?accessKey=demo123",
+      "/docs#accesskey=demo123",
+      "/docs?secretkey=demo123",
+      "/docs?authkey=demo123",
+      "/docs?sessionkey=demo123",
+      "/docs?encryptionkey=demo123",
+      "/docs?signingkey=demo123",
+      "/docs?x%5Baccesskey%5D=demo123",
+      "/docs?%2561ccesskey=demo123",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+
+    for (const href of [
+      "/docs?section=auth-guide",
+      "/docs#overview",
+      "https://example.com/?monkey=abc&page=2",
+      "/docs?design=1",
+      "/docs?keyboard=1",
+      "/docs?keyword=search",
+    ]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+
+    const bad = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?passphrase=hunter2",
+          docsUrl: "https://id.example/#accesskey=demo123",
+        },
+      },
+    ])
+    assert.doesNotMatch(bad, /hunter2|demo123|<a /)
+
+    const good = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?section=auth-guide",
+          docsUrl: "https://example.com/?monkey=abc&page=2",
+        },
+      },
+    ])
+    assert.match(good, /href="\/docs\?section=auth-guide"/)
+    assert.match(good, /href="https:\/\/example\.com\/\?monkey=abc&amp;page=2"/)
+  })
+
+  it("rejects recognized secret prefixes wrapped in formatting or joined by a hyphen", () => {
+    for (const leak of [
+      "Use _sk_live_AbCdEfGhIjKl_",
+      "**sk_live_AbCdEfGhIjKl**",
+      "Use `sk_live_AbCdEfGhIjKl`",
+    ]) {
+      for (const html of fields(leak)) {
+        assert.doesNotMatch(html, /sk_live_AbCdEfGhIjKl/, leak)
+      }
+    }
+    assert.equal(safeHref("/docs?x=abc-sk_live_AbCdEfGhIjKl"), null)
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?x=abc-sk_live_AbCdEfGhIjKl",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /sk_live_AbCdEfGhIjKl|abc-sk_live/)
+    assert.equal(hasCredential("mask_live_abcdef"), false)
+    assert.equal(safeHref("/docs/api-reference-guide")?.href, "/docs/api-reference-guide")
+  })
+
+  it("bounds scanning of long punctuation metadata", () => {
+    for (const piece of [".", "-_=", "*", ":"]) {
+      const value = piece.repeat(Math.ceil(8000 / piece.length)).slice(0, 8000)
+      const started = performance.now()
+      scrubSecrets(value)
+      safeHref("/" + value)
+      const elapsed = performance.now() - started
+      assert.ok(elapsed < 5, `${piece} took ${elapsed.toFixed(2)} ms`)
+    }
+  })
+
+  it("names the validated mode in developer no-coverage headlines", () => {
+    const lines = buildSourceNoticeLines(
+      [
+        {
+          type: "no-coverage",
+          providerId: "sources",
+          name: "Data sources",
+          mode: "tube",
+        },
+        {
+          type: "no-coverage",
+          providerId: "sources",
+          name: "Data sources",
+          mode: "national-rail",
+        },
+      ],
+      "developer"
+    )
+    assert.equal(lines.length, 2)
+    assert.equal(
+      lines[0]!.headline,
+      "Data sources aren't available right now for the Tube."
+    )
+    assert.equal(
+      lines[1]!.headline,
+      "Data sources aren't available right now for National Rail."
+    )
+    assert.equal(
+      buildSourceNoticeLines(
+        [{ type: "unavailable", providerId: "nrod", name: "Train movements" }],
+        "developer"
+      )[0]!.headline,
+      "Train movements aren't available right now."
+    )
+  })
+
+  it("keeps round-5 leaks out of the production RSC Flight payload", () => {
+    const rscScript = [
+      'import React from "react";',
+      'import rsdw from "next/dist/compiled/react-server-dom-webpack/server.edge";',
+      'import { buildSourceNoticeLines } from "./lib/tfl/source-notice";',
+      "const cases = JSON.parse(process.env.RSC_TEST_CASES ?? '[]');",
+      'const children = [];',
+      "for (const leak of cases) {",
+      "  const issues = [",
+      '    { type: "unsupported-runtime", providerId: "nrod", name: "Trains", needs: "relay", relayHint: leak.text },',
+      '    { type: "stale", providerId: "bods", name: leak.text, ageMs: 60000 },',
+      "    {",
+      '      type: "missing-credentials",',
+      '      providerId: "bods",',
+      '      name: "Bus GPS",',
+      "      credentials: {",
+      '        kind: "api-key",',
+      "        envVars: [],",
+      "        configKeys: [],",
+      "        free: true,",
+      "        signupUrl: leak.href,",
+      '        docsUrl: leak.fragment,',
+      "        summary: leak.text,",
+      "      },",
+      '      affects: ["vehicle-positions"],',
+      "    },",
+      "  ];",
+      '  const lines = buildSourceNoticeLines(issues, "developer");',
+      "  children.push(",
+      "    ...lines.map((line) =>",
+      "      React.createElement(",
+      '        "div",',
+      '        { key: line.key, "data-issue": line.type },',
+      "        line.headline,",
+      "        line.detail,",
+      "        line.hint,",
+      "        ...line.links.map((link) =>",
+      '          React.createElement("a", { key: link.label, href: link.href }, link.label)',
+      "        )",
+      "      )",
+      "    )",
+      "  );",
+      "}",
+      'const tree = React.createElement("div", null, children);',
+      "const stream = rsdw.renderToReadableStream(tree, {});",
+      "process.stdout.write(await new Response(stream).text());",
+    ].join("\n")
+
+    const cases = [
+      {
+        text: "Relay: `NROD_PASSWORD`=hunter2",
+        href: "/docs?passphrase=hunter2",
+        fragment: "https://id.example/#passphrase=hunter2",
+      },
+      {
+        text: "BODS API key: demo123",
+        href: "/docs?accesskey=demo123",
+        fragment: "/docs#privatekey=demo123",
+      },
+      {
+        text: "Use _sk_live_AbCdEfGhIjKl_",
+        href: "/docs?x=abc-sk_live_AbCdEfGhIjKl",
+        fragment: "/docs#x=abc-sk_live_AbCdEfGhIjKl",
+      },
+    ]
+    const payload = execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", "-e", rscScript],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          RSC_TEST_CASES: JSON.stringify(cases),
+        },
+        encoding: "utf8",
+      }
+    )
+    assert.match(payload, /Bus GPS is off/)
+    assert.doesNotMatch(payload, /hunter2|demo123|sk_live_AbCdEfGhIjKl/)
   })
 })

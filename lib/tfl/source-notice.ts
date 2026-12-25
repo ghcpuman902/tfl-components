@@ -76,10 +76,10 @@ const CONFIG_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/
  * so legitimate names like API_REFERENCE_KEY and apiReferenceKey survive.
  */
 const SECRET_PREFIX_TOKEN_RE =
-  /(?<![A-Za-z0-9_-])(?:(?:sk|pk|rk|tok|sec|pat|gh[pousr]|xox[abprs])[_-][A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/gi
+  /(?<![A-Za-z0-9])(?:(?:sk|pk|rk|tok|sec|pat|gh[pousr]|xox[abprs])[_-][A-Za-z0-9_-]{8,}|github_pat_[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/gi
 
 const CASE_SENSITIVE_SECRET_PREFIX_RE =
-  /(?<![A-Za-z0-9_-])(?:AIza[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|(?:api|API)[_-](?:(?:live|test|prod|dev|LIVE|TEST|PROD|DEV)[_-][A-Za-z0-9_-]{4,}|(?=[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]))(?:(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])|(?=[A-Za-z0-9_-]*[0-9]))[A-Za-z0-9_-]{8,}))(?![A-Za-z0-9_-])/g
+  /(?<![A-Za-z0-9])(?:AIza[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|(?:api|API)[_-](?:(?:live|test|prod|dev|LIVE|TEST|PROD|DEV)[_-][A-Za-z0-9_-]{4,}|(?=[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]))(?:(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])|(?=[A-Za-z0-9_-]*[0-9]))[A-Za-z0-9_-]{8,}))(?![A-Za-z0-9_-])/g
 
 const hasSecretPrefix = (value: string): boolean => {
   SECRET_PREFIX_TOKEN_RE.lastIndex = 0
@@ -167,6 +167,7 @@ const SECRET_PARAM_WORDS = new Set([
   "sessiontoken",
   "bearertoken",
   "xapikey",
+  "passphrase",
 ])
 const SECRET_PARAM_SUFFIXES = [
   "token",
@@ -207,16 +208,67 @@ const decodeRepeated = (value: string): string[] => {
 const normalizeParamName = (key: string): string =>
   key.toLowerCase().replace(/[^a-z0-9]/g, "")
 
+/**
+ * Words that turn a following "key" into a credential: "API key", "private
+ * key", "BODS API key". Ordinary prose such as "the key" or "primary key"
+ * is not listed.
+ */
+const KEY_QUALIFIERS = new Set([
+  "api",
+  "app",
+  "access",
+  "auth",
+  "secret",
+  "private",
+  "public",
+  "signing",
+  "encryption",
+  "session",
+  "master",
+  "client",
+  "bearer",
+  "bods",
+  "tfl",
+  "nrod",
+  "ssh",
+  "license",
+  "licence",
+  "subscription",
+  "consumer",
+  "service",
+  "account",
+  "refresh",
+  "token",
+  "crypto",
+])
+
+/**
+ * True for a normalized name that ends in a qualified "key", such as
+ * accesskey, privatekey or bodsapikey, in any capitalization. "monkey" and
+ * "hotkey" do not qualify.
+ */
+const isQualifiedKeyName = (normalized: string): boolean => {
+  if (!normalized.endsWith("key") || normalized.length <= 3) return false
+  const prefix = normalized.slice(0, -3)
+  for (const qualifier of KEY_QUALIFIERS) {
+    if (prefix === qualifier || prefix.endsWith(qualifier)) return true
+  }
+  return false
+}
+
 const isSecretParamName = (key: string): boolean => {
   for (const form of decodeRepeated(key)) {
     const normalized = normalizeParamName(form)
     if (SECRET_PARAM_WORDS.has(normalized)) return true
+    if (isQualifiedKeyName(normalized)) return true
+    if (normalized.endsWith("passphrase")) return true
     if (SECRET_PARAM_SUFFIXES.some((suffix) => normalized.endsWith(suffix)))
       return true
     const parts = form.split(/[^A-Za-z0-9]+/).filter(Boolean)
     for (const part of parts) {
       const lower = part.toLowerCase()
       if (SECRET_PARAM_WORDS.has(lower)) return true
+      if (isQualifiedKeyName(lower)) return true
       if (SECRET_PARAM_SUFFIXES.some((suffix) => lower.endsWith(suffix)))
         return true
     }
@@ -277,7 +329,8 @@ const credentialPatterns = (): RegExp[] => [
  * so a leading prose label such as "Relay: NROD_PASSWORD=hunter2" cannot hide
  * an assignment that follows it.
  */
-const ASSIGNMENT_START_RE = /([A-Za-z0-9_.\[\]-]+)["']?\s*([:=])\s*(?=\S)/g
+const ASSIGNMENT_START_RE =
+  /([A-Za-z0-9_.\[\]-]{1,80})(?:[`*_]+)?["']?(?:[`*_]+)?\s*([:=])\s*(?=[`*_'"]*\S)/g
 
 const CREDENTIAL_LABEL_SUFFIXES = [
   "password",
@@ -325,9 +378,23 @@ const isCredentialSegment = (
  * camelCase boundary, so "compass=1" is not a credential. A bare "key:" is
  * prose ("key: value"); "key=" is an assignment.
  */
-const isCredentialLabel = (label: string, separator: string): boolean => {
+const isCredentialLabel = (
+  label: string,
+  separator: string,
+  value = "",
+  index = 0
+): boolean => {
   const segments = label.split(/[^A-Za-z0-9]+/).filter(Boolean)
   if (segments.length === 0) return false
+  const normalized = normalizeParamName(label)
+  if (normalized.endsWith("passphrase") || isQualifiedKeyName(normalized))
+    return true
+  if (
+    separator === ":" &&
+    normalized === "key" &&
+    hasKeyQualifierBefore(value, index)
+  )
+    return true
   if (separator === "=") {
     return segments.some((segment) =>
       isCredentialSegment(segment, separator, segments.length === 1)
@@ -340,9 +407,16 @@ const isCredentialLabel = (label: string, separator: string): boolean => {
   )
 }
 
+/** True when the word before a bare "key" label is a credential qualifier. */
+const hasKeyQualifierBefore = (value: string, index: number): boolean => {
+  const before = value.slice(0, index).replace(/[`*_'"\s]+$/, "")
+  const word = before.match(/([A-Za-z][A-Za-z0-9]*)$/)?.[1]?.toLowerCase()
+  return word !== undefined && KEY_QUALIFIERS.has(word)
+}
+
 const hasCredentialAssignment = (value: string): boolean => {
   for (const match of value.matchAll(ASSIGNMENT_START_RE)) {
-    if (isCredentialLabel(match[1]!, match[2]!)) return true
+    if (isCredentialLabel(match[1]!, match[2]!, value, match.index)) return true
   }
   return false
 }
@@ -353,7 +427,7 @@ const scrubCredentialAssignments = (value: string): string => {
   const re = new RegExp(ASSIGNMENT_START_RE.source, "g")
   let match: RegExpExecArray | null
   while ((match = re.exec(value)) !== null) {
-    if (!isCredentialLabel(match[1]!, match[2]!)) continue
+    if (!isCredentialLabel(match[1]!, match[2]!, value, match.index)) continue
     out += value.slice(cursor, match.index)
     let end = re.lastIndex
     while (end < value.length && !/\s/.test(value[end]!)) end++
@@ -401,14 +475,22 @@ function hasCredentialText(value: string): boolean {
   )
 }
 
+/**
+ * Longest metadata string that is scanned. Longer text is treated as unsafe,
+ * which keeps the overlapping scans linear in practice.
+ */
+const MAX_SCANNED_TEXT = 1024
+
 /** True when text holds anything that looks like a key, token or login. */
 export const hasCredential = (value: string): boolean =>
+  value.length > MAX_SCANNED_TEXT ||
   decodeRepeated(value).some(
     (form) => hasCredentialText(form) || hasSecretParamsInText(form)
   )
 
 /** Drops text that looks like a key or token, in case one leaks into a field. */
 export const scrubSecrets = (value: string): string => {
+  if (value.length > MAX_SCANNED_TEXT) return ""
   let next = value
   for (const pattern of credentialPatterns()) next = next.replace(pattern, "")
   next = scrubCredentialAssignments(next)
@@ -428,6 +510,7 @@ export const safeHref = (
 ): { href: string; external: boolean } | null => {
   const input = str(value)
   if (input === undefined) return null
+  if (input.length > MAX_SCANNED_TEXT) return null
   if (/[\\\u0000-\u001f\u007f]/.test(input)) return null
   if (hasCredential(input)) return null
   const raw = input.trim()
@@ -654,6 +737,18 @@ const visitorHeadline = (issues: readonly SourceIssue[]): string => {
     : "Some live data isn't available right now."
 }
 
+const MODE_LABELS = new Map<string, string>([
+  ["tube", "the Tube"],
+  ["elizabeth-line", "the Elizabeth line"],
+  ["overground", "the Overground"],
+  ["dlr", "the DLR"],
+  ["tram", "trams"],
+  ["bus", "buses"],
+  ["river-bus", "the river bus"],
+  ["cable-car", "the cable car"],
+  ["national-rail", "National Rail"],
+])
+
 const developerLine = (
   issue: SourceIssue,
   now: number | undefined,
@@ -758,14 +853,19 @@ const developerLine = (
         links: [],
       }
     case "no-coverage":
-    case "unavailable":
+    case "unavailable": {
+      const mode =
+        issue.type === "no-coverage" && issue.mode
+          ? MODE_LABELS.get(issue.mode)
+          : undefined
       return {
         key,
         type: issue.type,
-        headline: `${name} ${isPluralName(name) ? "aren't" : "isn't"} available right now.`,
+        headline: `${name} ${isPluralName(name) ? "aren't" : "isn't"} available right now${mode ? ` for ${mode}` : ""}.`,
         detail: arrivalsDetail,
         links: [],
       }
+    }
   }
 }
 
