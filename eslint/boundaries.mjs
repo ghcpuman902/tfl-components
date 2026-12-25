@@ -82,16 +82,29 @@ const resolvedSpecifierPath = (specifier, literal = false) =>
 const DIRECTORY_PATH = /^(?:\.{1,2}(?:\/\.\.)*(?:\/\.)?|\/|\.)$/
 
 /**
- * Whether "." and ".." segments or a trailing "/" make a plain specifier name
- * a directory, while the resolved path names a file or folder by name, as in
- * "@/lib/tfl/client/." or "@/lib/tfl/client/nested/..". Resolvers reach
- * lib/tfl/client.ts through both, so the server graph follows that file too.
+ * Whether ".", ".." or "/" segments make a specifier name a directory, while
+ * the resolved path names a file or folder by name, as in "@/lib/tfl/client/."
+ * or "@/lib/tfl/client/nested/..". A query or hash is dropped first, so
+ * "@/lib/tfl/client/.#frag" counts too. A relative specifier that ends in "/"
+ * names only the directory's index, as in "../lib/shadow/", so it does not.
  */
 const namesResolvedPath = (specifier) => {
-  if (literalSpecifier(specifier) !== null) return false
   const clean = normalizeSpecifier(specifier)
   if (!isDirectorySpecifier(clean)) return false
+  if (clean.endsWith("/") && isRelativeSpecifier(clean)) return false
   return !DIRECTORY_PATH.test(resolvedSpecifierPath(clean))
+}
+
+/**
+ * Whether a literal reading, where "?" and "#" are path characters, is
+ * directory-shaped: it ends in "/", "/.", "/.." or "/./". TypeScript resolves
+ * such a relative reading to the directory's index, as in
+ * "../../../lib/utils#x/../inverse/", and an alias reading can reach it too.
+ */
+const literalNamesDirectory = (literal) => {
+  const clean = normalizeSpecifier(literal, true)
+  if (!(clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean))) return false
+  return !DIRECTORY_PATH.test(resolvedSpecifierPath(clean, true))
 }
 
 /**
@@ -119,19 +132,28 @@ const isRelativeSpecifier = (specifier, literal = false) => {
 }
 
 /** An emitted .js specifier can name the .ts source it was compiled from. */
-const EMITTED_TO_SOURCE = {
-  ".js": [".ts", ".tsx", ".jsx"],
-  ".jsx": [".tsx", ".ts", ".js"],
-  ".mjs": [".mts"],
-  ".cjs": [".cts"],
+const WRITTEN_TO_SOURCE = {
+  ".js": [".ts", ".tsx", ".js", ".jsx"],
+  ".jsx": [".tsx", ".ts", ".jsx", ".js"],
+  ".ts": [".ts", ".tsx", ".js", ".jsx"],
+  ".tsx": [".tsx", ".ts", ".jsx", ".js"],
+  ".mjs": [".mjs", ".mts"],
+  ".mts": [".mts", ".mjs"],
+  ".cjs": [".cjs", ".cts"],
+  ".cts": [".cts", ".cjs"],
 }
 
-/** Files a local specifier can name: the path as written, then its TypeScript source. */
+/**
+ * Files a local specifier can name. TypeScript reads a written module
+ * extension as its source family, so "version.tsx" can name lib/version.ts,
+ * "client.ts" can name client.jsx and "eslint.config.mts" can name
+ * eslint.config.mjs, while ".js" never names a ".mjs" file.
+ */
 const localCandidates = (base) => {
-  const emitted = base.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
-  if (!emitted) return EXTENSIONS.map((ext) => base + ext)
-  const stem = base.slice(0, -emitted.length)
-  return [base, ...EMITTED_TO_SOURCE[emitted].map((ext) => stem + ext)]
+  const written = base.match(/\.(?:[cm]?[jt]sx?)$/)?.[0]
+  if (!written) return EXTENSIONS.map((ext) => base + ext)
+  const stem = base.slice(0, -written.length)
+  return WRITTEN_TO_SOURCE[written].map((ext) => stem + ext)
 }
 
 const toRepoPath = (absolute) =>
@@ -348,7 +370,8 @@ const localFile = (
   rawSpecifier,
   literal = false,
   includeAssets = false,
-  resolvedPath = false
+  resolvedPath = false,
+  indexOnly = false
 ) => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
   const bases = []
@@ -371,7 +394,7 @@ const localFile = (
   const indexExtensions = includeAssets ? EXTENSIONS.slice(1) : EXTENSIONS.slice(1, -2)
   for (const joined of bases) {
     const base = withoutTrailingSlash(joined)
-    if (!directoryOnly) {
+    if (!directoryOnly && !indexOnly) {
       for (const candidate of localCandidates(base)) {
         if ((includeAssets || SOURCE_FILE.test(candidate)) && isFile(candidate)) return candidate
       }
@@ -395,9 +418,16 @@ const literalFile = (fromFile, rawSpecifier) => {
   return file && file !== localFile(fromFile, rawSpecifier) ? file : null
 }
 
-/** The file a plain directory-like specifier names once its path is resolved, or null. */
+/** The file a directory-like specifier names once its path is resolved, or null. */
 const resolvedPathFile = (fromFile, rawSpecifier) =>
   namesResolvedPath(rawSpecifier) ? localFile(fromFile, rawSpecifier, false, false, true) : null
+
+/** The directory index a literal directory-shaped reading can reach, or null. */
+const literalIndexFile = (fromFile, rawSpecifier, includeAssets = false) => {
+  const literal = rawLiteralSpecifier(rawSpecifier)
+  if (literal === null || !literalNamesDirectory(literal)) return null
+  return localFile(fromFile, literal, true, includeAssets, false, true)
+}
 
 /**
  * Files on disk a local specifier can name: its stripped reading, its literal
@@ -411,6 +441,8 @@ const localFiles = (fromFile, rawSpecifier) => {
   if (literal) files.push(literal)
   const resolved = resolvedPathFile(fromFile, rawSpecifier)
   if (resolved && !files.includes(resolved)) files.push(resolved)
+  const index = literalIndexFile(fromFile, rawSpecifier)
+  if (index && !files.includes(index)) files.push(index)
   return files
 }
 
@@ -533,14 +565,20 @@ const isServerOnly = (filename, rawSpecifier, client) => {
   ) {
     return true
   }
-  // A plain "@/lib/tfl/client/." is a directory specifier, but resolvers reach
+  // "@/lib/tfl/client/." is a directory specifier, but resolvers reach
   // lib/tfl/client.ts through it, so check the file at the resolved path too.
-  if (!namesResolvedPath(rawSpecifier)) return false
-  const file = localFile(filename, rawSpecifier, false, false, true)
-  if (!file) return false
-  const target = stripExtension(toRepoPath(file))
-  if (knownServerOnly(target)) return true
-  return client && serverGraph.isServerOnlyFile(file)
+  const candidates = []
+  if (namesResolvedPath(rawSpecifier)) {
+    candidates.push(localFile(filename, rawSpecifier, false, false, true))
+  }
+  // A literal directory-shaped reading can reach the directory's index, which
+  // a sibling file with the directory's name would otherwise hide.
+  candidates.push(literalIndexFile(filename, rawSpecifier))
+  return candidates.some((file) => {
+    if (!file) return false
+    if (knownServerOnly(stripExtension(toRepoPath(file)))) return true
+    return client && serverGraph.isServerOnlyFile(file)
+  })
 }
 
 const registry = JSON.parse(fs.readFileSync(path.join(ROOT, "registry.json"), "utf8"))
@@ -655,13 +693,13 @@ const resolvesToProvided = (provided, landedPath, directoryOnly) =>
  * item ships. Relative imports resolve from the importing file's installed
  * target, because registry/ files move to components/ when installed.
  */
-const isUnshippedRegistryReading = (filename, rawSpecifier, literal) => {
+const isUnshippedRegistryReading = (filename, rawSpecifier, literal, forceDirectory = false) => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
   const relative = isRelativeSpecifier(specifier, literal)
   if (!relative && !specifier.startsWith("@/")) return false
   const source = moduleKey(toRepoPath(filename))
   const owners = ownersOf(source)
-  const directoryOnly = isDirectorySpecifier(specifier, literal)
+  const directoryOnly = forceDirectory || isDirectorySpecifier(specifier, literal)
   // A relative import lands relative to where each owner installs the file, so
   // a source installed at different depths is checked once per owner.
   const installations =
@@ -706,11 +744,17 @@ const isUnshippedRegistryImport = (filename, rawSpecifier) => {
   // Registry files may import assets such as registry.json, so the literal
   // lookup here accepts any file, unlike the server graph's source-only lookup.
   const literal = rawLiteralSpecifier(rawSpecifier)
-  return (
-    literal !== null &&
+  if (literal === null) return false
+  if (
     localFile(filename, literal, true, true) !== null &&
     isUnshippedRegistryReading(filename, literal, true)
-  )
+  ) {
+    return true
+  }
+  // A literal directory-shaped reading can reach the directory's index, so an
+  // unshipped index counts even when a shipped sibling file has the same name.
+  const index = literalIndexFile(filename, rawSpecifier, true)
+  return index !== null && isUnshippedRegistryReading(filename, literal, true, true)
 }
 
 const WRAPPERS = new Set([

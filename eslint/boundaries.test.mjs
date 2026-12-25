@@ -1520,9 +1520,15 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
   // extra files that exist only while the child runs.
   const freshResults = (sources, extraFiles = {}) => {
     const created = []
+    const createdDirs = []
     try {
       for (const [file, text] of Object.entries(extraFiles)) {
         assert.ok(!fs.existsSync(file), file + " already exists")
+        // Remember only the directories this test creates, so cleanup never
+        // removes a directory that already existed.
+        for (let dir = path.dirname(file); dir !== "." && !fs.existsSync(dir); dir = path.dirname(dir)) {
+          createdDirs.push(dir)
+        }
         fs.mkdirSync(path.dirname(file), { recursive: true })
         fs.writeFileSync(file, text, { flag: "wx" })
         created.push(file)
@@ -1551,12 +1557,15 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       return JSON.parse(run.stdout)
     } finally {
       for (const file of created.reverse()) fs.rmSync(file, { force: true })
-      for (const file of Object.keys(extraFiles)) {
-        const dir = path.dirname(file)
-        if (dir === "lib/demo" && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true })
+      for (const dir of createdDirs) {
+        if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir)
       }
     }
   }
+
+  // Hidden folders are left out of the eager scan, so a helper there is only
+  // loaded when a client file imports it, which is what the lazy cases test.
+  const makeLazyDir = () => fs.mkdtempSync(".boundary-lazy-")
 
   // Trailing "/" and "/./" do not make a literal reading a directory specifier.
   const trailingSlashReadings = [
@@ -1587,12 +1596,16 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
     const sources = []
     const specifiers = ["@/lib/utils#x/../tfl/client/./", "@/lib/utils#x/../tfl/client/"]
     const helpers = []
+    const lazyDir = makeLazyDir()
     try {
       specifiers.forEach((specifier, index) => {
         const direct = '"use client"\nimport ' + JSON.stringify(specifier)
         sources.push(["app/fixture.tsx", direct])
         for (const kind of ["eager", "lazy"]) {
-          const helper = "lib/.r14-" + kind + "-literal-" + index + ".ts"
+          const helper =
+            kind === "eager"
+              ? "lib/.r14-eager-literal-" + index + ".ts"
+              : path.join(lazyDir, "literal-" + index + ".ts")
           fs.writeFileSync(helper, "export * from " + JSON.stringify(specifier) + "\n", { flag: "wx" })
           helpers.push(helper)
           const alias = "@/" + helper.replace(/\.ts$/, "")
@@ -1608,6 +1621,7 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       results.forEach(([count], index) => assert.equal(count, 1, index + ": " + JSON.stringify(results)))
     } finally {
       for (const helper of helpers) fs.rmSync(helper, { force: true })
+      fs.rmSync(lazyDir, { recursive: true, force: true })
     }
   })
 
@@ -1616,12 +1630,16 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
     const sources = []
     const specifiers = ["@/lib/tfl/client/.", "@/lib/tfl/client/nested/..", "@/lib/tfl/client/"]
     const helpers = []
+    const lazyDir = makeLazyDir()
     try {
       specifiers.forEach((specifier, index) => {
         sources.push(["app/fixture.tsx", '"use client"\nexport { getTflClient } from ' + JSON.stringify(specifier)])
         sources.push(["lib/tfl/fixture.ts", '"use client"\nexport { getTflClient } from ' + JSON.stringify(specifier)])
         for (const kind of ["eager", "lazy"]) {
-          const helper = "lib/.r14-" + kind + "-plain-" + index + ".ts"
+          const helper =
+            kind === "eager"
+              ? "lib/.r14-eager-plain-" + index + ".ts"
+              : path.join(lazyDir, "plain-" + index + ".ts")
           fs.writeFileSync(helper, "export * from " + JSON.stringify(specifier) + "\n", { flag: "wx" })
           helpers.push(helper)
           const alias = "@/" + helper.replace(/\.ts$/, "")
@@ -1639,6 +1657,7 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       assert.equal(results.at(-1)[0], 0, JSON.stringify(results))
     } finally {
       for (const helper of helpers) fs.rmSync(helper, { force: true })
+      fs.rmSync(lazyDir, { recursive: true, force: true })
     }
   })
 
@@ -1666,8 +1685,9 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
 
   it("finds a virtual registry/probe.ts through the alias, in registry files and client code", () => {
     const specifier = "@/components/tfl/arrivals/chip-text#x/../../../probe"
+    const lazyDir = makeLazyDir()
     const eager = "lib/.r14-eager-probe.ts"
-    const lazy = "lib/.r14-lazy-probe.ts"
+    const lazy = path.join(lazyDir, "probe.ts")
     const sources = [
       ...files.map((file) => [file, "import " + JSON.stringify(specifier)]),
       [helperFile, "import " + JSON.stringify(specifier)],
@@ -1675,11 +1695,16 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       ["app/fixture.tsx", '"use client"\nimport "@/' + eager.replace(/\.ts$/, "") + '"'],
       ["app/fixture.tsx", '"use client"\nexport const load = () => import("@/' + lazy.replace(/\.ts$/, "") + '")'],
     ]
-    const results = freshResults(sources, {
-      "registry/probe.ts": 'import "node:fs"\n',
-      [eager]: "export * from " + JSON.stringify(specifier) + "\n",
-      [lazy]: "export * from " + JSON.stringify(specifier) + "\n",
-    })
+    let results
+    try {
+      results = freshResults(sources, {
+        "registry/probe.ts": 'import "node:fs"\n',
+        [eager]: "export * from " + JSON.stringify(specifier) + "\n",
+        [lazy]: "export * from " + JSON.stringify(specifier) + "\n",
+      })
+    } finally {
+      fs.rmSync(lazyDir, { recursive: true, force: true })
+    }
     assert.deepEqual(results, [[2, 3], [2, 3], [0, 3], [1, 0], [1, 0], [1, 0]], JSON.stringify(results))
   })
 
@@ -1722,9 +1747,11 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       "lib/onlyjsx.jsx": 'import "node:fs"\n',
     }
     const sources = []
+    const lazyDir = makeLazyDir()
     specifiers.forEach((specifier, index) => {
       for (const kind of ["eager", "lazy"]) {
-        const helper = "lib/.r14-" + kind + "-ext-" + index + ".ts"
+        const helper =
+          kind === "eager" ? "lib/.r14-eager-ext-" + index + ".ts" : path.join(lazyDir, "ext-" + index + ".ts")
         extra[helper] = "export * from " + JSON.stringify(specifier) + "\n"
         const alias = "@/" + helper.replace(/\.ts$/, "")
         sources.push([
@@ -1735,14 +1762,28 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
         ])
       }
     })
-    const results = freshResults(sources, extra)
+    let results
+    try {
+      results = freshResults(sources, extra)
+    } finally {
+      fs.rmSync(lazyDir, { recursive: true, force: true })
+    }
     assert.deepEqual(results, [[1, 0], [1, 0], [1, 0], [1, 0]], JSON.stringify(results))
   })
 
   it("finds a virtual index.json through an extensionless literal reading", () => {
     const sources = files.map((file) => [file, "import " + JSON.stringify("@/lib/utils#x/../demo")])
     sources.push([helperFile, "import " + JSON.stringify("@/lib/utils#x/../demo")])
-    const results = freshResults(sources, { "lib/demo/index.json": "{}\n" })
+    const demoDir = fs.mkdtempSync("lib/.boundary-demo-")
+    const specifier = "@/lib/utils#x/../" + path.basename(demoDir)
+    const demoSources = files.map((file) => [file, "import " + JSON.stringify(specifier)])
+    demoSources.push([helperFile, "import " + JSON.stringify(specifier)])
+    let results
+    try {
+      results = freshResults(demoSources, { [path.join(demoDir, "index.json")]: "{}\n" })
+    } finally {
+      fs.rmSync(demoDir, { recursive: true, force: true })
+    }
     assert.deepEqual(results, [[1, 3], [1, 3], [0, 3]], JSON.stringify(results))
   })
 
@@ -1789,5 +1830,113 @@ describe("literal and plain readings resolve trailing slashes, aliases and emitt
       EPERM: "threw EPERM",
       EMFILE: "threw EMFILE",
     })
+  })
+  it("temporary fixture cleanup keeps a directory that already existed", () => {
+    const dir = "lib/.boundary-existing-" + process.pid
+    assert.ok(!fs.existsSync(dir), dir + " already exists")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, "keep.ts"), "export const keep = 1\n")
+    try {
+      freshResults([[helperFile, "export const untouched = 1"]], { [path.join(dir, "index.json")]: "{}\n" })
+      assert.ok(fs.existsSync(path.join(dir, "keep.ts")), "cleanup removed a file it did not create")
+      assert.ok(!fs.existsSync(path.join(dir, "index.json")), "cleanup left its own fixture behind")
+      // A fixture whose file already exists fails before writing, and still keeps the directory.
+      fs.writeFileSync(path.join(dir, "index.json"), "{}\n")
+      assert.throws(() => freshResults([[helperFile, "export const untouched = 1"]], { [path.join(dir, "index.json")]: "{}\n" }))
+      assert.ok(fs.existsSync(path.join(dir, "keep.ts")), "cleanup removed a file it did not create")
+      assert.ok(fs.existsSync(path.join(dir, "index.json")), "cleanup removed a file it did not create")
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("literal directory-shaped readings also reach an unshipped server-only index beside a shipped sibling", () => {
+    const specifiers = [
+      "../../../lib/utils#x/../utils/",
+      "../../../lib/utils#x/../utils/./",
+      "../../../lib/utils#x/../utils/.",
+      "../../../lib/utils#x/../utils/nested/..",
+      "@/lib/utils#x/../utils/",
+    ]
+    const sources = specifiers.flatMap((specifier) => [
+      ...files.map((file) => [file, exportOf(specifier)]),
+      [helperFile, exportOf(specifier)],
+    ])
+    const results = freshResults(sources, { "lib/utils/index.ts": 'import "node:fs"\n' })
+    results.forEach(([count, gaps], index) => {
+      if (index % 3 !== 2) assert.equal(count, 2, index + ": " + JSON.stringify(results))
+      assert.equal(gaps, 3, index + ": " + JSON.stringify(results))
+    })
+    const client = freshResults(
+      [
+        ["app/fixture.tsx", '"use client"\nimport "../lib/utils#x/../utils/"'],
+        ["app/fixture.tsx", '"use client"\nimport "@/lib/utils#x/../utils/"'],
+      ],
+      { "lib/utils/index.ts": 'import "node:fs"\n' }
+    )
+    assert.deepEqual(client, [[1, 0], [1, 0]], JSON.stringify(client))
+  })
+
+  it("client boundary accepts relative directory imports whose index is harmless", () => {
+    const specifiers = ["../lib/shadow/", "../lib/shadow//", "../lib/shadow/./", "../lib/shadow/nested/../", "../lib/shadow/?raw"]
+    const results = freshResults(
+      specifiers.map((specifier) => ["app/fixture.tsx", '"use client"\nimport ' + JSON.stringify(specifier)]),
+      { "lib/shadow.ts": 'import "node:fs"\n', "lib/shadow/index.ts": "export const n = 1\n" }
+    )
+    assert.deepEqual(results, specifiers.map(() => [0, 0]), JSON.stringify(results))
+  })
+
+  it("client boundary follows directory-like imports that carry a query or fragment", () => {
+    const specifiers = [
+      "@/lib/tfl/client/.#frag",
+      "@/lib/tfl/client/.?raw",
+      "@/lib/tfl/client/?url",
+      "@/lib/tfl/client/nested/..#frag",
+      "../lib/tfl/client/.#frag",
+    ]
+    const results = freshResults(
+      specifiers.map((specifier) => ["app/fixture.tsx", '"use client"\nimport ' + JSON.stringify(specifier)])
+    )
+    assert.deepEqual(results, specifiers.map(() => [1, 0]), JSON.stringify(results))
+  })
+
+  it("resolves written .ts, .tsx, .mts and .cts extensions to their source family", () => {
+    const specifiers = [
+      "@/lib/utils#x/../version.tsx",
+      "@/lib/utils#x/../../eslint.config.mts",
+      "@/lib/utils#x/../onlyts.js",
+      "@/lib/utils#x/../../eslint.config.js",
+    ]
+    const sources = specifiers.flatMap((specifier) => [
+      ...files.map((file) => [file, exportOf(specifier)]),
+      [helperFile, exportOf(specifier)],
+    ])
+    sources.push(["app/fixture.tsx", '"use client"\nimport "@/lib/utils#x/../tfl/client.tsx"'])
+    const results = freshResults(sources, { "lib/onlyts.ts": 'import "node:fs"\n' })
+    assert.deepEqual(
+      results,
+      [
+        [1, 3], [1, 3], [0, 3],
+        [2, 3], [2, 3], [0, 3],
+        [2, 3], [2, 3], [0, 3],
+        [0, 0], [0, 0], [0, 0],
+        [1, 0],
+      ],
+      JSON.stringify(results)
+    )
+  })
+
+  it("registry import check finds .mts, .cts and .cjs directory indexes like ESLint", () => {
+    const specifiers = ["@/lib/utils#x/../idxmts", "@/lib/utils#x/../idxcts", "@/lib/utils#x/../idxcjs"]
+    const sources = specifiers.flatMap((specifier) => [
+      ...files.map((file) => [file, exportOf(specifier)]),
+      [helperFile, exportOf(specifier)],
+    ])
+    const results = freshResults(sources, {
+      "lib/idxmts/index.mts": 'import "node:fs"\n',
+      "lib/idxcts/index.cts": 'import "node:fs"\n',
+      "lib/idxcjs/index.cjs": 'import "node:fs"\n',
+    })
+    assert.deepEqual(results, specifiers.flatMap(() => [[2, 3], [2, 3], [0, 3]]), JSON.stringify(results))
   })
 })

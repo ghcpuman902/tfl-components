@@ -121,7 +121,7 @@ const isFile = (candidate: string): boolean => {
   }
 }
 
-const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
+const EXTENSIONS = ["", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css"]
 
 /** Drop a bundler query or hash, as in "./styles.css?raw". */
 const stripSuffix = (specifier: string): string => specifier.replace(/[?#][\s\S]*$/, "")
@@ -162,19 +162,28 @@ const stripTrailingSlashes = (value: string): string => {
 const DIRECTORY_PATH = /^(?:\.{1,2}(?:\/\.\.)*(?:\/\.)?|\/|\.)$/
 
 /** An emitted .js specifier can name the .ts source it was compiled from. */
-const EMITTED_TO_SOURCE: Record<string, string[]> = {
-  ".js": [".ts", ".tsx", ".jsx"],
-  ".jsx": [".tsx", ".ts", ".js"],
-  ".mjs": [".mts"],
-  ".cjs": [".cts"],
+const WRITTEN_TO_SOURCE: Record<string, string[]> = {
+  ".js": [".ts", ".tsx", ".js", ".jsx"],
+  ".jsx": [".tsx", ".ts", ".jsx", ".js"],
+  ".ts": [".ts", ".tsx", ".js", ".jsx"],
+  ".tsx": [".tsx", ".ts", ".jsx", ".js"],
+  ".mjs": [".mjs", ".mts"],
+  ".mts": [".mts", ".mjs"],
+  ".cjs": [".cjs", ".cts"],
+  ".cts": [".cts", ".cjs"],
 }
 
-/** Files a local specifier can name: the path as written, then its TypeScript source. */
+/**
+ * Files a local specifier can name. TypeScript reads a written module
+ * extension as its source family, so "version.tsx" can name lib/version.ts,
+ * "client.ts" can name client.jsx and "eslint.config.mts" can name
+ * eslint.config.mjs, while ".js" never names a ".mjs" file.
+ */
 const localCandidates = (base: string): string[] => {
-  const emitted = base.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
-  if (!emitted) return EXTENSIONS.map((ext) => base + ext)
-  const stem = base.slice(0, -emitted.length)
-  return [base, ...(EMITTED_TO_SOURCE[emitted] ?? []).map((ext) => stem + ext)]
+  const written = base.match(/\.(?:[cm]?[jt]sx?)$/)?.[0]
+  if (!written) return EXTENSIONS.map((ext) => base + ext)
+  const stem = base.slice(0, -written.length)
+  return (WRITTEN_TO_SOURCE[written] ?? []).map((ext) => stem + ext)
 }
 
 /**
@@ -207,7 +216,8 @@ const isRelativeSpecifier = (specifier: string, literal = false): boolean => {
 const resolveLocal = (
   fromFile: string,
   rawSpecifier: string,
-  literal = false
+  literal = false,
+  indexOnly = false
 ): string | undefined => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
   const bases: string[] = []
@@ -225,7 +235,7 @@ const resolveLocal = (
   // path.join keeps a trailing "/", which would turn base + ".ts" into "version/.ts".
   for (const joined of bases) {
     const base = joined.length > 1 && joined.endsWith("/") ? joined.replace(/\/+$/, "") || "/" : joined
-    if (!directoryOnly) {
+    if (!directoryOnly && !indexOnly) {
       for (const candidate of localCandidates(base)) {
         if (isFile(candidate)) return relative(ROOT, candidate)
       }
@@ -235,6 +245,25 @@ const resolveLocal = (
     }
   }
   return undefined
+}
+
+/**
+ * Whether a literal reading, where "?" and "#" are path characters, is
+ * directory-shaped: it ends in "/", "/.", "/.." or "/./". TypeScript resolves
+ * such a relative reading to the directory's index, as in
+ * "../../../lib/utils#x/../inverse/", and an alias reading can reach it too.
+ */
+const literalNamesDirectory = (literal: string): boolean => {
+  const clean = normalizeSpecifier(literal, true)
+  if (!(clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean))) return false
+  return !DIRECTORY_PATH.test(stripTrailingSlashes(posix.normalize(clean)))
+}
+
+/** The directory index a literal directory-shaped reading can reach, if any. */
+const literalIndexFile = (fromFile: string, rawSpecifier: string): string | undefined => {
+  const literal = rawLiteralSpecifier(rawSpecifier)
+  if (literal === null || !literalNamesDirectory(literal)) return undefined
+  return resolveLocal(fromFile, literal, true, true)
 }
 
 const isLocalSpecifier = (specifier: string, literal = false): boolean => {
@@ -419,6 +448,21 @@ export const findRegistryImportGaps = (
           ? `${item.name}: ${file.path} needs ${diskPath}`
           : `${item.name}: ${file.path} imports missing ${rawSpec}`
         if (!IGNORED_GAPS.has(message)) missing.push(message)
+        }
+        // A literal directory-shaped reading can reach the directory's index, so
+        // an unshipped index counts even when a shipped sibling has the same name.
+        const index = literalIndexFile(file.path, rawSpec)
+        const literalSpec = rawLiteralSpecifier(rawSpec)
+        if (index !== undefined && literalSpec !== null) {
+          const indexLanded = installedImport(file, literalSpec, true)
+          if (
+            indexLanded !== ".." &&
+            !indexLanded.startsWith("../") &&
+            !isProvided(provided, indexLanded, true)
+          ) {
+            const message = `${item.name}: ${file.path} needs ${index}`
+            if (!IGNORED_GAPS.has(message)) missing.push(message)
+          }
         }
       }
     }
