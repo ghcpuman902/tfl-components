@@ -222,3 +222,29 @@ describe("registry imports checked against installed paths", () => {
   })
 })
 
+
+describe("registry alias imports of repo-only registry/ paths", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const repoAlias = 'import { TfLRoundel } from "@/registry/tfl/brand/tfl-roundel"'
+
+  it("rejects @/registry/tfl/brand/tfl-roundel in a registry file", async () => {
+    const messages = await boundaryMessages(file, repoAlias)
+    assert.ok(messages.some(({ message }) => message.includes("registry/")))
+  })
+
+  it("registry import check rejects @/registry/tfl/brand/tfl-roundel", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    const gaps = findRegistryImportGaps({ [file]: `\n${repoAlias}\n` })
+    assert.ok(gaps.some((gap) => gap.includes(file) && gap.includes("registry/tfl/brand/tfl-roundel")))
+  })
+
+  it("registry import check still passes @/components/tfl/brand/tfl-roundel", async () => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    assert.deepEqual(
+      findRegistryImportGaps({
+        [file]: '\nimport { TfLRoundel } from "@/components/tfl/brand/tfl-roundel"\n',
+      }),
+      []
+    )
+  })
+})

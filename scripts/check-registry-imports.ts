@@ -138,9 +138,9 @@ const isProvided = (provided: Set<string>, candidate: string): boolean =>
  */
 const installedImport = (file: RegistryFile, spec: string): string | undefined => {
   if (spec.startsWith("@/")) {
-    const alias = stripExt(spec.slice(2))
-    const diskPath = resolveLocal(file.path, spec)
-    return (diskPath && installedBySource.get(stripExt(diskPath))) ?? alias
+    // The alias is resolved in the consumer's project, so it names the
+    // installed path; @/registry/... only exists in this repo.
+    return stripExt(spec.slice(2))
   }
   const importer = installedPath(file)
   const landed = stripExt(

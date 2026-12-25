@@ -312,7 +312,8 @@ const isUnshippedRegistryImport = (filename, specifier) => {
     if (target === null || isRegistryAllowed(target)) return false
     // Alias imports keep the original rule: app/ and lib/dev are never shipped.
     if (/^(?:app|lib\/dev)(?:\/|$)/.test(target)) return true
-    return false
+    // Consumers have no registry/ folder: @/registry/... only resolves here.
+    return /^registry(?:\/|$)/.test(stripExtension(specifier.slice(2)))
   }
   const installedImporter = installedBySource.get(source) ?? source
   const landed = stripExtension(
