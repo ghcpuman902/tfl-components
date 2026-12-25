@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { after, before, describe, it } from "node:test"
+import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { ESLint } from "eslint"
 
@@ -709,122 +709,43 @@ describe("registry checks keep asset extensions", () => {
   })
 })
 
-// Temp fixtures shared by concurrent runs of this file. A run records itself
-// in <dir>/users before the fixtures exist and removes its record when done.
-// Every change holds <dir>/lock, and a record whose process has exited is
-// ignored, so a crashed run cannot block or strand the others.
-const fixtureDir = (name) => "lib/tfl/.boundary-" + name
-const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
-
-const isAlive = (pid) => {
-  try {
-    process.kill(Number(pid), 0)
-    return true
-  } catch (error) {
-    return error.code === "EPERM"
-  }
-}
-
-const withFixtureLock = (dir, change) => {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      fs.mkdirSync(dir + "/lock")
-      break
-    } catch (error) {
-      // The last run to leave removes the fixture folder, lock folder included.
-      if (error.code === "ENOENT") {
-        fs.mkdirSync(dir, { recursive: true })
-        continue
-      }
-      if (error.code !== "EEXIST") throw error
-      if (attempt > 3000) throw new Error("timed out waiting for " + dir + "/lock")
-      pause()
-    }
-  }
-  try {
-    return change()
-  } finally {
-    fs.rmSync(dir + "/lock", { recursive: true, force: true })
-  }
-}
-
-const useSharedFixtures = (name, fixtures) => {
-  const dir = fixtureDir(name)
-  fs.mkdirSync(dir, { recursive: true })
-  withFixtureLock(dir, () => {
-    fs.mkdirSync(dir + "/users", { recursive: true })
-    fs.writeFileSync(dir + "/users/" + process.pid, "")
-    for (const [file, text] of fixtures) {
-      try {
-        fs.writeFileSync(file, text, { flag: "wx" })
-        fs.appendFileSync(dir + "/created", file + "\n")
-      } catch (error) {
-        if (error.code !== "EEXIST") throw error
-      }
-    }
-  })
-}
-
-const releaseSharedFixtures = (name) => {
-  const dir = fixtureDir(name)
-  fs.rmSync(dir + "/users/" + process.pid, { force: true })
-  withFixtureLock(dir, () => {
-    for (const pid of fs.readdirSync(dir + "/users")) {
-      if (!isAlive(pid)) fs.rmSync(dir + "/users/" + pid, { force: true })
-    }
-    if (fs.readdirSync(dir + "/users").length > 0) return
-    let created = []
-    try {
-      created = fs.readFileSync(dir + "/created", "utf8").split("\n").filter(Boolean)
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error
-    }
-    for (const file of created) fs.rmSync(file, { force: true })
-    fs.rmSync(dir, { recursive: true, force: true })
-  })
-}
-
 describe("client boundary resolves directory-only specifiers past a same-named sibling", () => {
-  // lib/tfl/observatory.ts sits beside the server-only directory index
-  // lib/tfl/observatory/index.ts.
-  const name = "observatory-sibling"
-  const fixtures = [["lib/tfl/observatory.ts", "export const harmless = 42\n"]]
-
+  // A copy of the server-only lib/tfl/observatory/index.ts sits beside a
+  // harmless sibling observatory.ts, both in a folder only this run uses, so
+  // concurrent runs never share, lock or remove each other's fixtures.
   const cases = [
-    ["lib/tfl/observatory/direct.ts", "."],
-    ["lib/tfl/observatory/direct.ts", "./"],
-    ["lib/tfl/observatory/direct.ts", "./."],
-    ["lib/tfl/observatory/nested/direct.ts", ".."],
-    ["lib/tfl/observatory/nested/direct.ts", "../"],
-    ["lib/tfl/observatory/nested/direct.ts", "../."],
+    ["observatory/direct.ts", "."],
+    ["observatory/direct.ts", "./"],
+    ["observatory/direct.ts", "./."],
+    ["observatory/nested/direct.ts", ".."],
+    ["observatory/nested/direct.ts", "../"],
+    ["observatory/nested/direct.ts", "../."],
   ]
 
   it("rejects directory imports beside a harmless sibling, directly and through a helper", () => {
-    useSharedFixtures(name, fixtures)
-    const helpers = cases.map(
-      ([file], index) =>
-        path.posix.dirname(file) + "/.boundary-sibling-" + process.pid + "-" + index + ".ts"
-    )
+    const dir = fs.mkdtempSync("lib/tfl/.boundary-sibling-")
     try {
+      fs.mkdirSync(dir + "/observatory/nested", { recursive: true })
+      fs.copyFileSync("lib/tfl/observatory/index.ts", dir + "/observatory/index.ts")
+      fs.writeFileSync(dir + "/observatory.ts", "export const harmless = 42\n")
       const sources = cases.map(([file, specifier]) => [
-        file,
+        dir + "/" + file,
         CLIENT + "export { loadObservatoryPageData } from " + JSON.stringify(specifier),
       ])
       cases.forEach(([, specifier], index) => {
-        fs.mkdirSync(path.posix.dirname(helpers[index]), { recursive: true })
+        const helper = dir + "/" + path.posix.dirname(cases[index][0]) + "/helper-" + index + ".ts"
         fs.writeFileSync(
-          helpers[index],
-          "export { loadObservatoryPageData } from " + JSON.stringify(specifier) + "\n",
-          { flag: "wx" }
+          helper,
+          "export { loadObservatoryPageData } from " + JSON.stringify(specifier) + "\n"
         )
         sources.push([
           "app/fixture.tsx",
-          CLIENT + 'import "@/' + helpers[index].replace(/\.ts$/, "") + '"',
+          CLIENT + 'import "@/' + helper.replace(/\.ts$/, "") + '"',
         ])
       })
       // The harmless sibling itself stays importable.
       sources.push([
-        "lib/tfl/observatory/direct.ts",
+        dir + "/observatory/direct.ts",
         CLIENT + 'import { harmless } from "../observatory"',
       ])
       // The graph is built when the config loads, so lint runs in a fresh process.
@@ -850,28 +771,13 @@ describe("client boundary resolves directory-only specifiers past a same-named s
       })
       assert.equal(counts.at(-1), 0, JSON.stringify(counts))
     } finally {
-      for (const helper of helpers) fs.rmSync(helper, { force: true })
-      // The nested folder exists only for the ".." helpers.
-      try {
-        fs.rmdirSync("lib/tfl/observatory/nested")
-      } catch {}
-      releaseSharedFixtures(name)
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })
 
 describe("registry checks keep module extension families", () => {
   const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
-  const name = "module-families"
-  const fixtures = [
-    ["lib/tfl/arrivals-empty.mjs", "export const demo = 1\n"],
-    ["lib/tfl/arrivals-empty.cjs", "exports.demo = 2\n"],
-    ["lib/tfl/arrivals-empty.mts", "export const demo = 1\n"],
-    ["lib/tfl/arrivals-empty.cts", "export const demo = 1\n"],
-  ]
-
-  before(() => useSharedFixtures(name, fixtures))
-  after(() => releaseSharedFixtures(name))
 
   for (const specifier of [
     "@/lib/tfl/arrivals-empty.mjs",
@@ -905,5 +811,47 @@ describe("registry checks keep module extension families", () => {
         []
       )
     })
+  }
+})
+
+describe("registry checks keep directory-only specifiers when comparing installed paths", () => {
+  // lib/tfl/arrivals-empty.ts is shipped, but an index in a folder of the same
+  // name, lib/tfl/arrivals-empty/index.ts, is not. A directory specifier names
+  // only that index, so it must be rejected even though the sibling is shipped.
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const directorySpecifiers = [
+    "../../../lib/tfl/arrivals-empty/.",
+    "../../../lib/tfl/arrivals-empty/./",
+    "../../../lib/tfl/arrivals-empty/",
+    "../../../lib/tfl/arrivals-empty/..",
+    "../../../lib/tfl/arrivals-empty/nested/..",
+    "@/lib/tfl/arrivals-empty/.",
+    "@/lib/tfl/arrivals-empty/",
+    // The registry folder itself and its parent, as "." and "..".
+    ".",
+    "..",
+    "./",
+    "../",
+    "./.",
+    "../.",
+  ]
+
+  for (const file of files) {
+    for (const specifier of directorySpecifiers) {
+      const source = 'export { demo } from "' + specifier + '"'
+      it("rejects " + JSON.stringify(source) + " in " + file, async () => {
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")))
+      })
+
+      it("registry import check rejects " + JSON.stringify(source) + " in " + file, async () => {
+        const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+        const gaps = findRegistryImportGaps({ [file]: "\n" + source + "\n" })
+        assert.ok(gaps.some((gap) => gap.includes(file)), JSON.stringify(gaps))
+      })
+    }
   }
 })

@@ -472,9 +472,14 @@ const isRegistryAllowed = (target, owners) => {
   return owners.every((owner) => uiDependenciesOf(owner.name).includes(target))
 }
 
-const resolvesToProvided = (provided, installedTarget) =>
-  provided.has(installedTarget) ||
-  provided.has(installedTarget + "/index")
+/**
+ * A directory specifier such as ".", "..", "./" or "./folder/." names only
+ * the directory's index, so it is shipped only when that index is.
+ */
+const resolvesToProvided = (provided, installedTarget, directoryOnly) =>
+  directoryOnly
+    ? provided.has(installedTarget.replace(/\/+$/, "") + "/index")
+    : provided.has(installedTarget) || provided.has(installedTarget + "/index")
 
 /**
  * A local import from registry/ must land, after installation, on a file its
@@ -506,8 +511,11 @@ const isUnshippedRegistryImport = (filename, specifier) => {
       : path.posix.normalize(specifier.slice(2))
   )
   if (isRegistryAllowed(landed, owners)) return false
-  if (owners.length === 0) return !resolvesToProvided(allShipped, landed)
-  return owners.some((owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed))
+  const directoryOnly = isDirectorySpecifier(specifier)
+  if (owners.length === 0) return !resolvesToProvided(allShipped, landed, directoryOnly)
+  return owners.some(
+    (owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed, directoryOnly)
+  )
 }
 
 const WRAPPERS = new Set([

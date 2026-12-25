@@ -204,8 +204,14 @@ const uiDependencies = (name: string, seen = new Set<string>()): Set<string> => 
   return out
 }
 
-const isProvided = (provided: Set<string>, candidate: string): boolean =>
-  provided.has(candidate) || provided.has(candidate + "/index")
+/**
+ * A directory specifier such as ".", "..", "./" or "./folder/." names only
+ * the directory's index, so it is shipped only when that index is.
+ */
+const isProvided = (provided: Set<string>, candidate: string, directoryOnly: boolean): boolean =>
+  directoryOnly
+    ? provided.has(candidate.replace(/\/+$/, "") + "/index")
+    : provided.has(candidate) || provided.has(candidate + "/index")
 
 /**
  * Where a local import lands in a consumer's project, or undefined when it
@@ -277,7 +283,7 @@ export const findRegistryImportGaps = (
           missing.push(message)
           continue
         }
-        if (landed && isProvided(provided, landed)) continue
+        if (landed && isProvided(provided, landed, isDirectorySpecifier(spec))) continue
         const message = diskPath
           ? `${item.name}: ${file.path} needs ${diskPath}`
           : `${item.name}: ${file.path} imports missing ${spec}`
