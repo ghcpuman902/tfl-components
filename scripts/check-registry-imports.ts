@@ -106,25 +106,39 @@ const isFile = (candidate: string): boolean => {
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
 
 /** Drop a bundler query or hash, as in "./styles.css?raw". */
-const stripSuffix = (specifier: string): string => specifier.replace(/[?#].*$/, "")
+const stripSuffix = (specifier: string): string => specifier.replace(/[?#][\s\S]*$/, "")
 
-/** Drop query/hash and normalise Windows separators before path classification. */
-const normalizeSpecifier = (specifier: string): string =>
-  stripSuffix(specifier).replace(/\\/g, "/")
+/**
+ * Drop query/hash and normalise Windows separators before path classification.
+ * With literal, "?" and "#" stay in the path, as TypeScript reads them when it
+ * resolves the request as written ("@/lib/utils#x/../version" names lib/version).
+ */
+const normalizeSpecifier = (specifier: string, literal = false): string =>
+  (literal ? specifier : stripSuffix(specifier)).replace(/\\/g, "/")
+
+/**
+ * The literal reading of a specifier that carries "?" or "#", or null when it
+ * has neither or reads the same as the stripped one.
+ */
+const literalSpecifier = (rawSpecifier: string): string | null => {
+  if (!/[?#]/.test(rawSpecifier)) return null
+  const literal = normalizeSpecifier(rawSpecifier, true)
+  return literal === normalizeSpecifier(rawSpecifier) ? null : literal
+}
 
 /**
  * Specifiers that name a directory: ".", "..", a trailing "/", or a last
  * segment of "." or "..", as in "./folder/.". They resolve only to the
  * directory's index, never to a sibling file with the directory's name.
  */
-const isDirectorySpecifier = (specifier: string): boolean => {
-  const clean = normalizeSpecifier(specifier)
+const isDirectorySpecifier = (specifier: string, literal = false): boolean => {
+  const clean = normalizeSpecifier(specifier, literal)
   return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
 }
 
 /** Relative specifiers, including the bare directory forms "." and "..". */
-const isRelativeSpecifier = (specifier: string): boolean => {
-  const clean = normalizeSpecifier(specifier)
+const isRelativeSpecifier = (specifier: string, literal = false): boolean => {
+  const clean = normalizeSpecifier(specifier, literal)
   return (
     clean === "." ||
     clean === ".." ||
@@ -134,14 +148,18 @@ const isRelativeSpecifier = (specifier: string): boolean => {
 }
 
 /** Repo-relative path of the local file a specifier names, if it is local. */
-const resolveLocal = (fromFile: string, rawSpecifier: string): string | undefined => {
-  const specifier = normalizeSpecifier(rawSpecifier)
+const resolveLocal = (
+  fromFile: string,
+  rawSpecifier: string,
+  literal = false
+): string | undefined => {
+  const specifier = normalizeSpecifier(rawSpecifier, literal)
   let base: string
   if (specifier.startsWith("@/")) base = join(ROOT, specifier.slice(2))
-  else if (isRelativeSpecifier(specifier)) {
+  else if (isRelativeSpecifier(specifier, literal)) {
     base = resolve(ROOT, dirname(fromFile), specifier)
   } else return undefined
-  if (!isDirectorySpecifier(specifier)) {
+  if (!isDirectorySpecifier(specifier, literal)) {
     for (const ext of EXTENSIONS) {
       if (isFile(base + ext)) return relative(ROOT, base + ext)
     }
@@ -152,9 +170,21 @@ const resolveLocal = (fromFile: string, rawSpecifier: string): string | undefine
   return undefined
 }
 
-const isLocalSpecifier = (specifier: string): boolean => {
-  const clean = normalizeSpecifier(specifier)
-  return clean.startsWith("@/") || isRelativeSpecifier(clean)
+const isLocalSpecifier = (specifier: string, literal = false): boolean => {
+  const clean = normalizeSpecifier(specifier, literal)
+  return clean.startsWith("@/") || isRelativeSpecifier(clean, literal)
+}
+
+/**
+ * The literal reading of a specifier, when "?" and "#" read as path characters
+ * name a file on disk that the stripped reading does not. Resolvers try the
+ * request as written before its query or fragment reading.
+ */
+const literalReading = (fromFile: string, rawSpecifier: string): string | null => {
+  const literal = literalSpecifier(rawSpecifier)
+  if (literal === null) return null
+  const file = resolveLocal(fromFile, literal, true)
+  return file !== undefined && file !== resolveLocal(fromFile, rawSpecifier) ? literal : null
 }
 
 /**
@@ -243,8 +273,8 @@ const isProvided = (provided: Set<string>, landedPath: string, directoryOnly: bo
  * Relative imports resolve from the importing file's installed target, since
  * registry/ files move to components/ on install.
  */
-const installedImport = (file: RegistryFile, rawSpec: string): string => {
-  const spec = normalizeSpecifier(rawSpec)
+const installedImport = (file: RegistryFile, rawSpec: string, literal = false): string => {
+  const spec = normalizeSpecifier(rawSpec, literal)
   let rawPath: string
   if (spec.startsWith("@/")) {
     // The alias is resolved in the consumer's project, so it names the
@@ -288,10 +318,16 @@ export const findRegistryImportGaps = (
       if (!/\.(tsx?|jsx?)$/.test(file.path)) continue
       const source = readFileSync(abs, "utf8") + (extraSources[file.path] ?? "")
       for (const rawSpec of importSpecifiers(file.path, source)) {
-        const spec = normalizeSpecifier(rawSpec)
-        if (!isLocalSpecifier(spec)) continue
-        const directoryOnly = isDirectorySpecifier(spec)
-        const landedPath = installedImport(file, spec)
+        // Check the bundler reading (query/hash stripped) and, when "?" or "#"
+        // read as path characters name an existing file, the literal reading.
+        const readings: Array<[string, boolean]> = [[rawSpec, false]]
+        const literal = literalReading(file.path, rawSpec)
+        if (literal !== null) readings.push([literal, true])
+        for (const [readingSpec, asLiteral] of readings) {
+        const spec = normalizeSpecifier(readingSpec, asLiteral)
+        if (!isLocalSpecifier(spec, asLiteral)) continue
+        const directoryOnly = isDirectorySpecifier(spec, asLiteral)
+        const landedPath = installedImport(file, spec, asLiteral)
         // A local import that climbs above the consumer's project root cannot
         // reach a shipped file, whatever the repo path resolves to.
         if (landedPath === ".." || landedPath.startsWith("../")) {
@@ -311,11 +347,12 @@ export const findRegistryImportGaps = (
           missing.push(message)
           continue
         }
-        const diskPath = resolveLocal(file.path, spec)
+        const diskPath = resolveLocal(file.path, spec, asLiteral)
         const message = diskPath
           ? `${item.name}: ${file.path} needs ${diskPath}`
           : `${item.name}: ${file.path} imports missing ${rawSpec}`
         if (!IGNORED_GAPS.has(message)) missing.push(message)
+        }
       }
     }
   }

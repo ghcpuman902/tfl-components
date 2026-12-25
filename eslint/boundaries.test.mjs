@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { ESLint } from "eslint"
@@ -10,6 +9,31 @@ import { ESLint } from "eslint"
 import { boundaries } from "./boundaries.mjs"
 
 const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: boundaries })
+
+const FIXTURE_PACKAGES = ["eslint", "tsx", "typescript"]
+
+// A linked worktree may have no node_modules of its own, and pnpm keeps each
+// package's private node_modules inside .pnpm, so pick the nearest directory
+// that holds every package the fixture subprocess loads.
+const findFixtureNodeModules = (startDir) => {
+  const roots = [startDir]
+  const common = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+    cwd: startDir,
+    encoding: "utf8",
+  })
+  if (common.status === 0) roots.push(path.dirname(path.resolve(startDir, common.stdout.trim())))
+  for (const root of roots) {
+    for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+      const candidate = path.join(dir, "node_modules")
+      if (FIXTURE_PACKAGES.every((name) => fs.existsSync(path.join(candidate, name, "package.json")))) {
+        return candidate
+      }
+      if (path.dirname(dir) === dir) break
+    }
+  }
+  throw new Error("No node_modules with " + FIXTURE_PACKAGES.join(", ") + " found for the fixture")
+}
+
 
 const messagesFor = async (filePath, specifier, directive = "") => {
   const [result] = await eslint.lintText(`${directive}import "${specifier}"`, { filePath })
@@ -950,14 +974,7 @@ describe("registry checks resolve directory specifiers to a shipped index", () =
         "scripts/check-registry-imports.ts",
         path.join(dir, "scripts/check-registry-imports.ts")
       )
-      const nodeModules = (() => {
-        const local = path.resolve("node_modules")
-        if (fs.existsSync(local)) return local
-        const resolved = fileURLToPath(import.meta.resolve("eslint"))
-        const marker = path.sep + "node_modules" + path.sep
-        const idx = resolved.lastIndexOf(marker)
-        return idx !== -1 ? resolved.slice(0, idx + marker.length - 1) : local
-      })()
+      const nodeModules = findFixtureNodeModules(process.cwd())
       fs.symlinkSync(nodeModules, path.join(dir, "node_modules"))
       const script = [
         'import { ESLint } from "eslint"',
@@ -1207,14 +1224,7 @@ describe("registry checks reject relocated utility and UI imports that escape th
         "scripts/check-registry-imports.ts",
         path.join(dir, "scripts/check-registry-imports.ts")
       )
-      const nodeModules = (() => {
-        const local = path.resolve("node_modules")
-        if (fs.existsSync(local)) return local
-        const resolved = fileURLToPath(import.meta.resolve("eslint"))
-        const marker = path.sep + "node_modules" + path.sep
-        const idx = resolved.lastIndexOf(marker)
-        return idx !== -1 ? resolved.slice(0, idx + marker.length - 1) : local
-      })()
+      const nodeModules = findFixtureNodeModules(process.cwd())
       fs.symlinkSync(nodeModules, path.join(dir, "node_modules"))
       const script = [
         'import { ESLint } from "eslint"',
@@ -1260,4 +1270,141 @@ describe("registry checks reject relocated utility and UI imports that escape th
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+describe("registry checks read query and hash suffixes across line terminators and literally", () => {
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const helperFile = "lib/tfl/arrivals-prepare.ts"
+  const gapsFor = async (file, source) => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    return findRegistryImportGaps({ [file]: "\n" + source + "\n" }).filter((gap) => gap.includes(file))
+  }
+  const importOf = (specifier) => "import " + JSON.stringify(specifier)
+  const exportOf = (specifier) => "export { APP_VERSION } from " + JSON.stringify(specifier)
+
+  // A line terminator inside the query must not stop the suffix from being dropped.
+  const lineTerminated = ["\n", "\r", "\r\n", "\u2028", "\u2029"].flatMap((terminator) => [
+    "@/lib/version?raw" + terminator + "/../tfl/arrivals-empty",
+    "../../../lib/version?raw" + terminator + "/../tfl/arrivals-empty",
+    "@/lib/version#x" + terminator + "/../tfl/arrivals-empty",
+  ])
+
+  // "?" and "#" can be path characters, so the request as written can name an unshipped file.
+  const literalTraversals = [
+    "@/lib/tfl/arrivals-empty#x/../../version",
+    "../../../lib/utils#x/../version",
+    "@/lib/tfl/arrivals-empty?x/../../version",
+    "../../../lib/tfl/arrivals-empty#x/../../version",
+    "@/lib/tfl/arrivals-empty#x\\..\\..\\version",
+    "@/lib/tfl/arrivals-empty?a#x/../../version",
+  ]
+
+  for (const file of files) {
+    for (const specifier of [...lineTerminated, ...literalTraversals]) {
+      it("rejects " + JSON.stringify(specifier) + " in " + file, async () => {
+        const source = specifier.includes("#x/") || specifier.includes("?x/") || specifier.includes("?a#")
+          ? exportOf(specifier)
+          : importOf(specifier)
+        const messages = await boundaryMessages(file, source)
+        assert.ok(messages.some(({ message }) => message.includes("registry/")), JSON.stringify(messages))
+        assert.ok((await gapsFor(file, source)).length > 0)
+      })
+    }
+  }
+
+  it("registry import check rejects " + JSON.stringify("@/lib/utils#x/../version") + " in " + helperFile, async () => {
+    assert.ok((await gapsFor(helperFile, exportOf("@/lib/utils#x/../version"))).length > 0)
+  })
+
+  for (const specifier of ["@/lib/utils#frag", "@/lib/utils?url", "@/lib/tfl/arrivals-empty#section", "@/lib/utils#x/../utils"]) {
+    it("allows shipped module with suffix " + specifier, async () => {
+      for (const file of [...files, helperFile]) {
+        const source = exportOf(specifier)
+        if (file !== helperFile) assert.deepEqual(await boundaryMessages(file, source), [])
+        assert.deepEqual(await gapsFor(file, source), [])
+      }
+    })
+  }
+
+  for (const file of ["lib/tfl/fixture.ts", "app/fixture.tsx"]) {
+    it("client boundary rejects " + JSON.stringify("@/lib/utils#x/../tfl/client") + " in " + file, async () => {
+      const messages = await boundaryMessages(file, '"use client"\n' + importOf("@/lib/utils#x/../tfl/client"))
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")), JSON.stringify(messages))
+    })
+
+    it("client boundary allows " + JSON.stringify("@/lib/utils#frag") + " in " + file, async () => {
+      assert.deepEqual(await boundaryMessages(file, '"use client"\n' + importOf("@/lib/utils#frag")), [])
+    })
+  }
+})
+
+describe("registry checks follow each owner's installed target", () => {
+  const probe = "registry/tfl/probe.ts"
+
+  // The same source is installed at lib/a.ts by one owner and under lib/tfl by
+  // the others, so "../../lib/utils" escapes the consumer root only for the first.
+  for (const shallowLast of [false, true]) {
+    it("rejects ../../lib/utils when one owner installs the file shallower" + (shallowLast ? " (listed last)" : ""), () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "registry-multi-owner-"))
+      try {
+        const registry = JSON.parse(fs.readFileSync("registry.json", "utf8"))
+        const targets = [
+          ["rail-arrivals-board", "lib/a.ts"],
+          ["bus-arrivals-board", "lib/tfl/b.ts"],
+          ["river-bus-arrivals-board", "lib/tfl/c.ts"],
+        ]
+        if (shallowLast) targets.push(targets.shift())
+        for (const item of registry.items) {
+          for (const file of item.files ?? []) {
+            fs.mkdirSync(path.dirname(path.join(dir, file.path)), { recursive: true })
+            fs.copyFileSync(file.path, path.join(dir, file.path))
+          }
+        }
+        for (const [name, target] of targets) {
+          registry.items.find((item) => item.name === name).files.push({ path: probe, type: "registry:lib", target })
+        }
+        fs.writeFileSync(path.join(dir, probe), "export const probe = 1\n")
+        for (const repoFile of ["lib/utils.ts", "components/ui/skeleton.tsx"]) {
+          fs.mkdirSync(path.dirname(path.join(dir, repoFile)), { recursive: true })
+          fs.copyFileSync(repoFile, path.join(dir, repoFile))
+        }
+        fs.writeFileSync(path.join(dir, "registry.json"), JSON.stringify(registry))
+        for (const folder of ["eslint", "scripts"]) fs.mkdirSync(path.join(dir, folder))
+        fs.copyFileSync("eslint/boundaries.mjs", path.join(dir, "eslint/boundaries.mjs"))
+        fs.copyFileSync("scripts/check-registry-imports.ts", path.join(dir, "scripts/check-registry-imports.ts"))
+        fs.symlinkSync(findFixtureNodeModules(process.cwd()), path.join(dir, "node_modules"))
+        const script = [
+          'import { ESLint } from "eslint"',
+          'import { boundaries } from "./eslint/boundaries.mjs"',
+          'import { findRegistryImportGaps } from "./scripts/check-registry-imports.ts"',
+          "const eslint = new ESLint({ overrideConfigFile: true, overrideConfig: boundaries })",
+          "const out = {}",
+          'for (const specifier of ["../../lib/utils", "../../components/ui/skeleton", "../../lib/tfl/arrivals-empty"]) {',
+          '  const source = "export { cn } from " + JSON.stringify(specifier)',
+          "  const [result] = await eslint.lintText(source, { filePath: " + JSON.stringify(probe) + " })",
+          "  const gaps = findRegistryImportGaps({ [" + JSON.stringify(probe) + "]: \"\\n\" + source + \"\\n\" })",
+          "  out[specifier] = [",
+          '    result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length,',
+          "    gaps.filter((gap) => gap.includes(" + JSON.stringify(probe) + ")).length,",
+          "  ]",
+          "}",
+          "console.log(JSON.stringify(out))",
+        ].join("\n")
+        const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+          cwd: dir,
+          encoding: "utf8",
+        })
+        assert.equal(run.status, 0, run.stderr)
+        const results = JSON.parse(run.stdout)
+        assert.deepEqual(results["../../lib/utils"], [1, 1], JSON.stringify(results))
+        assert.deepEqual(results["../../components/ui/skeleton"], [1, 1], JSON.stringify(results))
+        assert.deepEqual(results["../../lib/tfl/arrivals-empty"], [1, 1], JSON.stringify(results))
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  }
 })

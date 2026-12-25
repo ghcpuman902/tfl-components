@@ -34,24 +34,39 @@ const moduleKey = (value) => {
 const isMissing = (error) => error?.code === "ENOENT" || error?.code === "ENOTDIR"
 
 /** Drop a bundler query or hash, as in "./styles.css?raw". */
-const stripSuffix = (specifier) => specifier.replace(/[?#].*$/, "")
+const stripSuffix = (specifier) => specifier.replace(/[?#][\s\S]*$/, "")
 
-/** Drop query/hash and normalise Windows separators before path classification. */
-const normalizeSpecifier = (specifier) => stripSuffix(specifier).replace(/\\/g, "/")
+/**
+ * Drop query/hash and normalise Windows separators before path classification.
+ * With literal, "?" and "#" stay in the path, as TypeScript reads them when it
+ * resolves the request as written ("@/lib/utils#x/../version" names lib/version).
+ */
+const normalizeSpecifier = (specifier, literal = false) =>
+  (literal ? specifier : stripSuffix(specifier)).replace(/\\/g, "/")
+
+/**
+ * The literal reading of a specifier that carries "?" or "#", or null when it
+ * has neither or reads the same as the stripped one.
+ */
+const literalSpecifier = (rawSpecifier) => {
+  if (!/[?#]/.test(rawSpecifier)) return null
+  const literal = normalizeSpecifier(rawSpecifier, true)
+  return literal === normalizeSpecifier(rawSpecifier) ? null : literal
+}
 
 /**
  * Specifiers that name a directory: ".", "..", a trailing "/", or a last
  * segment of "." or "..", as in "./folder/.". They resolve only to the
  * directory's index, never to a sibling file with the directory's name.
  */
-const isDirectorySpecifier = (specifier) => {
-  const clean = normalizeSpecifier(specifier)
+const isDirectorySpecifier = (specifier, literal = false) => {
+  const clean = normalizeSpecifier(specifier, literal)
   return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
 }
 
 /** Relative specifiers, including the bare directory forms "." and "..". */
-const isRelativeSpecifier = (specifier) => {
-  const clean = normalizeSpecifier(specifier)
+const isRelativeSpecifier = (specifier, literal = false) => {
+  const clean = normalizeSpecifier(specifier, literal)
   return (
     clean === "." ||
     clean === ".." ||
@@ -80,11 +95,11 @@ const toRepoPath = (absolute) =>
   path.relative(ROOT, absolute).split(path.sep).join("/")
 
 /** Repo-relative path a local specifier points at, or null for a package. */
-const localTarget = (filename, rawSpecifier) => {
-  const specifier = normalizeSpecifier(rawSpecifier)
+const localTarget = (filename, rawSpecifier, literal = false) => {
+  const specifier = normalizeSpecifier(rawSpecifier, literal)
   let absolute
   if (specifier.startsWith("@/")) absolute = path.join(ROOT, specifier.slice(2))
-  else if (isRelativeSpecifier(specifier)) {
+  else if (isRelativeSpecifier(specifier, literal)) {
     absolute = path.resolve(path.dirname(filename), specifier)
   } else return null
   const rel = toRepoPath(absolute)
@@ -103,11 +118,11 @@ const isFile = (candidate) => {
 }
 
 /** Like localTarget, but follows the file on disk so ./x finds x/index.ts. */
-const resolvedTarget = (filename, specifier) => {
-  const target = localTarget(filename, specifier)
+const resolvedTarget = (filename, specifier, literal = false) => {
+  const target = localTarget(filename, specifier, literal)
   if (target === null) return null
-  const written = normalizeSpecifier(specifier)
-  if (isDirectorySpecifier(written)) {
+  const written = normalizeSpecifier(specifier, literal)
+  if (isDirectorySpecifier(written, literal)) {
     const base = path.join(ROOT, target)
     for (const ext of EXTENSIONS.slice(1)) {
       if (isFile(path.join(base, "index" + ext))) {
@@ -275,8 +290,8 @@ const runtimeSpecifiers = (sourceFile) => {
 }
 
 /** File on disk a local specifier names, as an absolute path, or null. */
-const localFile = (fromFile, rawSpecifier) => {
-  const specifier = normalizeSpecifier(rawSpecifier)
+const localFile = (fromFile, rawSpecifier, literal = false) => {
+  const specifier = normalizeSpecifier(rawSpecifier, literal)
   const bases = []
   if (specifier.startsWith("@/")) {
     const rest = specifier.slice(2)
@@ -285,10 +300,10 @@ const localFile = (fromFile, rawSpecifier) => {
       bases.push(path.join(ROOT, "registry/tfl", rest.slice("components/tfl/".length)))
     }
     bases.push(path.join(ROOT, rest))
-  } else if (isRelativeSpecifier(specifier)) {
+  } else if (isRelativeSpecifier(specifier, literal)) {
     bases.push(path.resolve(path.dirname(fromFile), specifier))
   } else return null
-  const directoryOnly = isDirectorySpecifier(specifier)
+  const directoryOnly = isDirectorySpecifier(specifier, literal)
   for (const base of bases) {
     if (!directoryOnly) {
       for (const candidate of localCandidates(base)) {
@@ -300,6 +315,28 @@ const localFile = (fromFile, rawSpecifier) => {
     }
   }
   return null
+}
+
+/**
+ * The file a specifier names when "?" and "#" are read as path characters, if
+ * that file exists and differs from the file the stripped specifier names.
+ * Resolvers try the request as written before its query or fragment reading.
+ */
+const literalFile = (fromFile, rawSpecifier) => {
+  const literal = literalSpecifier(rawSpecifier)
+  if (literal === null) return null
+  const file = localFile(fromFile, literal, true)
+  return file && file !== localFile(fromFile, rawSpecifier) ? file : null
+}
+
+/** Files on disk a local specifier can name: its stripped reading, then its literal one. */
+const localFiles = (fromFile, rawSpecifier) => {
+  const files = []
+  const file = localFile(fromFile, rawSpecifier)
+  if (file) files.push(file)
+  const literal = literalFile(fromFile, rawSpecifier)
+  if (literal) files.push(literal)
+  return files
 }
 
 const knownServerOnly = (target) =>
@@ -350,8 +387,7 @@ const serverGraph = (() => {
     seen.add(file)
     loadModule(file)
     for (const specifier of modules.get(file)?.specifiers ?? []) {
-      const target = localFile(file, specifier)
-      if (target) loadReachable(target, seen)
+      for (const target of localFiles(file, specifier)) loadReachable(target, seen)
     }
   }
 
@@ -371,13 +407,15 @@ const serverGraph = (() => {
         for (const [file, info] of modules) {
           if (serverOnly.has(file) || info.directive === "use server") continue
           for (const specifier of info.specifiers) {
-            const target = localFile(file, specifier)
-            if (target && !modules.has(target)) loadReachable(target)
-            if (target && serverOnly.has(target) && modules.get(target)?.directive !== "use server") {
-              serverOnly.add(file)
-              changed = true
-              break
+            for (const target of localFiles(file, specifier)) {
+              if (!modules.has(target)) loadReachable(target)
+              if (serverOnly.has(target) && modules.get(target)?.directive !== "use server") {
+                serverOnly.add(file)
+                changed = true
+                break
+              }
             }
+            if (changed) break
           }
         }
       }
@@ -393,20 +431,31 @@ const serverGraph = (() => {
   }
 })()
 
-const isServerOnly = (filename, rawSpecifier, client) => {
-  const specifier = normalizeSpecifier(rawSpecifier)
+const isServerOnlyReading = (filename, specifier, client, literal) => {
   const bare = stripExtension(specifier)
   if (isNodeBuiltin(bare) || bare === "server-only" || /^redis(?:\/|$)/.test(bare)) {
     return true
   }
   if (client && NEXT_SERVER_ONLY.test(bare)) return true
-  const target = resolvedTarget(filename, specifier)
+  const target = resolvedTarget(filename, specifier, literal)
   if (target === null) return false
   if (knownServerOnly(target)) return true
   if (!client) return false
-  const file = localFile(filename, specifier)
+  const file = localFile(filename, specifier, literal)
   if (!file) return false
   return serverGraph.isServerOnlyFile(file)
+}
+
+const isServerOnly = (filename, rawSpecifier, client) => {
+  if (isServerOnlyReading(filename, normalizeSpecifier(rawSpecifier), client, false)) return true
+  // TypeScript can resolve "?" and "#" as path characters, so a literal reading
+  // that names an existing file counts too.
+  const literal = literalSpecifier(rawSpecifier)
+  return (
+    literal !== null &&
+    localFile(filename, literal, true) !== null &&
+    isServerOnlyReading(filename, literal, client, true)
+  )
 }
 
 const registry = JSON.parse(fs.readFileSync(path.join(ROOT, "registry.json"), "utf8"))
@@ -521,36 +570,59 @@ const resolvesToProvided = (provided, landedPath, directoryOnly) =>
  * item ships. Relative imports resolve from the importing file's installed
  * target, because registry/ files move to components/ when installed.
  */
-const isUnshippedRegistryImport = (filename, rawSpecifier) => {
-  const specifier = normalizeSpecifier(rawSpecifier)
-  const relative = isRelativeSpecifier(specifier)
+const isUnshippedRegistryReading = (filename, rawSpecifier, literal) => {
+  const specifier = normalizeSpecifier(rawSpecifier, literal)
+  const relative = isRelativeSpecifier(specifier, literal)
   if (!relative && !specifier.startsWith("@/")) return false
   const source = moduleKey(toRepoPath(filename))
   const owners = ownersOf(source)
-  const directoryOnly = isDirectorySpecifier(specifier)
-  const installedImporter = installedBySource.get(source) ?? source
-  const rawLanded = relative
-    ? `${path.posix.dirname(installedImporter)}/${specifier}`
-    : specifier.slice(2)
-  const landedPath = normalizeConsumerPath(rawLanded)
-  // A local import that climbs above the consumer's project root cannot reach
-  // a shipped file, whatever the repo path resolves to.
-  if (landedPath === ".." || landedPath.startsWith("../")) return true
-  const landedKey = moduleKey(landedPath)
-  // Consumers have no registry/ folder: @/registry/... only resolves here.
-  if (!relative && /^registry(?:\/|$)/.test(landedKey)) return true
-  // A directory specifier names only the directory's index, so the lib/utils
-  // and declared UI exemptions, which provide ordinary files, never apply.
-  if (!directoryOnly && isRegistryAllowed(landedKey, owners)) return false
-  // Site-only registry/ files are never installed, so their alias imports
-  // keep the original rule: app/, lib/dev and undeclared components/ui are blocked.
-  if (!relative && owners.length === 0) {
-    if (!directoryOnly && landedKey.startsWith("components/ui/")) return true
-    return /^(?:app|lib\/dev)(?:\/|$)/.test(landedKey)
-  }
-  if (owners.length === 0) return !resolvesToProvided(allShipped, landedPath, directoryOnly)
-  return owners.some(
-    (owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landedPath, directoryOnly)
+  const directoryOnly = isDirectorySpecifier(specifier, literal)
+  // A relative import lands relative to where each owner installs the file, so
+  // a source installed at different depths is checked once per owner.
+  const installations =
+    relative && owners.length > 0
+      ? owners.map((owner) => ({
+          owner,
+          target: installedPath(
+            (owner.files ?? []).find((entry) => moduleKey(entry.path) === source) ?? { path: source }
+          ),
+        }))
+      : [{ owner: null, target: installedBySource.get(source) ?? source }]
+  return installations.some(({ owner, target }) => {
+    const rawLanded = relative ? `${path.posix.dirname(target)}/${specifier}` : specifier.slice(2)
+    const landedPath = normalizeConsumerPath(rawLanded)
+    // A local import that climbs above the consumer's project root cannot reach
+    // a shipped file, whatever the repo path resolves to.
+    if (landedPath === ".." || landedPath.startsWith("../")) return true
+    const landedKey = moduleKey(landedPath)
+    // Consumers have no registry/ folder: @/registry/... only resolves here.
+    if (!relative && /^registry(?:\/|$)/.test(landedKey)) return true
+    // A directory specifier names only the directory's index, so the lib/utils
+    // and declared UI exemptions, which provide ordinary files, never apply.
+    if (!directoryOnly && isRegistryAllowed(landedKey, owner ? [owner] : owners)) return false
+    // Site-only registry/ files are never installed, so their alias imports
+    // keep the original rule: app/, lib/dev and undeclared components/ui are blocked.
+    if (!relative && owners.length === 0) {
+      if (!directoryOnly && landedKey.startsWith("components/ui/")) return true
+      return /^(?:app|lib\/dev)(?:\/|$)/.test(landedKey)
+    }
+    if (owner) return !resolvesToProvided(new Set(providedBy(owner.name)), landedPath, directoryOnly)
+    if (owners.length === 0) return !resolvesToProvided(allShipped, landedPath, directoryOnly)
+    return owners.some(
+      (each) => !resolvesToProvided(new Set(providedBy(each.name)), landedPath, directoryOnly)
+    )
+  })
+}
+
+const isUnshippedRegistryImport = (filename, rawSpecifier) => {
+  if (isUnshippedRegistryReading(filename, rawSpecifier, false)) return true
+  // TypeScript can resolve "?" and "#" as path characters, so a literal reading
+  // that names an existing file must be shipped too.
+  const literal = literalSpecifier(rawSpecifier)
+  return (
+    literal !== null &&
+    localFile(filename, literal, true) !== null &&
+    isUnshippedRegistryReading(filename, literal, true)
   )
 }
 
