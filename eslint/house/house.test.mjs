@@ -1,7 +1,8 @@
 // Run with: node --test eslint/house/house.test.mjs
 // Test code is plain JS plus JSX, so the default parser is enough.
 import { describe, it } from "node:test"
-import { RuleTester } from "eslint"
+import assert from "node:assert/strict"
+import { Linter, RuleTester } from "eslint"
 
 import { plugin } from "./index.mjs"
 
@@ -188,4 +189,54 @@ describe("baseline", () => {
       },
     ],
   })
+})
+
+// Every house rule must tell the author how to fix what it reports. One
+// fixture per rule: a rule added without a fixture here fails this test.
+describe("messages state the fix", () => {
+  const fixtures = {
+    "no-eyebrow-caps": `const a = <p className="uppercase tracking-widest" />`,
+    "min-input-font-size": `const a = <input className="text-sm" />`,
+    "no-placeholder-text": `const a = <input placeholder="Search" />`,
+    "no-hardcoded-hex-class": `const a = <p className="bg-[#fff]" />`,
+    "no-dash-in-copy": `const a = <p>Late \u2014 again</p>`,
+    "no-stroke-opacity": `const a = <path className="stroke-black/50" />`,
+    "stroke-width-token": `const a = <path strokeWidth={2.5} />`,
+  }
+
+  const linter = new Linter()
+  const messagesFor = (name, code) =>
+    linter.verify(
+      code,
+      [
+        {
+          files: ["**/*.jsx"],
+          plugins: { house: plugin },
+          languageOptions: {
+            parserOptions: { ecmaFeatures: { jsx: true } },
+            sourceType: "module",
+          },
+          rules: { [`house/${name}`]: "error" },
+        },
+      ],
+      { filename: "fixture.jsx" }
+    )
+
+  it("has a fixture for every rule", () => {
+    assert.deepEqual(Object.keys(fixtures).sort(), Object.keys(plugin.rules).sort())
+  })
+
+  for (const [name, code] of Object.entries(fixtures)) {
+    it(name, () => {
+      const reported = messagesFor(name, code)
+      assert.ok(reported.length > 0, `Fix: make the ${name} fixture trigger the rule.`)
+      for (const { message } of reported) {
+        assert.match(
+          message,
+          /Fix: \S+( \S+){5,}/,
+          `Fix: add "Fix: <what to change>" to the ${name} message.`
+        )
+      }
+    })
+  }
 })
