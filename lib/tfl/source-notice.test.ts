@@ -2241,3 +2241,168 @@ describe("SourceNotice round-8 regressions", () => {
     assert.ok(times[20]! < 5, `median ${times[20]}`)
   })
 })
+
+describe("SourceNotice round-9 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const lines = (leak: string): string =>
+    JSON.stringify(
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+          { ...SAMPLES.stale, name: leak },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ] as never,
+        "developer",
+        NOW
+      )
+    )
+
+  const secret = /hunter2|demo123/
+
+  const expectDropped = (leak: string) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(scrubSecrets(leak), secret, leak)
+    assert.doesNotMatch(lines(leak), secret, leak)
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+    assert.ok(lines(prose).includes(prose), prose)
+  }
+
+  it("keeps property boundaries across spaced dots and nested indices", () => {
+    for (const leak of [
+      "config . auth=hunter2",
+      "config . pwd=hunter2",
+      "config . sessionId=demo123",
+      "config . password.value=hunter2",
+      "config.password . value=hunter2",
+      "config . password . value=hunter2",
+      "auth . sessionId=demo123",
+      "config[DB_PASS][a[0]]=hunter2",
+      'config["DB_PASS"][a[0]]=hunter2',
+      "config[DB_PASS][a[b[0]]]=hunter2",
+      "config[password][a[0]].value=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const prose of [
+      "items[a[0]].name=Oxford Circus",
+      "matrix[a[0]][1]=2",
+      "a . b . c=1",
+      "config . monkey=banana",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("recognizes qualified keys across bracket and dot boundaries", () => {
+    for (const leak of [
+      'config["stripe"]["key"]=demo123',
+      "config[0].key=hunter2",
+      "stripe . key=demo123",
+      'stripe["key"]=demo123',
+      "stripe[key]=demo123",
+      "config.OPENAI_KEY.value=demo123",
+      "config.stripeKey.value=demo123",
+      "stripeKey.value=demo123",
+      "config[stripe][key][0]=demo123",
+      "config . stripe . key . value=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const prose of [
+      "API_REFERENCE_KEY",
+      "apiReferenceKey",
+      "Sort by primary key: id",
+      "Key: press Enter",
+      "the key: x",
+      "monkey=banana",
+      "hotkey=F5",
+      "items[0].name=Oxford Circus",
+      "matrix[0][1]=2",
+      "user[email]=a",
+      "a.b.c=1",
+      "list[2]=x",
+      "bypass=true",
+      "author=alice",
+      "compass=1",
+      "trespass=1",
+      "authority: local",
+      "passport=1",
+      "underpass=1",
+      "bypassCache=1",
+      "db.compass=1",
+      "sid=1",
+      "consider=1",
+      "confid=1",
+      "jsession=1",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("recognizes mixed-case qualifiers such as TfL before key", () => {
+    for (const leak of [
+      "TfL key: demo123",
+      "TfL Key: demo123",
+      "BoDS key: demo123",
+      "ApI key: demo123",
+      "SsH key: demo123",
+      "NrOD key: demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    for (const href of [
+      "/docs?section=TfL+key%3A+demo123",
+      "/docs#tab=TfL+key%3A+hunter2",
+      "/docs?section=BoDS+key%3A+demo123",
+      "/docs?tab=TfL%2Bkey%253A%2Bdemo123",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+    }
+    for (const prose of ["TfL arrivals", "the key: x", "Sort by primary key: id"]) {
+      expectKept(prose)
+    }
+  })
+
+  it("keeps the earlier round-eight suppressions", () => {
+    for (const leak of [
+      "password_value=hunter2",
+      "token_value=demo123",
+      "secret_value=demo123",
+      "api_key_value=demo123",
+      "auth_token_raw=demo123",
+      "password_str=hunter2",
+      "config . password = hunter2",
+      "config[stripeKey][0]=demo123",
+    ]) {
+      expectDropped(leak)
+    }
+    assert.equal(scrubSecrets('password="hello \\" hunter2"'), "")
+    for (const href of ["/docs??page=1", "/docs?%3Fpage=1", "/docs#??tab=1"]) {
+      assert.equal(safeHref(href), null, href)
+    }
+  })
+})

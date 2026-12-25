@@ -619,6 +619,9 @@ const isLabelChar = (ch: string): boolean =>
 /** Longest label read to the left of a separator. */
 const MAX_LABEL = 80
 
+/** Deepest nested brackets read inside one index, such as [a[b[0]]]. */
+const MAX_BRACKET_DEPTH = 16
+
 type Assignment = {
   /** Start of the label, including any opening formatting. */
   start: number
@@ -675,8 +678,20 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
     const ch = value[j]!
     if (ch === "]") {
       const close = j
+      // Match the opening bracket, counting nested indices such as [a[0]].
       let k = close - 1
-      while (k >= limit && value[k] !== "[" && value[k] !== "]") k--
+      let depth = 0
+      while (k >= limit && close - k <= MAX_LABEL) {
+        const c = value[k]!
+        if (c === "]") {
+          if (depth === MAX_BRACKET_DEPTH) break
+          depth++
+        } else if (c === "[") {
+          if (depth === 0) break
+          depth--
+        }
+        k--
+      }
       if (k < limit || value[k] !== "[") break
       segments.push(value.slice(k, close + 1))
       i = k - 1
@@ -685,6 +700,8 @@ const labelBefore = (value: string, sep: number): Assignment | null => {
       continue
     }
     if (ch === "." && read) {
+      // Keep the dot so "config . auth" stays two words, not "configauth".
+      segments.push(".")
       i = j - 1
       joined = true
       continue
@@ -737,7 +754,12 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
   while (i >= 0 && isLabelChar(value[i]!) && end - i <= MAX_LABEL) i--
   // The qualifier may itself be hyphenated, dotted or underscored
   // ("X-API key", "BODS_API key"), so its last word decides.
-  const words = labelWords(value.slice(i + 1, end))
+  const qualifier = value.slice(i + 1, end)
+  // The whole qualifier is checked too, because camel-case splitting turns
+  // mixed-case names such as "TfL" into ["Tf", "L"].
+  const whole = normalizeParamName(qualifier).replace(/[0-9]+$/, "")
+  if (CREDENTIAL_QUALIFIERS.has(whole)) return true
+  const words = labelWords(qualifier)
   const word = (words[words.length - 1] ?? "")
     .toLowerCase()
     .replace(/[0-9]+$/, "")
@@ -764,16 +786,68 @@ const isCompoundKeyLabel = (label: string): boolean => {
   return words[last]!.toLowerCase().replace(/[0-9]+$/, "") === "key"
 }
 
+/**
+ * Splits a property/index chain into its properties, at dots and at each
+ * top-level bracket group, so config["stripe"]["key"] gives
+ * [config, "stripe", "key"] and config.stripeKey.value gives
+ * [config, stripeKey, value]. Dots inside brackets stay in their index.
+ */
+const chainProperties = (label: string): string[] => {
+  const properties: string[] = []
+  let current = ""
+  let depth = 0
+  for (const ch of label) {
+    if (ch === "[") {
+      if (depth === 0 && current !== "") {
+        properties.push(current)
+        current = ""
+      }
+      depth++
+      if (depth > 1) current += ch
+      continue
+    }
+    if (ch === "]" && depth > 0) {
+      depth--
+      if (depth === 0) {
+        properties.push(current)
+        current = ""
+      } else current += ch
+      continue
+    }
+    if (ch === "." && depth === 0) {
+      if (current !== "") properties.push(current)
+      current = ""
+      continue
+    }
+    current += ch
+  }
+  if (current !== "") properties.push(current)
+  return properties
+}
+
+/**
+ * True when a property of the chain is a compound key (stripeKey,
+ * OPENAI_KEY), or is a bare "key" that follows another property or index
+ * (stripe["key"], config[0].key). Later suffixes such as .value or [0] do
+ * not hide the key.
+ */
+const hasQualifiedKeyProperty = (label: string): boolean => {
+  if (!/key/i.test(label)) return false
+  const properties = chainProperties(label)
+  return properties.some(
+    (property, index) =>
+      isCompoundKeyLabel(property) ||
+      (index > 0 &&
+        normalizeParamName(property).replace(/[0-9]+$/, "") === "key")
+  )
+}
+
 const isCredentialLabel = (
   assignment: Assignment,
   value: string
 ): boolean => {
   if (isSensitiveCredentialName(assignment.label)) return true
-  if (
-    /key/i.test(assignment.label) &&
-    chainSegments(assignment.label).some(isCompoundKeyLabel)
-  )
-    return true
+  if (hasQualifiedKeyProperty(assignment.label)) return true
   const bare = normalizeParamName(assignment.label).replace(/[0-9]+$/, "")
   if (bare !== "key") return false
   if (assignment.separator === "=") return true
