@@ -2565,6 +2565,8 @@ describe("SourceNotice round-10 regressions", () => {
       "[i:]".repeat(255),
       "[[a]=1]".repeat(146),
       "]=x".repeat(341),
+      "[".repeat(256) + "]=a".repeat(256),
+      "[".repeat(96) + "12345.".repeat(96) + "x" + "]=a".repeat(96),
     ]
     for (const input of cases) {
       const stale = [{ ...SAMPLES.stale, name: input }] as never
@@ -2591,6 +2593,32 @@ describe("SourceNotice round-10 regressions", () => {
         `buildSourceNoticeLines median ${lineTimes[20]}ms for len=${input.length}`
       )
     }
+    // Verify linear scaling (4x input length must stay well below quadratic 16x).
+    const measureMedian = (input: string): number => {
+      for (let i = 0; i < 5; i++) hasCredential(input)
+      const times = Array.from({ length: 41 }, () => {
+        const started = performance.now()
+        hasCredential(input)
+        return performance.now() - started
+      }).sort((a, b) => a - b)
+      return times[20]!
+    }
+    const smallNested = measureMedian("[".repeat(64) + "]=a".repeat(64))
+    const largeNested = measureMedian("[".repeat(256) + "]=a".repeat(256))
+    assert.ok(
+      largeNested < Math.max(1, smallNested * 8),
+      `nested scaling looks super-linear: n=64 ${smallNested}ms vs n=256 ${largeNested}ms`
+    )
+    const smallDigits = measureMedian(
+      "[".repeat(24) + "12345.".repeat(24) + "x" + "]=a".repeat(24)
+    )
+    const largeDigits = measureMedian(
+      "[".repeat(96) + "12345.".repeat(96) + "x" + "]=a".repeat(96)
+    )
+    assert.ok(
+      largeDigits < Math.max(1, smallDigits * 8),
+      `digit-heavy scaling looks super-linear: n=24 ${smallDigits}ms vs n=96 ${largeDigits}ms`
+    )
   })
 })
 
@@ -2725,6 +2753,162 @@ describe("SourceNotice round-11 regressions", () => {
       "items[0].$name=Oxford Circus",
       "items[0].値=Oxford Circus",
       "items[`a[`].name=Oxford Circus",
+    ]) {
+      expectKept(prose)
+    }
+  })
+})
+
+describe("SourceNotice round-12 regressions", () => {
+  const fields = (leak: string): string[] => [
+    render([{ ...SAMPLES["unsupported-runtime"], relayHint: leak }]),
+    render([{ ...SAMPLES.stale, name: leak }]),
+    render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: { ...BODS, summary: leak },
+      },
+    ]),
+  ]
+
+  const lines = (leak: string): string =>
+    JSON.stringify(
+      buildSourceNoticeLines(
+        [
+          { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+          { ...SAMPLES.stale, name: leak },
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ] as never,
+        "developer",
+        NOW
+      )
+    )
+
+  const secret = /hunter2|demo123/
+
+  const expectDropped = (leak: string) => {
+    assert.equal(hasCredential(leak), true, leak)
+    for (const html of fields(leak)) {
+      assert.doesNotMatch(html, secret, leak)
+    }
+    assert.doesNotMatch(scrubSecrets(leak), secret, leak)
+    assert.doesNotMatch(lines(leak), secret, leak)
+  }
+
+  const expectKept = (prose: string) => {
+    assert.equal(hasCredential(prose), false, prose)
+    assert.equal(scrubSecrets(prose), prose, prose)
+    const normalized = prose.replace(/\s+/g, " ")
+    assert.ok(lines(prose).includes(JSON.stringify(normalized).slice(1, -1)), prose)
+  }
+
+  it("does not let prose apostrophes corrupt bracket matching", () => {
+    for (const leak of [
+      "[don't] config[DB_PASS]['prod db']='hunter2'",
+      "[don't] config['DB_PASS']['prod db']='hunter2'",
+      `[don't] config[DB_PASS]["prod db"]='hunter2'`,
+      "config[DB_PASS][O'Brien]='hunter2'",
+      "['unclosed] config[DB_PASS]['prod db']='hunter2'",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const prose of [
+      "foo [key: hello]",
+      "Note [don't] foo [key: hello]",
+      "Note [don't] foo [key: hello] don't",
+      'Say "key": hello',
+      'Say "a key": hello',
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("preserves earlier sensitive properties across balanced-tail and quoted malformed indices", () => {
+    for (const leak of [
+      "config[DB_PASS][host=hunter2]",
+      "[config[DB_PASS][prod=hunter2]",
+      'config[DB_PASS]["a b"=hunter2',
+      'config[DB_PASS]["a\\"b"=hunter2',
+      "config[DB_PASS]['a/b'=hunter2",
+      "config[DB_PASS][`a\\`b`=hunter2",
+      "config[DB_PASS][a[b]['a b'=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    const href = "/docs?section=config%5BDB_PASS%5D%5B%22a+b%22%3A+hunter2"
+    assert.equal(safeHref(href), null, href)
+    assert.equal(hasCredential("See " + href), true, href)
+    for (const html of fields("See " + href)) {
+      assert.doesNotMatch(html, secret, href)
+    }
+  })
+
+  it("recognizes astral Unicode identifiers and underscore-only property suffixes", () => {
+    for (const leak of [
+      "config.password.\u{10400}=hunter2",
+      "config.password.\u{10400}value=hunter2",
+      "config.DB_PASS.\u{20BB7}=hunter2",
+      "config.password._=hunter2",
+      "config.password.__=hunter2",
+      "config.DB_PASS._=hunter2",
+      "config.stripeKey._=hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const href of [
+      "/docs?section=config.password.%F0%90%90%80%3A+hunter2",
+      "/docs#tab=config.password._%3A+hunter2",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+    }
+
+    for (const prose of [
+      "$value=1",
+      "café: open",
+      "items[0].$name=Oxford Circus",
+      "items[0].値=Oxford Circus",
+    ]) {
+      expectKept(prose)
+    }
+  })
+
+  it("recognizes prefixed, internally separated credential qualifiers without flagging hyphenated prose", () => {
+    for (const leak of [
+      "BODS-A.P.I key: hunter2",
+      "X-A.P.I key: hunter2",
+      "X-A-P-I key: hunter2",
+      "X-T.F.L key: hunter2",
+      "X.S.S.H key: hunter2",
+    ]) {
+      expectDropped(leak)
+    }
+
+    for (const href of [
+      "/docs?section=BODS-A.P.I+key%3A+hunter2",
+      "/docs#tab=X-A-P-I+key%3A+hunter2",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+      assert.equal(hasCredential("See " + href), true, href)
+      for (const html of fields("See " + href)) {
+        assert.doesNotMatch(html, secret, href)
+      }
+    }
+
+    for (const prose of [
+      "Re-fresh key: F5",
+      "X-Primary key: id",
+      "the key: x",
+      "Sort by primary key: id",
     ]) {
       expectKept(prose)
     }

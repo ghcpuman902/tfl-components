@@ -388,9 +388,35 @@ const labelWords = (label: string): string[] => {
  * ordinary English words such as compass, bypass, trespass or author do not
  * count because they are not separate words.
  */
+const stripTrailingDigits = (value: string): string => {
+  let end = value.length
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1)
+    if (code < 48 || code > 57) break
+    end--
+  }
+  return end === value.length ? value : value.slice(0, end)
+}
+
+const isBaseSensitive = (base: string): boolean => {
+  if (base === "") return false
+  if (isSensitiveNormalized(base)) return true
+  for (const qualifier of NAME_PREFIX_QUALIFIERS) {
+    if (base.startsWith(qualifier) && base.length > qualifier.length) {
+      if (isSensitiveNormalized(base.slice(qualifier.length))) return true
+    }
+  }
+  for (const qualifier of NAME_SUFFIX_QUALIFIERS) {
+    if (base.endsWith(qualifier) && base.length > qualifier.length) {
+      if (isSensitiveNormalized(base.slice(0, -qualifier.length))) return true
+    }
+  }
+  return false
+}
+
 const hasSensitiveWord = (label: string): boolean => {
   const words = labelWords(label).map((word) =>
-    word.toLowerCase().replace(/[0-9]+$/, "")
+    stripTrailingDigits(word.toLowerCase())
   )
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!
@@ -402,46 +428,179 @@ const hasSensitiveWord = (label: string): boolean => {
   return false
 }
 
-/**
- * Splits a property/index chain into its bracketed segments. Dots stay inside
- * a segment because they separate words of one name (stripe.key, connect.sid).
- */
-const chainSegments = (label: string): string[] =>
-  label.split(/[\[\]]+/).filter((segment) => segment.trim() !== "")
+const MAX_SUMMARY_NORM = 64
 
-const isSensitiveCandidate = (candidate: string): boolean => {
-  for (const form of decodeRepeated(candidate)) {
-    const base = normalizeParamName(form).replace(/[0-9]+$/, "")
-    const variants = [base]
-    for (const qualifier of NAME_PREFIX_QUALIFIERS) {
-      if (base.startsWith(qualifier) && base.length > qualifier.length)
-        variants.push(base.slice(qualifier.length))
-    }
-    for (const qualifier of NAME_SUFFIX_QUALIFIERS) {
-      if (base.endsWith(qualifier) && base.length > qualifier.length)
-        variants.push(base.slice(0, -qualifier.length))
-    }
-    if (variants.some(isSensitiveNormalized)) return true
-    if (hasSensitiveWord(form)) return true
-  }
-  return false
+type TextSummary = {
+  sensitive: boolean
+  norm: string
+  normOverflow: boolean
+  normSuffix: string
+  nonDigitSuffix: string
+  firstWord: string
+  lastWord: string
+  wordCount: number
+  lastNonNumWord: string
 }
 
-const isSensitiveCredentialName = (
-  rawLabel: string,
-  safeSegments?: Set<string>
-): boolean => {
-  if (safeSegments?.has(rawLabel)) return false
-  if (isSensitiveCandidate(rawLabel)) return true
-  if (rawLabel.includes("[") || rawLabel.includes(".")) {
-    for (const segment of chainSegments(rawLabel)) {
-      if (safeSegments?.has(segment)) continue
-      if (isSensitiveCandidate(segment)) return true
-      safeSegments?.add(segment)
+const EMPTY_TEXT_SUMMARY: TextSummary = {
+  sensitive: false,
+  norm: "",
+  normOverflow: false,
+  normSuffix: "",
+  nonDigitSuffix: "",
+  firstWord: "",
+  lastWord: "",
+  wordCount: 0,
+  lastNonNumWord: "",
+}
+
+const isAllDigits = (word: string): boolean => {
+  if (word === "") return false
+  for (let i = 0; i < word.length; i++) {
+    const code = word.charCodeAt(i)
+    if (code < 48 || code > 57) return false
+  }
+  return true
+}
+
+const summarizeText = (raw: string): TextSummary => {
+  if (raw === "") return EMPTY_TEXT_SUMMARY
+  const forms = decodeRepeated(raw)
+  let sensitive = false
+  for (const form of forms) {
+    const base = stripTrailingDigits(normalizeParamName(form))
+    if (isBaseSensitive(base) || hasSensitiveWord(form)) {
+      sensitive = true
+      break
     }
   }
-  safeSegments?.add(rawLabel)
-  return false
+  const decoded = forms[forms.length - 1]!
+  const fullNorm = normalizeParamName(decoded)
+  const normOverflow = fullNorm.length > MAX_SUMMARY_NORM
+  const norm = normOverflow ? "" : fullNorm
+  const normSuffix = normOverflow ? fullNorm.slice(-MAX_SUMMARY_NORM) : fullNorm
+  const noDigits = stripTrailingDigits(fullNorm)
+  const nonDigitSuffix =
+    noDigits.length > MAX_SUMMARY_NORM
+      ? noDigits.slice(-MAX_SUMMARY_NORM)
+      : noDigits
+  const words = labelWords(decoded)
+  const firstWord =
+    words.length > 0 ? stripTrailingDigits(words[0]!.toLowerCase()) : ""
+  const lastWord =
+    words.length > 0
+      ? stripTrailingDigits(words[words.length - 1]!.toLowerCase())
+      : ""
+  let lastNonNumWord = ""
+  for (let i = words.length - 1; i >= 0; i--) {
+    if (!isAllDigits(words[i]!)) {
+      lastNonNumWord = stripTrailingDigits(words[i]!.toLowerCase())
+      break
+    }
+  }
+  return {
+    sensitive,
+    norm,
+    normOverflow,
+    normSuffix,
+    nonDigitSuffix,
+    firstWord,
+    lastWord,
+    wordCount: Math.min(2, words.length),
+    lastNonNumWord,
+  }
+}
+
+const combineText = (a: TextSummary, b: TextSummary): TextSummary => {
+  if (a === EMPTY_TEXT_SUMMARY) return b
+  if (b === EMPTY_TEXT_SUMMARY) return a
+  const normOverflow =
+    a.normOverflow ||
+    b.normOverflow ||
+    a.norm.length + b.norm.length > MAX_SUMMARY_NORM
+  const norm = normOverflow ? "" : a.norm + b.norm
+  const mergedSuffix = a.normSuffix + b.normSuffix
+  const normSuffix =
+    mergedSuffix.length > MAX_SUMMARY_NORM
+      ? mergedSuffix.slice(-MAX_SUMMARY_NORM)
+      : mergedSuffix
+  let nonDigitSuffix: string
+  if (b.nonDigitSuffix === "") {
+    nonDigitSuffix = a.nonDigitSuffix
+  } else if (!b.normOverflow) {
+    const merged = a.normSuffix + stripTrailingDigits(b.norm)
+    nonDigitSuffix =
+      merged.length > MAX_SUMMARY_NORM
+        ? merged.slice(-MAX_SUMMARY_NORM)
+        : merged
+  } else {
+    const merged =
+      b.nonDigitSuffix.length >= MAX_SUMMARY_NORM
+        ? b.nonDigitSuffix
+        : a.normSuffix + b.nonDigitSuffix
+    nonDigitSuffix =
+      merged.length > MAX_SUMMARY_NORM
+        ? merged.slice(-MAX_SUMMARY_NORM)
+        : merged
+  }
+  const sensitive =
+    a.sensitive ||
+    b.sensitive ||
+    (a.lastWord !== "" &&
+      b.firstWord !== "" &&
+      SENSITIVE_NAMES.has(a.lastWord + b.firstWord)) ||
+    (!normOverflow
+      ? isBaseSensitive(stripTrailingDigits(norm))
+      : isBaseSensitive(nonDigitSuffix))
+  return {
+    sensitive,
+    norm,
+    normOverflow,
+    normSuffix,
+    nonDigitSuffix,
+    firstWord: a.firstWord !== "" ? a.firstWord : b.firstWord,
+    lastWord: b.lastWord !== "" ? b.lastWord : a.lastWord,
+    wordCount: Math.min(2, a.wordCount + b.wordCount),
+    lastNonNumWord: b.lastNonNumWord !== "" ? b.lastNonNumWord : a.lastNonNumWord,
+  }
+}
+
+type ChainSummary = {
+  text: TextSummary
+  hasQualifiedKey: boolean
+  propCount: number
+}
+
+const EMPTY_CHAIN_SUMMARY: ChainSummary = {
+  text: EMPTY_TEXT_SUMMARY,
+  hasQualifiedKey: false,
+  propCount: 0,
+}
+
+const propertyToChain = (prop: TextSummary): ChainSummary => {
+  const hasContent = prop.wordCount > 0 || prop.normSuffix !== ""
+  return {
+    text: prop,
+    hasQualifiedKey: prop.wordCount >= 2 && prop.lastNonNumWord === "key",
+    propCount: hasContent ? 1 : 0,
+  }
+}
+
+const combineChains = (left: ChainSummary, right: ChainSummary): ChainSummary => {
+  if (left === EMPTY_CHAIN_SUMMARY) return right
+  if (right === EMPTY_CHAIN_SUMMARY) return left
+  const rightBareKey =
+    right.propCount === 1 &&
+    !right.text.normOverflow &&
+    stripTrailingDigits(right.text.norm) === "key"
+  return {
+    text: combineText(left.text, right.text),
+    hasQualifiedKey:
+      left.hasQualifiedKey ||
+      right.hasQualifiedKey ||
+      (left.propCount > 0 && rightBareKey),
+    propCount: Math.min(2, left.propCount + right.propCount),
+  }
 }
 
 /**
@@ -611,7 +770,7 @@ const credentialPatterns = (value: string): RegExp[] => [
 ]
 
 const isFormatChar = (ch: string): boolean =>
-  ch === "`" || ch === "*" || ch === "_" || ch === "'" || ch === '"'
+  ch === "`" || ch === "*" || ch === "'" || ch === '"'
 
 /** Any Unicode whitespace, as \s matches, including non-breaking and thin spaces. */
 const isSpaceChar = (ch: string): boolean =>
@@ -621,93 +780,197 @@ const isSpaceChar = (ch: string): boolean =>
 
 const UNICODE_IDENT_RE = /[\p{ID_Continue}]/u
 
-const isLabelChar = (ch: string): boolean =>
-  (ch >= "a" && ch <= "z") ||
-  (ch >= "A" && ch <= "Z") ||
-  (ch >= "0" && ch <= "9") ||
-  ch === "_" ||
-  ch === "$" ||
-  ch === "." ||
-  ch === "-" ||
-  (ch > "\u007f" && UNICODE_IDENT_RE.test(ch))
+const isAsciiLabelCode = (code: number): boolean =>
+  (code >= 97 && code <= 122) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 48 && code <= 57) ||
+  code === 95 ||
+  code === 36 ||
+  code === 46 ||
+  code === 45
+
+const isLabelCodePoint = (cp: number): boolean =>
+  cp <= 0x7f
+    ? isAsciiLabelCode(cp)
+    : UNICODE_IDENT_RE.test(String.fromCodePoint(cp))
+
+const codePointEndingAt = (
+  value: string,
+  index: number,
+  limit: number
+): { cp: number; start: number } => {
+  const low = value.charCodeAt(index)
+  if (low >= 0xdc00 && low <= 0xdfff && index > limit) {
+    const high = value.charCodeAt(index - 1)
+    if (high >= 0xd800 && high <= 0xdbff) {
+      return {
+        cp: ((high - 0xd800) << 10) + (low - 0xdc00) + 0x10000,
+        start: index - 1,
+      }
+    }
+  }
+  return { cp: low, start: index }
+}
 
 type Assignment = {
   /** Start of the label, including any opening formatting. */
   start: number
-  label: string
+  summary: ChainSummary
   separator: string
   /** Index of the first character after the separator. */
   valueStart: number
 }
 
-const isEscapedAt = (value: string, index: number, limit: number): boolean => {
-  let slashes = 0
-  let p = index - 1
-  while (p >= limit && value[p] === "\\") {
-    slashes++
-    p--
-  }
-  return (slashes & 1) === 1
-}
-
 type BracketTable = {
   matchOpen: Int32Array
   matchClose: Int32Array
+  prevQuote: Int32Array
+}
+
+type ScanState = {
+  brackets: BracketTable
+  textMemo: Map<string, TextSummary>
+  bracketMemo: Map<number, TextSummary>
+  chainMemo: Map<number, { start: number; summary: ChainSummary } | null>
+}
+
+const summarizeTextCached = (raw: string, state: ScanState): TextSummary => {
+  if (raw === "") return EMPTY_TEXT_SUMMARY
+  const hit = state.textMemo.get(raw)
+  if (hit !== undefined) return hit
+  const summary = summarizeText(raw)
+  state.textMemo.set(raw, summary)
+  return summary
 }
 
 /**
- * Precomputes balanced "[" / "]" pairs in one left-to-right pass over `value`,
- * ignoring brackets inside single-, double- or backtick-quoted strings with
- * backslash escapes respected. Unclosed quotes (no later unescaped closing
- * quote) do not swallow subsequent bracket groups.
+ * Precomputes balanced "[" / "]" pairs and unescaped quote links in linear
+ * time. Quotes inside "[...]" only suppress inner brackets when they open
+ * immediately after "[" (ignoring spaces) and close immediately before "]"
+ * (ignoring spaces), so prose apostrophes such as "[don't]" or "[O'Brien]"
+ * never corrupt bracket matching across unrelated text.
  */
 const buildBracketTable = (value: string): BracketTable => {
   const n = value.length
   const matchOpen = new Int32Array(n).fill(-1)
   const matchClose = new Int32Array(n).fill(-1)
-  if (!value.includes("[") && !value.includes("]")) {
-    return { matchOpen, matchClose }
-  }
+  const prevQuote = new Int32Array(n).fill(-1)
+  const nextQuote = new Int32Array(n).fill(-1)
   let lastSingle = -1
   let lastDouble = -1
   let lastBacktick = -1
+  let slashes = 0
   for (let i = 0; i < n; i++) {
     const ch = value[i]!
-    if (ch === "'" && !isEscapedAt(value, i, 0)) lastSingle = i
-    else if (ch === '"' && !isEscapedAt(value, i, 0)) lastDouble = i
-    else if (ch === "`" && !isEscapedAt(value, i, 0)) lastBacktick = i
-  }
-  const openStack: number[] = []
-  let quote = ""
-  for (let i = 0; i < n; i++) {
-    const ch = value[i]!
-    if (quote !== "") {
-      if (ch === "\\") {
-        i++
-        continue
-      }
-      if (ch === quote) quote = ""
+    if (ch === "\\") {
+      slashes++
       continue
     }
-    if (openStack.length > 0 && (ch === "'" || ch === '"' || ch === "`")) {
-      const last =
-        ch === "'" ? lastSingle : ch === '"' ? lastDouble : lastBacktick
-      if (i < last) {
-        quote = ch
-        continue
+    const escaped = (slashes & 1) === 1
+    slashes = 0
+    if (escaped) continue
+    if (ch === "'") {
+      if (lastSingle !== -1) {
+        prevQuote[i] = lastSingle
+        nextQuote[lastSingle] = i
       }
+      lastSingle = i
+    } else if (ch === '"') {
+      if (lastDouble !== -1) {
+        prevQuote[i] = lastDouble
+        nextQuote[lastDouble] = i
+      }
+      lastDouble = i
+    } else if (ch === "`") {
+      if (lastBacktick !== -1) {
+        prevQuote[i] = lastBacktick
+        nextQuote[lastBacktick] = i
+      }
+      lastBacktick = i
     }
+  }
+  if (!value.includes("[") && !value.includes("]")) {
+    return { matchOpen, matchClose, prevQuote }
+  }
+  const nextNonSpace = new Int32Array(n + 1).fill(-1)
+  for (let i = n - 1; i >= 0; i--) {
+    nextNonSpace[i] = isSpaceChar(value[i]!) ? nextNonSpace[i + 1]! : i
+  }
+  const openStack: number[] = []
+  let afterOpenSpace = false
+  for (let i = 0; i < n; i++) {
+    const ch = value[i]!
     if (ch === "[") {
       openStack.push(i)
-    } else if (ch === "]") {
+      afterOpenSpace = true
+      continue
+    }
+    if (
+      openStack.length > 0 &&
+      afterOpenSpace &&
+      (ch === "'" || ch === '"' || ch === "`")
+    ) {
+      const close = nextQuote[i]!
+      if (close !== -1) {
+        const afterClose = nextNonSpace[close + 1]!
+        if (afterClose !== -1 && value[afterClose] === "]") {
+          i = close
+          afterOpenSpace = false
+          continue
+        }
+      }
+      afterOpenSpace = false
+      continue
+    }
+    if (ch === "]") {
+      afterOpenSpace = false
       if (openStack.length > 0) {
         const open = openStack.pop()!
         matchOpen[i] = open
         matchClose[open] = i
       }
+      continue
+    }
+    if (!isSpaceChar(ch)) afterOpenSpace = false
+  }
+  return { matchOpen, matchClose, prevQuote }
+}
+
+const createScanState = (value: string): ScanState => ({
+  brackets: buildBracketTable(value),
+  textMemo: new Map(),
+  bracketMemo: new Map(),
+  chainMemo: new Map(),
+})
+
+const summarizeBracket = (
+  open: number,
+  value: string,
+  state: ScanState
+): TextSummary => {
+  const hit = state.bracketMemo.get(open)
+  if (hit !== undefined) return hit
+  const close = state.brackets.matchClose[open]!
+  let acc = EMPTY_TEXT_SUMMARY
+  let textStart = open + 1
+  for (let p = open + 1; p < close; p++) {
+    if (value[p] === "[") {
+      const childClose = state.brackets.matchClose[p]!
+      if (childClose !== -1 && childClose < close) {
+        if (p > textStart) {
+          acc = combineText(acc, summarizeTextCached(value.slice(textStart, p), state))
+        }
+        acc = combineText(acc, summarizeBracket(p, value, state))
+        p = childClose
+        textStart = p + 1
+      }
     }
   }
-  return { matchOpen, matchClose }
+  if (close > textStart) {
+    acc = combineText(acc, summarizeTextCached(value.slice(textStart, close), state))
+  }
+  state.bracketMemo.set(open, acc)
+  return acc
 }
 
 const hasAssignmentValueAfter = (value: string, sep: number): boolean => {
@@ -718,28 +981,36 @@ const hasAssignmentValueAfter = (value: string, sep: number): boolean => {
   return v < value.length && !isSpaceChar(value[v]!)
 }
 
-/**
- * Reads the label to the left of a ":" or "=" using the precomputed bracket
- * table. Balanced bracket groups are jumped in O(1); a balanced "[" enclosing
- * the separator (such as "foo [key: hello]" or "[a=x][a=x]") stops the chain,
- * while unmatched "[" or "]" segments from malformed tails keep scanning so
- * earlier sensitive properties are preserved.
- */
-const labelBefore = (
+type ChainStep = {
+  keys: number[]
+  start: number
+  prop: ChainSummary
+}
+
+const scanChainPrefix = (
   value: string,
-  sep: number,
-  brackets: BracketTable
-): Assignment | null => {
-  let i = sep - 1
-  while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
-  if (i < 0) return null
-  const limit = Math.max(0, sep - MAX_SCANNED_TEXT)
-  const segments: string[] = []
-  // Set when the segment to the right starts with "[", "." or an unmatched
-  // bracket, so spaces before it still belong to the same chain.
-  let joined = false
-  let read = false
+  startIndex: number,
+  initialJoined: boolean,
+  limit: number,
+  state: ScanState
+): { start: number; summary: ChainSummary } | null => {
+  const canMemo = limit === 0
+  let i = startIndex
+  let joined = initialJoined
+  const steps: ChainStep[] = []
+  let pendingKeys: number[] = []
+  let tail: { start: number; summary: ChainSummary } | null = null
+  const { brackets } = state
   for (;;) {
+    if (canMemo && i >= 0) {
+      const key = i * 2 + (joined ? 1 : 0)
+      const hit = state.chainMemo.get(key)
+      if (hit !== undefined) {
+        tail = hit
+        break
+      }
+      pendingKeys.push(key)
+    }
     let j = i
     while (j >= limit && isSpaceChar(value[j]!)) j--
     const spaced = j !== i
@@ -748,10 +1019,11 @@ const labelBefore = (
     if (ch === "]") {
       const open = brackets.matchOpen[j]!
       if (open >= limit) {
-        segments.push(value.slice(open, j + 1))
+        const prop = propertyToChain(summarizeBracket(open, value, state))
+        steps.push({ keys: pendingKeys, start: open, prop })
+        pendingKeys = []
         i = open - 1
         joined = true
-        read = true
         continue
       }
       if (open === -1) {
@@ -759,7 +1031,6 @@ const labelBefore = (
         while (k >= limit && value[k] === "]" && brackets.matchOpen[k] === -1) {
           k--
         }
-        segments.push("]")
         i = k
         joined = true
         continue
@@ -767,26 +1038,41 @@ const labelBefore = (
       break
     }
     if (ch === "[") {
-      if (brackets.matchClose[j] !== -1) break
+      if (brackets.matchClose[j] !== -1) {
+        if (j === limit || isSpaceChar(value[j - 1]!)) break
+        i = j - 1
+        joined = true
+        continue
+      }
       let k = j
       while (k >= limit && value[k] === "[" && brackets.matchClose[k] === -1) {
         k--
       }
-      segments.push("[")
       i = k
       joined = true
       continue
     }
-    if (ch === "." && read) {
-      // Keep the dot so "config . auth" stays two words, not "configauth".
-      segments.push(".")
+    if (ch === ".") {
       i = j - 1
       joined = true
       continue
     }
     if (ch === "'" || ch === '"' || ch === "`") {
-      // Allow a stray quote inside a malformed bracket tail, but never cross
-      // a quote into unrelated prose (such as 'Say "key": hello').
+      const openQ = brackets.prevQuote[j]!
+      if (openQ >= limit) {
+        let before = openQ - 1
+        while (before >= limit && isSpaceChar(value[before]!)) before--
+        if (before >= limit && (value[before] === "[" || value[before] === ".")) {
+          const prop = propertyToChain(
+            summarizeTextCached(value.slice(openQ, j + 1), state)
+          )
+          steps.push({ keys: pendingKeys, start: openQ, prop })
+          pendingKeys = []
+          i = openQ - 1
+          joined = true
+          continue
+        }
+      }
       if (joined) {
         i = j - 1
         continue
@@ -799,26 +1085,153 @@ const labelBefore = (
       }
       break
     }
-    if (ch !== "." && isLabelChar(ch) && (!spaced || joined || !read)) {
-      const end = j + 1
-      let k = j
-      while (k >= limit && isLabelChar(value[k]!) && value[k] !== ".") k--
-      segments.push(value.slice(k + 1, end))
-      i = k
-      joined = false
-      read = true
-      continue
+    if (ch !== "." && (!spaced || joined)) {
+      const first = codePointEndingAt(value, j, limit)
+      if (isLabelCodePoint(first.cp)) {
+        const end = j + 1
+        let k = first.start - 1
+        while (k >= limit && value[k] !== ".") {
+          const cur = codePointEndingAt(value, k, limit)
+          if (!isLabelCodePoint(cur.cp)) break
+          k = cur.start - 1
+        }
+        const prop = propertyToChain(summarizeTextCached(value.slice(k + 1, end), state))
+        steps.push({ keys: pendingKeys, start: k + 1, prop })
+        pendingKeys = []
+        i = k
+        joined = false
+        continue
+      }
     }
     break
   }
+  if (canMemo) {
+    for (const key of pendingKeys) state.chainMemo.set(key, tail)
+  }
+  let acc = tail
+  for (let s = steps.length - 1; s >= 0; s--) {
+    const step = steps[s]!
+    acc =
+      acc === null
+        ? { start: step.start, summary: step.prop }
+        : { start: acc.start, summary: combineChains(acc.summary, step.prop) }
+    if (canMemo) {
+      for (const key of step.keys) state.chainMemo.set(key, acc)
+    }
+  }
+  return acc
+}
+
+/**
+ * Reads the label summary to the left of ":" or "=" using precomputed bracket
+ * and quote tables plus memoized bracket/chain summaries so overlapping nested
+ * and repeated chains stay linear.
+ */
+const labelBefore = (
+  value: string,
+  sep: number,
+  state: ScanState
+): Assignment | null => {
+  let i = sep - 1
+  while (i >= 0 && (isSpaceChar(value[i]!) || value[i] === "*")) i--
+  if (i < 0) return null
+  const limit = Math.max(0, sep - MAX_SCANNED_TEXT)
+  const { brackets } = state
+  let acc = EMPTY_CHAIN_SUMMARY
+  let segStart = -1
+  let joined = false
+  let read = false
+  while (!read) {
+    let j = i
+    while (j >= limit && isSpaceChar(value[j]!)) j--
+    if (j < limit) return null
+    const ch = value[j]!
+    if (ch === "]") {
+      const open = brackets.matchOpen[j]!
+      if (open >= limit) {
+        acc = propertyToChain(summarizeBracket(open, value, state))
+        segStart = open
+        i = open - 1
+        joined = true
+        read = true
+        break
+      }
+      if (open === -1) {
+        let k = j
+        while (k >= limit && value[k] === "]" && brackets.matchOpen[k] === -1) {
+          k--
+        }
+        i = k
+        joined = true
+        continue
+      }
+      return null
+    }
+    if (ch === "[") {
+      if (brackets.matchClose[j] !== -1) {
+        if (j === limit || isSpaceChar(value[j - 1]!)) return null
+        i = j - 1
+        joined = true
+        continue
+      }
+      let k = j
+      while (k >= limit && value[k] === "[" && brackets.matchClose[k] === -1) {
+        k--
+      }
+      i = k
+      joined = true
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const openQ = brackets.prevQuote[j]!
+      if (openQ >= limit) {
+        let before = openQ - 1
+        while (before >= limit && isSpaceChar(value[before]!)) before--
+        if (before >= limit && (value[before] === "[" || value[before] === ".")) {
+          acc = propertyToChain(summarizeTextCached(value.slice(openQ, j + 1), state))
+          segStart = openQ
+          i = openQ - 1
+          joined = true
+          read = true
+          break
+        }
+      }
+      i = j - 1
+      continue
+    }
+    if (ch !== ".") {
+      const first = codePointEndingAt(value, j, limit)
+      if (isLabelCodePoint(first.cp)) {
+        const end = j + 1
+        let k = first.start - 1
+        while (k >= limit && value[k] !== ".") {
+          const cur = codePointEndingAt(value, k, limit)
+          if (!isLabelCodePoint(cur.cp)) break
+          k = cur.start - 1
+        }
+        acc = propertyToChain(summarizeTextCached(value.slice(k + 1, end), state))
+        segStart = k + 1
+        i = k
+        joined = false
+        read = true
+        break
+      }
+    }
+    return null
+  }
   if (!read) return null
-  let start = i + 1
+  if (i >= limit) {
+    const prefix = scanChainPrefix(value, i, joined, limit, state)
+    if (prefix) {
+      acc = combineChains(prefix.summary, acc)
+      segStart = prefix.start
+    }
+  }
+  let start = segStart
   while (start > 0 && isFormatChar(value[start - 1]!)) start--
-  const label =
-    segments.length === 1 ? segments[0]! : segments.reverse().join("")
   return {
     start,
-    label,
+    summary: acc,
     separator: value[sep]!,
     valueStart: sep + 1,
   }
@@ -827,13 +1240,13 @@ const labelBefore = (
 /** Finds every "label: value" or "label=value" in one left-to-right pass. */
 const findAssignments = (value: string): Assignment[] => {
   const found: Assignment[] = []
-  let brackets: BracketTable | null = null
+  let state: ScanState | null = null
   for (let sep = 0; sep < value.length; sep++) {
     const ch = value[sep]!
     if (ch !== ":" && ch !== "=") continue
     if (!hasAssignmentValueAfter(value, sep)) continue
-    brackets ??= buildBracketTable(value)
-    const assignment = labelBefore(value, sep, brackets)
+    state ??= createScanState(value)
+    const assignment = labelBefore(value, sep, state)
     if (assignment) found.push(assignment)
   }
   return found
@@ -844,145 +1257,63 @@ const hasKeyQualifierBefore = (value: string, index: number): boolean => {
   let i = index - 1
   while (i >= 0 && (isSpaceChar(value[i]!) || isFormatChar(value[i]!))) i--
   const end = i + 1
-  while (i >= 0 && isLabelChar(value[i]!)) i--
+  while (i >= 0) {
+    const cur = codePointEndingAt(value, i, 0)
+    if (!isLabelCodePoint(cur.cp)) break
+    i = cur.start - 1
+  }
   // The qualifier may be spelled with internal separators ("A.P.I key",
-  // "A-P-I key", "S.S.H key", "T.F.L key") or carry a prefix ("X-API key",
-  // "X-TfL key", "BODS-ApI key"), so check the whole normalized qualifier,
-  // the final separator-delimited part, and the final camel-case word.
+  // "A-P-I key", "S.S.H key", "T.F.L key"), carry a prefix ("X-API key",
+  // "X-TfL key", "BODS-ApI key"), or combine both ("BODS-A.P.I key",
+  // "X-A-P-I key", "X.S.S.H key"). Checking trailing single-letter runs
+  // handles both standalone and prefixed separated acronyms without collapsing
+  // hyphenated prose words such as "Re-fresh".
   const qualifier = value.slice(i + 1, end)
-  const whole = normalizeParamName(qualifier).replace(/[0-9]+$/, "")
-  if (whole !== "" && CREDENTIAL_QUALIFIERS.has(whole)) return true
+  if (qualifier === "") return false
   const parts = qualifier.split(/[^a-zA-Z0-9]+/).filter(Boolean)
   let lastPart = parts.length - 1
-  while (lastPart >= 0 && /^[0-9]+$/.test(parts[lastPart]!)) lastPart--
+  while (lastPart >= 0 && isAllDigits(parts[lastPart]!)) lastPart--
   if (lastPart >= 0) {
-    const part = parts[lastPart]!.toLowerCase().replace(/[0-9]+$/, "")
-    if (CREDENTIAL_QUALIFIERS.has(part)) return true
+    const tail = stripTrailingDigits(parts[lastPart]!.toLowerCase())
+    if (CREDENTIAL_QUALIFIERS.has(tail)) return true
+    if (tail.length === 1 && tail >= "a" && tail <= "z") {
+      let joined = tail
+      for (let p = lastPart - 1; p >= 0; p--) {
+        const piece = parts[p]!.toLowerCase()
+        if (piece.length !== 1 || piece < "a" || piece > "z") break
+        joined = piece + joined
+        if (CREDENTIAL_QUALIFIERS.has(joined)) return true
+      }
+    }
   }
   const words = labelWords(qualifier)
-  const word = (words[words.length - 1] ?? "")
-    .toLowerCase()
-    .replace(/[0-9]+$/, "")
+  const word = stripTrailingDigits((words[words.length - 1] ?? "").toLowerCase())
   return word !== "" && CREDENTIAL_QUALIFIERS.has(word)
-}
-
-/**
- * True for labels such as password, NROD_PASSWORD, refresh_token, apiKey,
- * clientsecret, sessionId or credentials[password]. A bare "key:" is prose
- * ("key: value") unless a qualifier such as "API" comes before it; "key="
- * is an assignment.
- */
-/**
- * True for a compound label whose last word is "key", such as
- * AZURE_STORAGE_KEY, stripe.key or stripeKey. Words such as hotkey or monkey
- * are single words and do not count.
- */
-const isCompoundKeyLabel = (label: string): boolean => {
-  const words = labelWords(label)
-  // Trailing index segments such as [0] do not change the named property.
-  let last = words.length - 1
-  while (last >= 0 && /^[0-9]+$/.test(words[last]!)) last--
-  if (last < 1) return false
-  return words[last]!.toLowerCase().replace(/[0-9]+$/, "") === "key"
-}
-
-/**
- * Splits a property/index chain into its properties, at dots and at each
- * top-level bracket group, so config["stripe"]["key"] gives
- * [config, "stripe", "key"] and config.stripeKey.value gives
- * [config, stripeKey, value]. Dots inside brackets stay in their index.
- */
-const chainProperties = (label: string): string[] => {
-  const properties: string[] = []
-  let current = ""
-  let depth = 0
-  let quote = ""
-  for (let i = 0; i < label.length; i++) {
-    const ch = label[i]!
-    if (quote !== "") {
-      current += ch
-      if (ch === "\\" && i + 1 < label.length) {
-        current += label[++i]!
-      } else if (ch === quote) {
-        quote = ""
-      }
-      continue
-    }
-    if (depth > 0 && (ch === "'" || ch === '"' || ch === "`")) {
-      quote = ch
-      current += ch
-      continue
-    }
-    if (ch === "[") {
-      if (depth === 0 && current !== "") {
-        properties.push(current)
-        current = ""
-      }
-      depth++
-      if (depth > 1) current += ch
-      continue
-    }
-    if (ch === "]" && depth > 0) {
-      depth--
-      if (depth === 0) {
-        properties.push(current)
-        current = ""
-      } else current += ch
-      continue
-    }
-    if (ch === "." && depth === 0) {
-      if (current !== "") properties.push(current)
-      current = ""
-      continue
-    }
-    current += ch
-  }
-  if (current !== "") properties.push(current)
-  return properties
-}
-
-/**
- * True when a property of the chain is a compound key (stripeKey,
- * OPENAI_KEY), or is a bare "key" that follows another property or index
- * (stripe["key"], config[0].key). Later suffixes such as .value or [0] do
- * not hide the key.
- */
-const hasQualifiedKeyProperty = (label: string): boolean => {
-  if (!/key/i.test(label)) return false
-  const properties = chainProperties(label)
-  return properties.some(
-    (property, index) =>
-      isCompoundKeyLabel(property) ||
-      (index > 0 &&
-        normalizeParamName(property).replace(/[0-9]+$/, "") === "key")
-  )
 }
 
 const isCredentialLabel = (
   assignment: Assignment,
-  value: string,
-  safeSegments?: Set<string>
+  value: string
 ): boolean => {
-  if (isSensitiveCredentialName(assignment.label, safeSegments)) return true
-  if (hasQualifiedKeyProperty(assignment.label)) return true
-  const bare = normalizeParamName(assignment.label).replace(/[0-9]+$/, "")
+  if (assignment.summary.text.sensitive) return true
+  if (assignment.summary.hasQualifiedKey) return true
+  const bare = !assignment.summary.text.normOverflow
+    ? stripTrailingDigits(assignment.summary.text.norm)
+    : ""
   if (bare !== "key") return false
   if (assignment.separator === "=") return true
   return hasKeyQualifierBefore(value, assignment.start)
 }
 
 const hasCredentialAssignment = (value: string): boolean => {
-  let brackets: BracketTable | null = null
-  let safeSegments: Set<string> | undefined
+  let state: ScanState | null = null
   for (let sep = 0; sep < value.length; sep++) {
     const ch = value[sep]!
     if (ch !== ":" && ch !== "=") continue
     if (!hasAssignmentValueAfter(value, sep)) continue
-    brackets ??= buildBracketTable(value)
-    safeSegments ??= new Set<string>()
-    const assignment = labelBefore(value, sep, brackets)
-    if (assignment && isCredentialLabel(assignment, value, safeSegments))
-      return true
+    state ??= createScanState(value)
+    const assignment = labelBefore(value, sep, state)
+    if (assignment && isCredentialLabel(assignment, value)) return true
   }
   return false
 }
@@ -990,10 +1321,9 @@ const hasCredentialAssignment = (value: string): boolean => {
 const scrubCredentialAssignments = (value: string): string => {
   let out = ""
   let cursor = 0
-  const safeSegments = new Set<string>()
   for (const assignment of findAssignments(value)) {
     if (assignment.start < cursor) continue
-    if (!isCredentialLabel(assignment, value, safeSegments)) continue
+    if (!isCredentialLabel(assignment, value)) continue
     out += value.slice(cursor, assignment.start)
     let end = assignment.valueStart
     while (end < value.length && isSpaceChar(value[end]!)) end++
