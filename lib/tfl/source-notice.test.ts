@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { describe, it } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -8,6 +9,7 @@ import {
   isPluralName,
   buildSourceNoticeLines,
   safeHref,
+  scrubSecrets,
 } from "@/lib/tfl/source-notice"
 
 const BODS = {
@@ -352,7 +354,7 @@ describe("SourceNotice setup instructions", () => {
     )
     assert.match(
       copy,
-      /Set NROD_USERNAME and NROD_PASSWORD ?, or pass the login in the providers array \( username and password \) to tfl-ts\./
+      /Set NROD_USERNAME and NROD_PASSWORD ?, or configure the provider instance \( username and password \) and register it in providers ?\./
     )
     assert.match(copy, /Get an account/)
     assert.doesNotMatch(copy, /Get a key/)
@@ -800,7 +802,7 @@ describe("SourceNotice review round 2", () => {
       ])
     )
     assert.match(missing, /Get the feed URL/)
-    assert.match(missing, /pass the feed URL in the providers array/)
+    assert.match(missing, /configure the provider instance \( feedUrl \) and register it in providers/)
     assert.doesNotMatch(missing, /key/i)
     const bare = text(
       render([
@@ -1079,5 +1081,208 @@ describe("SourceNotice review round 3", () => {
     )
     assert.equal(lines.length, 2)
     assert.equal(new Set(lines.map((line) => line.key)).size, 2)
+  })
+})
+
+describe("SourceNotice round-4 security and serialization regressions", () => {
+  it("drops credential assignments preceded by a prose label across all text fields", () => {
+    for (const leak of [
+      "Relay: NROD_PASSWORD=hunter2",
+      "Config: clientSecret: demo123",
+      "Relay: credentials[password]=hunter2",
+      "Header: Authorization: demo123",
+      '{"password":"hunter2"}',
+    ]) {
+      const relay = render([
+        { ...SAMPLES["unsupported-runtime"], relayHint: leak },
+      ])
+      assert.doesNotMatch(relay, /hunter2|demo123/, leak)
+      const named = text(
+        render([{ ...SAMPLES.stale, name: leak }])
+      )
+      assert.doesNotMatch(named, /hunter2|demo123/, leak)
+      const summary = text(
+        render([
+          {
+            ...SAMPLES["missing-credentials"],
+            credentials: { ...BODS, summary: leak },
+          },
+        ])
+      )
+      assert.doesNotMatch(summary, /hunter2|demo123/, leak)
+      assert.doesNotMatch(scrubSecrets(leak), /hunter2|demo123/, leak)
+    }
+  })
+
+  it("excludes raw providerId from React keys and serialized RSC Flight payloads", () => {
+    const secretProviderId = "0123456789abcdef0123456789abcdef"
+    const issue = {
+      ...SAMPLES["missing-credentials"],
+      providerId: secretProviderId,
+      name: "Custom feed",
+    }
+    const lines = buildSourceNoticeLines([issue], "developer", NOW)
+    assert.equal(lines.length, 1)
+    assert.doesNotMatch(lines[0]!.key, new RegExp(secretProviderId))
+
+    const elementTree = SourceNotice({
+      issues: [issue],
+      audience: "developer",
+      now: NOW,
+    })
+    assert.doesNotMatch(
+      JSON.stringify(elementTree),
+      new RegExp(secretProviderId)
+    )
+
+    // Serialize through the production RSC Flight serializer bundled with Next.js.
+    const rscScript = [
+      'import React from "react";',
+      'import rsdw from "next/dist/compiled/react-server-dom-webpack/server.edge";',
+      'import { buildSourceNoticeLines } from "./lib/tfl/source-notice";',
+      "const secret = process.env.RSC_TEST_SECRET;",
+      "const lines = buildSourceNoticeLines([{",
+      '  type: "missing-credentials",',
+      "  providerId: secret,",
+      '  name: "Custom feed",',
+      "  credentials: {",
+      '    kind: "api-key",',
+      "    envVars: [],",
+      "    configKeys: [],",
+      "    free: true,",
+      '    signupUrl: "",',
+      '    docsUrl: "",',
+      '    summary: "Register for a key.",',
+      "  },",
+      '  affects: ["vehicle-positions"],',
+      '}], "developer");',
+      "const tree = React.createElement(",
+      '  "div",',
+      "  null,",
+      "  lines.map((line) =>",
+      '    React.createElement("div", { key: line.key, "data-issue": line.type }, line.headline, line.detail, line.hint)',
+      "  )",
+      ");",
+      "const stream = rsdw.renderToReadableStream(tree, {});",
+      "process.stdout.write(await new Response(stream).text());",
+    ].join("\n")
+
+    const payload = execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", "-e", rscScript],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          RSC_TEST_SECRET: secretProviderId,
+        },
+        encoding: "utf8",
+      }
+    )
+    assert.match(payload, /Custom feed is off/)
+    assert.doesNotMatch(payload, new RegExp(secretProviderId))
+  })
+
+  it("rejects recognized secret prefixes in ordinary text and links while keeping API_REFERENCE_KEY", () => {
+    const prose = "Use sk_live_AbCdEfGhIjKl"
+    assert.doesNotMatch(
+      render([{ ...SAMPLES["unsupported-runtime"], relayHint: prose }]),
+      /sk_live_AbCdEfGhIjKl/
+    )
+    assert.doesNotMatch(
+      render([{ ...SAMPLES.stale, name: prose }]),
+      /sk_live_AbCdEfGhIjKl/
+    )
+    assert.doesNotMatch(
+      render([
+        {
+          ...SAMPLES["missing-credentials"],
+          credentials: { ...BODS, summary: prose },
+        },
+      ]),
+      /sk_live_AbCdEfGhIjKl/
+    )
+    assert.doesNotMatch(scrubSecrets(prose), /sk_live_AbCdEfGhIjKl/)
+
+    for (const href of [
+      "/docs?x=sk_live_AbCdEfGhIjKl",
+      "/docs/sk_live_AbCdEfGhIjKl",
+      "/docs?x=api_live_AbCdEfGhIjKl",
+      "/docs?x=api_12345678",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?x=sk_live_AbCdEfGhIjKl",
+          docsUrl: "/docs/sk_live_AbCdEfGhIjKl",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /sk_live_AbCdEfGhIjKl|<a /)
+
+    // Legitimate API-prefixed configuration names and docs slugs survive.
+    const customApi = text(
+      render([
+        {
+          type: "missing-credentials",
+          providerId: "custom-api",
+          name: "Custom API",
+          credentials: {
+            ...BODS,
+            envVars: ["API_REFERENCE_KEY"],
+            configKeys: ["apiReferenceKey"],
+            docsUrl: "/docs/api-reference-guide",
+          },
+          affects: ["vehicle-positions"],
+        },
+      ])
+    )
+    assert.match(customApi, /API_REFERENCE_KEY/)
+    assert.match(customApi, /apiReferenceKey/)
+    assert.equal(
+      safeHref("/docs/api-reference-guide")?.href,
+      "/docs/api-reference-guide"
+    )
+  })
+
+  it("rejects authorization, bracket-delimited, and encoded secret parameters in links", () => {
+    for (const href of [
+      "/docs?authorization=demo123",
+      "/docs?proxy-authorization=demo123",
+      "/docs?cookie=sid123",
+      "/docs?credentials[password]=hunter2",
+      "https://id.example/#credentials%5Bpassword%5D=hunter2",
+      "/docs?user.api_key=demo123",
+      "https://user:pass@example.com/docs",
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
+
+    for (const href of [
+      "/docs?section=auth-guide",
+      "/docs#overview",
+      "https://example.com/?monkey=abc&page=2",
+      "/docs?design=1",
+    ]) {
+      assert.equal(safeHref(href)?.href, href, href)
+    }
+
+    const html = render([
+      {
+        ...SAMPLES["missing-credentials"],
+        credentials: {
+          ...BODS,
+          signupUrl: "/docs?authorization=demo123",
+          docsUrl: "https://id.example/#credentials%5Bpassword%5D=hunter2",
+        },
+      },
+    ])
+    assert.doesNotMatch(html, /demo123|hunter2|<a /)
   })
 })
