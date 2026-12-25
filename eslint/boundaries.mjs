@@ -55,22 +55,43 @@ const literalSpecifier = (rawSpecifier) => {
 }
 
 /**
- * The literal reading with "." and ".." segments resolved, as resolvers
- * normalise the path before looking it up: "@/lib/utils#x/../version/." and
- * "@/lib/utils#x/../version/nested/.." both name lib/version. A trailing "/"
- * stays, so a path that still ends in "/" remains a directory specifier.
+ * The literal reading as written, before "." and ".." segments are resolved.
+ * The segments are resolved only after the "@/components/tfl/*" alias maps to
+ * registry/tfl/*, so "@/components/tfl/arrivals/chip-text#x/../../../probe"
+ * still reaches registry/probe through that alias.
  */
-const normalizedLiteralSpecifier = (rawSpecifier) => {
-  const literal = literalSpecifier(rawSpecifier)
-  if (literal === null) return null
-  const alias = literal.startsWith("@/")
-  const body = alias ? literal.slice(2) : literal
-  let normalized = path.posix.normalize(body)
-  // "./a/." normalises to "a"; keep it relative so it still resolves from the importer.
-  if (!alias && /^\.\.?\//.test(body) && !/^\.\.?(\/|$)/.test(normalized)) {
-    normalized = "./" + normalized
-  }
-  return alias ? "@/" + normalized : normalized
+const rawLiteralSpecifier = (rawSpecifier) => literalSpecifier(rawSpecifier)
+
+/** Drop trailing "/" characters, keeping a lone root "/". */
+const stripTrailingSlashes = (value) => {
+  const stripped = value.replace(/\/+$/, "")
+  return stripped === "" && value !== "" ? "/" : stripped
+}
+
+/**
+ * The path a specifier names once "." and ".." segments are resolved and
+ * trailing "/" characters are dropped, as resolvers normalise the path before
+ * looking it up: "@/lib/utils#x/../version/.", ".../version/nested/.." and
+ * ".../version/./" all name lib/version. Only used to classify the path, never
+ * to look it up, so the alias prefix stays intact for mapping.
+ */
+const resolvedSpecifierPath = (specifier, literal = false) =>
+  stripTrailingSlashes(path.posix.normalize(normalizeSpecifier(specifier, literal)))
+
+/** Paths that name a directory itself: ".", "..", "/", "./" and "../" forms. */
+const DIRECTORY_PATH = /^(?:\.{1,2}(?:\/\.\.)*(?:\/\.)?|\/|\.)$/
+
+/**
+ * Whether "." and ".." segments or a trailing "/" make a plain specifier name
+ * a directory, while the resolved path names a file or folder by name, as in
+ * "@/lib/tfl/client/." or "@/lib/tfl/client/nested/..". Resolvers reach
+ * lib/tfl/client.ts through both, so the server graph follows that file too.
+ */
+const namesResolvedPath = (specifier) => {
+  if (literalSpecifier(specifier) !== null) return false
+  const clean = normalizeSpecifier(specifier)
+  if (!isDirectorySpecifier(clean)) return false
+  return !DIRECTORY_PATH.test(resolvedSpecifierPath(clean))
 }
 
 /**
@@ -80,6 +101,9 @@ const normalizedLiteralSpecifier = (rawSpecifier) => {
  */
 const isDirectorySpecifier = (specifier, literal = false) => {
   const clean = normalizeSpecifier(specifier, literal)
+  // A literal reading resolves "." and ".." first, and a trailing "/" does not
+  // make it a directory: ".../version/./" and ".../version/" name lib/version.
+  if (literal) return DIRECTORY_PATH.test(resolvedSpecifierPath(clean, true))
   return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
 }
 
@@ -96,8 +120,8 @@ const isRelativeSpecifier = (specifier, literal = false) => {
 
 /** An emitted .js specifier can name the .ts source it was compiled from. */
 const EMITTED_TO_SOURCE = {
-  ".js": [".ts", ".tsx", ".mjs", ".cjs"],
-  ".jsx": [".tsx", ".ts"],
+  ".js": [".ts", ".tsx", ".jsx"],
+  ".jsx": [".tsx", ".ts", ".js"],
   ".mjs": [".mts"],
   ".cjs": [".cts"],
 }
@@ -319,7 +343,13 @@ const runtimeSpecifiers = (sourceFile) => {
 }
 
 /** File on disk a local specifier names, as an absolute path, or null. */
-const localFile = (fromFile, rawSpecifier, literal = false, includeAssets = false) => {
+const localFile = (
+  fromFile,
+  rawSpecifier,
+  literal = false,
+  includeAssets = false,
+  resolvedPath = false
+) => {
   const specifier = normalizeSpecifier(rawSpecifier, literal)
   const bases = []
   if (specifier.startsWith("@/")) {
@@ -332,14 +362,21 @@ const localFile = (fromFile, rawSpecifier, literal = false, includeAssets = fals
   } else if (isRelativeSpecifier(specifier, literal)) {
     bases.push(path.resolve(path.dirname(fromFile), specifier))
   } else return null
-  const directoryOnly = isDirectorySpecifier(specifier, literal)
-  for (const base of bases) {
+  const directoryOnly = !resolvedPath && isDirectorySpecifier(specifier, literal)
+  // path.join keeps a trailing "/", which would turn base + ".ts" into "version/.ts".
+  const withoutTrailingSlash = (base) =>
+    base.length > 1 && base.endsWith("/") ? base.replace(/\/+$/, "") || "/" : base
+  // Registry imports may name assets, so their directory index lookup includes
+  // index.json and index.css as well as source files.
+  const indexExtensions = includeAssets ? EXTENSIONS.slice(1) : EXTENSIONS.slice(1, -2)
+  for (const joined of bases) {
+    const base = withoutTrailingSlash(joined)
     if (!directoryOnly) {
       for (const candidate of localCandidates(base)) {
         if ((includeAssets || SOURCE_FILE.test(candidate)) && isFile(candidate)) return candidate
       }
     }
-    for (const ext of EXTENSIONS.slice(1, -2)) {
+    for (const ext of indexExtensions) {
       if (isFile(path.join(base, "index" + ext))) return path.join(base, "index" + ext)
     }
   }
@@ -352,19 +389,28 @@ const localFile = (fromFile, rawSpecifier, literal = false, includeAssets = fals
  * Resolvers try the request as written before its query or fragment reading.
  */
 const literalFile = (fromFile, rawSpecifier) => {
-  const literal = normalizedLiteralSpecifier(rawSpecifier)
+  const literal = rawLiteralSpecifier(rawSpecifier)
   if (literal === null) return null
   const file = localFile(fromFile, literal, true)
   return file && file !== localFile(fromFile, rawSpecifier) ? file : null
 }
 
-/** Files on disk a local specifier can name: its stripped reading, then its literal one. */
+/** The file a plain directory-like specifier names once its path is resolved, or null. */
+const resolvedPathFile = (fromFile, rawSpecifier) =>
+  namesResolvedPath(rawSpecifier) ? localFile(fromFile, rawSpecifier, false, false, true) : null
+
+/**
+ * Files on disk a local specifier can name: its stripped reading, its literal
+ * one, and the file a plain directory-like specifier reaches once resolved.
+ */
 const localFiles = (fromFile, rawSpecifier) => {
   const files = []
   const file = localFile(fromFile, rawSpecifier)
   if (file) files.push(file)
   const literal = literalFile(fromFile, rawSpecifier)
   if (literal) files.push(literal)
+  const resolved = resolvedPathFile(fromFile, rawSpecifier)
+  if (resolved && !files.includes(resolved)) files.push(resolved)
   return files
 }
 
@@ -479,12 +525,22 @@ const isServerOnly = (filename, rawSpecifier, client) => {
   if (isServerOnlyReading(filename, normalizeSpecifier(rawSpecifier), client, false)) return true
   // TypeScript can resolve "?" and "#" as path characters, so a literal reading
   // that names an existing file counts too.
-  const literal = normalizedLiteralSpecifier(rawSpecifier)
-  return (
+  const literal = rawLiteralSpecifier(rawSpecifier)
+  if (
     literal !== null &&
     localFile(filename, literal, true) !== null &&
     isServerOnlyReading(filename, literal, client, true)
-  )
+  ) {
+    return true
+  }
+  // A plain "@/lib/tfl/client/." is a directory specifier, but resolvers reach
+  // lib/tfl/client.ts through it, so check the file at the resolved path too.
+  if (!namesResolvedPath(rawSpecifier)) return false
+  const file = localFile(filename, rawSpecifier, false, false, true)
+  if (!file) return false
+  const target = stripExtension(toRepoPath(file))
+  if (knownServerOnly(target)) return true
+  return client && serverGraph.isServerOnlyFile(file)
 }
 
 const registry = JSON.parse(fs.readFileSync(path.join(ROOT, "registry.json"), "utf8"))
@@ -649,7 +705,7 @@ const isUnshippedRegistryImport = (filename, rawSpecifier) => {
   // that names an existing file must be shipped too.
   // Registry files may import assets such as registry.json, so the literal
   // lookup here accepts any file, unlike the server graph's source-only lookup.
-  const literal = normalizedLiteralSpecifier(rawSpecifier)
+  const literal = rawLiteralSpecifier(rawSpecifier)
   return (
     literal !== null &&
     localFile(filename, literal, true, true) !== null &&

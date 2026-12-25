@@ -95,13 +95,29 @@ const depName = (dep: string): string | undefined => {
   return match?.[1]
 }
 
+/** Errors that mean a file or directory vanished, as a concurrent run's temp files do. */
+const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | null)?.code === "ENOENT" ||
+  (error as NodeJS.ErrnoException | null)?.code === "ENOTDIR"
+
+/**
+ * Errors that mean a candidate cannot name a file at all: a path or segment
+ * longer than the filesystem allows. Speculative lookups of query contents
+ * treat these as "no such file" instead of aborting the check.
+ */
+const isImpossiblePath = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | null)?.code === "ERR_INVALID_ARG_VALUE" ||
+  (error as NodeJS.ErrnoException | null)?.code === "ENAMETOOLONG"
+
 const isFile = (candidate: string): boolean => {
   // A NUL byte cannot name a file; treat it as "no such file" like any failed lookup.
   if (candidate.includes("\0")) return false
   try {
     return statSync(candidate).isFile()
-  } catch {
-    return false
+  } catch (error) {
+    // Genuine filesystem errors, such as EACCES or EIO, still stop the check.
+    if (isMissing(error) || isImpossiblePath(error)) return false
+    throw error
   }
 }
 
@@ -129,28 +145,26 @@ const literalSpecifier = (rawSpecifier: string): string | null => {
 }
 
 /**
- * The literal reading with "." and ".." segments resolved, as resolvers
- * normalise the path before looking it up: "@/lib/utils#x/../version/." and
- * "@/lib/utils#x/../version/nested/.." both name lib/version. A trailing "/"
- * stays, so a path that still ends in "/" remains a directory specifier.
+ * The literal reading as written, before "." and ".." segments are resolved.
+ * The segments are resolved only after the "@/components/tfl/*" alias maps to
+ * registry/tfl/*, so "@/components/tfl/arrivals/chip-text#x/../../../probe"
+ * still reaches registry/probe through that alias.
  */
-const normalizedLiteralSpecifier = (rawSpecifier: string): string | null => {
-  const literal = literalSpecifier(rawSpecifier)
-  if (literal === null) return null
-  const alias = literal.startsWith("@/")
-  const body = alias ? literal.slice(2) : literal
-  let normalized = posix.normalize(body)
-  // "./a/." normalises to "a"; keep it relative so it still resolves from the importer.
-  if (!alias && /^\.\.?\//.test(body) && !/^\.\.?(\/|$)/.test(normalized)) {
-    normalized = "./" + normalized
-  }
-  return alias ? "@/" + normalized : normalized
+const rawLiteralSpecifier = (rawSpecifier: string): string | null => literalSpecifier(rawSpecifier)
+
+/** Drop trailing "/" characters, keeping a lone root "/". */
+const stripTrailingSlashes = (value: string): string => {
+  const stripped = value.replace(/\/+$/, "")
+  return stripped === "" && value !== "" ? "/" : stripped
 }
+
+/** Paths that name a directory itself: ".", "..", "/", "./" and "../" forms. */
+const DIRECTORY_PATH = /^(?:\.{1,2}(?:\/\.\.)*(?:\/\.)?|\/|\.)$/
 
 /** An emitted .js specifier can name the .ts source it was compiled from. */
 const EMITTED_TO_SOURCE: Record<string, string[]> = {
-  ".js": [".ts", ".tsx", ".mjs", ".cjs"],
-  ".jsx": [".tsx", ".ts"],
+  ".js": [".ts", ".tsx", ".jsx"],
+  ".jsx": [".tsx", ".ts", ".js"],
   ".mjs": [".mts"],
   ".cjs": [".cts"],
 }
@@ -170,6 +184,11 @@ const localCandidates = (base: string): string[] => {
  */
 const isDirectorySpecifier = (specifier: string, literal = false): boolean => {
   const clean = normalizeSpecifier(specifier, literal)
+  // A literal reading resolves "." and ".." first, and a trailing "/" does not
+  // make it a directory: ".../version/./" and ".../version/" name lib/version.
+  if (literal) {
+    return DIRECTORY_PATH.test(stripTrailingSlashes(posix.normalize(clean)))
+  }
   return clean.endsWith("/") || /(?:^|\/)\.\.?$/.test(clean)
 }
 
@@ -203,7 +222,9 @@ const resolveLocal = (
     bases.push(resolve(ROOT, dirname(fromFile), specifier))
   } else return undefined
   const directoryOnly = isDirectorySpecifier(specifier, literal)
-  for (const base of bases) {
+  // path.join keeps a trailing "/", which would turn base + ".ts" into "version/.ts".
+  for (const joined of bases) {
+    const base = joined.length > 1 && joined.endsWith("/") ? joined.replace(/\/+$/, "") || "/" : joined
     if (!directoryOnly) {
       for (const candidate of localCandidates(base)) {
         if (isFile(candidate)) return relative(ROOT, candidate)
@@ -227,7 +248,7 @@ const isLocalSpecifier = (specifier: string, literal = false): boolean => {
  * request as written before its query or fragment reading.
  */
 const literalReading = (fromFile: string, rawSpecifier: string): string | null => {
-  const literal = normalizedLiteralSpecifier(rawSpecifier)
+  const literal = rawLiteralSpecifier(rawSpecifier)
   if (literal === null) return null
   const file = resolveLocal(fromFile, literal, true)
   return file !== undefined && file !== resolveLocal(fromFile, rawSpecifier) ? literal : null

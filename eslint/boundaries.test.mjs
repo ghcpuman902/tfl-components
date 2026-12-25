@@ -1502,3 +1502,292 @@ describe("registry checks follow each owner's installed target", () => {
     })
   }
 })
+
+describe("literal and plain readings resolve trailing slashes, aliases and emitted extensions", () => {
+  const files = [
+    "registry/tfl/arrivals/arrivals-board-view.tsx",
+    "registry/tfl/arrivals/arrivals-bound-group.tsx",
+  ]
+  const helperFile = "lib/tfl/arrivals-prepare.ts"
+  const gapsFor = async (file, source) => {
+    const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+    return findRegistryImportGaps({ [file]: "\n" + source + "\n" }).filter((gap) => gap.includes(file))
+  }
+  const exportOf = (specifier) => "export { APP_VERSION } from " + JSON.stringify(specifier)
+  const registryCount = (messages) => messages.filter(({ message }) => message.startsWith("registry/")).length
+
+  // Runs ESLint and the standalone checker in a fresh process, with optional
+  // extra files that exist only while the child runs.
+  const freshResults = (sources, extraFiles = {}) => {
+    const created = []
+    try {
+      for (const [file, text] of Object.entries(extraFiles)) {
+        assert.ok(!fs.existsSync(file), file + " already exists")
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, text, { flag: "wx" })
+        created.push(file)
+      }
+      const script = [
+        'import { ESLint } from "eslint"',
+        'import { findRegistryImportGaps } from "./scripts/check-registry-imports.ts"',
+        "const eslint = new ESLint()",
+        "const out = []",
+        "for (const [filePath, source] of " + JSON.stringify(sources) + ") {",
+        "  const [result] = await eslint.lintText(source, { filePath })",
+        '  const messages = result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/"))',
+        '  const name = filePath.split("/").pop().replace(/\\.tsx?$/, "")',
+        "  const gaps = findRegistryImportGaps({ [filePath]: \"\\n\" + source + \"\\n\" }).filter((gap) => gap.includes(name))",
+        "  out.push([",
+        "    result.messages.some(({ fatal }) => fatal) ? \"parse error\" : messages.length,",
+        "    gaps.length,",
+        "  ])",
+        "}",
+        "console.log(JSON.stringify(out))",
+      ].join("\n")
+      const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+        encoding: "utf8",
+      })
+      assert.equal(run.status, 0, run.stderr)
+      return JSON.parse(run.stdout)
+    } finally {
+      for (const file of created.reverse()) fs.rmSync(file, { force: true })
+      for (const file of Object.keys(extraFiles)) {
+        const dir = path.dirname(file)
+        if (dir === "lib/demo" && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  }
+
+  // Trailing "/" and "/./" do not make a literal reading a directory specifier.
+  const trailingSlashReadings = [
+    "@/lib/utils#x/../version/./",
+    "@/lib/utils#x/../version/",
+    "@/lib/utils#x/../version//",
+    "@/lib/utils#x/../../registry.json/./",
+    "@/lib/utils#x/../../registry.json/",
+  ]
+
+  for (const file of files) {
+    for (const specifier of trailingSlashReadings) {
+      it("rejects trailing-slash literal reading " + JSON.stringify(specifier) + " in " + file, async () => {
+        const source = exportOf(specifier)
+        assert.equal(registryCount(await boundaryMessages(file, source)), 1)
+        assert.equal((await gapsFor(file, source)).length, 3)
+      })
+    }
+  }
+
+  for (const specifier of trailingSlashReadings) {
+    it("registry import check rejects trailing-slash literal reading " + JSON.stringify(specifier) + " in " + helperFile, async () => {
+      assert.equal((await gapsFor(helperFile, exportOf(specifier))).length, 3)
+    })
+  }
+
+  it("client boundary rejects trailing-slash literal readings of lib/tfl/client, directly and through helpers", () => {
+    const sources = []
+    const specifiers = ["@/lib/utils#x/../tfl/client/./", "@/lib/utils#x/../tfl/client/"]
+    const helpers = []
+    try {
+      specifiers.forEach((specifier, index) => {
+        const direct = '"use client"\nimport ' + JSON.stringify(specifier)
+        sources.push(["app/fixture.tsx", direct])
+        for (const kind of ["eager", "lazy"]) {
+          const helper = "lib/.r14-" + kind + "-literal-" + index + ".ts"
+          fs.writeFileSync(helper, "export * from " + JSON.stringify(specifier) + "\n", { flag: "wx" })
+          helpers.push(helper)
+          const alias = "@/" + helper.replace(/\.ts$/, "")
+          sources.push([
+            "app/fixture.tsx",
+            kind === "eager"
+              ? '"use client"\nimport ' + JSON.stringify(alias)
+              : '"use client"\nexport const load = () => import(' + JSON.stringify(alias) + ")",
+          ])
+        }
+      })
+      const results = freshResults(sources)
+      results.forEach(([count], index) => assert.equal(count, 1, index + ": " + JSON.stringify(results)))
+    } finally {
+      for (const helper of helpers) fs.rmSync(helper, { force: true })
+    }
+  })
+
+  // Plain specifiers ending in "/." or "/nested/.." resolve to the file, as TypeScript resolves them.
+  it("client boundary rejects plain directory-like imports of lib/tfl/client, directly and through helpers", () => {
+    const sources = []
+    const specifiers = ["@/lib/tfl/client/.", "@/lib/tfl/client/nested/..", "@/lib/tfl/client/"]
+    const helpers = []
+    try {
+      specifiers.forEach((specifier, index) => {
+        sources.push(["app/fixture.tsx", '"use client"\nexport { getTflClient } from ' + JSON.stringify(specifier)])
+        sources.push(["lib/tfl/fixture.ts", '"use client"\nexport { getTflClient } from ' + JSON.stringify(specifier)])
+        for (const kind of ["eager", "lazy"]) {
+          const helper = "lib/.r14-" + kind + "-plain-" + index + ".ts"
+          fs.writeFileSync(helper, "export * from " + JSON.stringify(specifier) + "\n", { flag: "wx" })
+          helpers.push(helper)
+          const alias = "@/" + helper.replace(/\.ts$/, "")
+          sources.push([
+            "app/fixture.tsx",
+            kind === "eager"
+              ? '"use client"\nimport ' + JSON.stringify(alias)
+              : '"use client"\nexport const load = () => import(' + JSON.stringify(alias) + ")",
+          ])
+        }
+      })
+      sources.push(["app/fixture.tsx", '"use client"\nimport "@/lib/utils"'])
+      const results = freshResults(sources)
+      results.slice(0, -1).forEach(([count], index) => assert.equal(count, 1, index + ": " + JSON.stringify(results)))
+      assert.equal(results.at(-1)[0], 0, JSON.stringify(results))
+    } finally {
+      for (const helper of helpers) fs.rmSync(helper, { force: true })
+    }
+  })
+
+  // The "@/components/tfl/*" alias maps to registry/tfl/* before ".." segments resolve.
+  const aliasReadings = [
+    "@/components/tfl/arrivals/chip-text#x/../../../LICENSE",
+    "@/components/tfl/arrivals/chip-text?x/../../../LICENSE",
+  ]
+
+  for (const file of files) {
+    for (const specifier of aliasReadings) {
+      it("rejects alias literal reading " + JSON.stringify(specifier) + " in " + file, async () => {
+        const source = "import " + JSON.stringify(specifier)
+        assert.equal(registryCount(await boundaryMessages(file, source)), 1)
+        assert.equal((await gapsFor(file, source)).length, 3)
+      })
+    }
+  }
+
+  it("registry import check rejects alias literal readings that climb out of registry/tfl in " + helperFile, async () => {
+    for (const specifier of aliasReadings) {
+      assert.equal((await gapsFor(helperFile, "import " + JSON.stringify(specifier))).length, 3)
+    }
+  })
+
+  it("finds a virtual registry/probe.ts through the alias, in registry files and client code", () => {
+    const specifier = "@/components/tfl/arrivals/chip-text#x/../../../probe"
+    const eager = "lib/.r14-eager-probe.ts"
+    const lazy = "lib/.r14-lazy-probe.ts"
+    const sources = [
+      ...files.map((file) => [file, "import " + JSON.stringify(specifier)]),
+      [helperFile, "import " + JSON.stringify(specifier)],
+      ["app/fixture.tsx", '"use client"\nimport ' + JSON.stringify(specifier)],
+      ["app/fixture.tsx", '"use client"\nimport "@/' + eager.replace(/\.ts$/, "") + '"'],
+      ["app/fixture.tsx", '"use client"\nexport const load = () => import("@/' + lazy.replace(/\.ts$/, "") + '")'],
+    ]
+    const results = freshResults(sources, {
+      "registry/probe.ts": 'import "node:fs"\n',
+      [eager]: "export * from " + JSON.stringify(specifier) + "\n",
+      [lazy]: "export * from " + JSON.stringify(specifier) + "\n",
+    })
+    assert.deepEqual(results, [[2, 3], [2, 3], [0, 3], [1, 0], [1, 0], [1, 0]], JSON.stringify(results))
+  })
+
+  it("resolves .js and .jsx literal readings to each other, but not .js to .mjs", () => {
+    const specifiers = [
+      "@/lib/utils#x/../onlyjs.jsx",
+      "@/lib/utils#x/../onlyjsx.js",
+      "@/lib/utils#x/../onlym.mjs",
+      "@/lib/utils#x/../onlyc.cjs",
+      "@/lib/utils#x/../../eslint.config.js",
+    ]
+    const sources = specifiers.flatMap((specifier) => [
+      ...files.map((file) => [file, exportOf(specifier)]),
+      [helperFile, exportOf(specifier)],
+      ["app/fixture.tsx", '"use client"\nimport ' + JSON.stringify(specifier)],
+    ])
+    const results = freshResults(sources, {
+      "lib/onlyjs.js": 'import "node:fs"\n',
+      "lib/onlyjsx.jsx": 'import "node:fs"\n',
+      "lib/onlym.mts": 'import "node:fs"\n',
+      "lib/onlyc.cts": 'import "node:fs"\n',
+    })
+    assert.deepEqual(
+      results,
+      [
+        [2, 3], [2, 3], [0, 3], [1, 0],
+        [2, 3], [2, 3], [0, 3], [1, 0],
+        [2, 3], [2, 3], [0, 3], [1, 0],
+        [2, 3], [2, 3], [0, 3], [1, 0],
+        [0, 0], [0, 0], [0, 0], [0, 0],
+      ],
+      JSON.stringify(results)
+    )
+  })
+
+  it("client boundary follows .js and .jsx literal readings through helpers", () => {
+    const specifiers = ["@/lib/utils#x/../onlyjs.jsx", "@/lib/utils#x/../onlyjsx.js"]
+    const extra = {
+      "lib/onlyjs.js": 'import "node:fs"\n',
+      "lib/onlyjsx.jsx": 'import "node:fs"\n',
+    }
+    const sources = []
+    specifiers.forEach((specifier, index) => {
+      for (const kind of ["eager", "lazy"]) {
+        const helper = "lib/.r14-" + kind + "-ext-" + index + ".ts"
+        extra[helper] = "export * from " + JSON.stringify(specifier) + "\n"
+        const alias = "@/" + helper.replace(/\.ts$/, "")
+        sources.push([
+          "app/fixture.tsx",
+          kind === "eager"
+            ? '"use client"\nimport ' + JSON.stringify(alias)
+            : '"use client"\nexport const load = () => import(' + JSON.stringify(alias) + ")",
+        ])
+      }
+    })
+    const results = freshResults(sources, extra)
+    assert.deepEqual(results, [[1, 0], [1, 0], [1, 0], [1, 0]], JSON.stringify(results))
+  })
+
+  it("finds a virtual index.json through an extensionless literal reading", () => {
+    const sources = files.map((file) => [file, "import " + JSON.stringify("@/lib/utils#x/../demo")])
+    sources.push([helperFile, "import " + JSON.stringify("@/lib/utils#x/../demo")])
+    const results = freshResults(sources, { "lib/demo/index.json": "{}\n" })
+    assert.deepEqual(results, [[1, 3], [1, 3], [0, 3]], JSON.stringify(results))
+  })
+
+  it("registry import check rethrows genuine filesystem errors and treats missing paths as absent", () => {
+    const script = [
+      'import fs from "node:fs"',
+      'import { syncBuiltinESMExports } from "node:module"',
+      "const real = fs.statSync",
+      "let fault = null",
+      "fs.statSync = (candidate, ...args) => {",
+      '  if (fault && String(candidate).endsWith("/lib/version.ts")) {',
+      '    throw Object.assign(new Error(fault + ": injected"), { code: fault })',
+      "  }",
+      "  return real(candidate, ...args)",
+      "}",
+      "syncBuiltinESMExports()",
+      'const { findRegistryImportGaps } = await import("./scripts/check-registry-imports.ts")',
+      "const out = {}",
+      'const file = "registry/tfl/arrivals/arrivals-board-view.tsx"',
+      'for (const code of [null, "ENOENT", "ENOTDIR", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE", "EIO", "EACCES", "ELOOP", "EPERM", "EMFILE"]) {',
+      "  fault = code",
+      "  try {",
+      "    const gaps = findRegistryImportGaps({ [file]: '\\nexport { APP_VERSION } from \"@/lib/utils#x/../version\"\\n' })",
+      "    out[code] = gaps.filter((gap) => gap.includes(file)).length",
+      "  } catch (error) {",
+      '    out[code] = "threw " + error.code',
+      "  }",
+      "}",
+      "console.log(JSON.stringify(out))",
+    ].join("\n")
+    const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+      encoding: "utf8",
+    })
+    assert.equal(run.status, 0, run.stderr)
+    assert.deepEqual(JSON.parse(run.stdout), {
+      null: 3,
+      ENOENT: 0,
+      ENOTDIR: 0,
+      ENAMETOOLONG: 0,
+      ERR_INVALID_ARG_VALUE: 0,
+      EIO: "threw EIO",
+      EACCES: "threw EACCES",
+      ELOOP: "threw ELOOP",
+      EPERM: "threw EPERM",
+      EMFILE: "threw EMFILE",
+    })
+  })
+})
