@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { ESLint } from "eslint"
@@ -333,6 +335,98 @@ describe("registry components/ui imports must be declared shadcn dependencies", 
   ]) {
     it(`allows ${JSON.stringify(source)} in ${owner}`, async () => {
       assert.deepEqual(await boundaryMessages(owner, source), [])
+    })
+  }
+})
+
+describe("client boundary follows wrapped imports through intermediate helpers", () => {
+  const dir = "lib/tfl/boundary-fixtures"
+  const helpers = {
+    plain: 'export const load = () => import("node:fs")',
+    parens: 'export const load = () => import(("node:fs"))',
+    asConst: 'export const load = () => import("node:fs" as const)',
+    satisfies: 'export const load = () => import(("node:fs") satisfies string)',
+    nonNull: 'export const load = () => import("node:fs"!)',
+    angle: 'export const load = () => import(<string>"node:fs")',
+    requireParens: 'export const load = () => require(("node:fs"))',
+    nested: 'export const load = () => import(("node:fs" as const)!)',
+    safe: 'export const load = () => import(("@/lib/utils"))',
+  }
+
+  // The server graph is built once when the config loads, so the helpers are
+  // written first and linted in a fresh process.
+  const lintHelpers = () => {
+    fs.mkdirSync(dir, { recursive: true })
+    try {
+      for (const [name, source] of Object.entries(helpers)) {
+        fs.writeFileSync(`${dir}/${name}.ts`, `${source}\n`)
+      }
+      const script = `
+        import { ESLint } from "eslint"
+        const eslint = new ESLint()
+        const out = {}
+        for (const name of ${JSON.stringify(Object.keys(helpers))}) {
+          const [result] = await eslint.lintText(
+            '"use client"\\nimport { load } from "@/${dir}/' + name + '"',
+            { filePath: "app/fixture.tsx" }
+          )
+          out[name] = result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")).length
+        }
+        console.log(JSON.stringify(out))
+      `
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+      })
+      assert.equal(run.status, 0, run.stderr)
+      return JSON.parse(run.stdout)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it("rejects a \"use client\" import of a helper whose dynamic import or require is wrapped", () => {
+    const counts = lintHelpers()
+    for (const name of Object.keys(helpers)) {
+      if (name === "safe") assert.equal(counts[name], 0, name)
+      else assert.ok(counts[name] > 0, `${name}: ${JSON.stringify(counts)}`)
+    }
+  })
+})
+
+describe("client boundary server-only lib/tfl modules found by the env audit", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { fetchFreshArrivals } from "@/lib/tfl/fresh-arrivals"`],
+    ["app/fixture.tsx", `${CLIENT}import { fetchFreshArrivals } from "../lib/tfl/fresh-arrivals.js"`],
+    ["components/fixture.ts", 'import { fetchFreshArrivals } from "@/lib/tfl/fresh-arrivals"'],
+    ["app/fixture.tsx", `${CLIENT}import { isObservatoryCronAuthorized } from "@/lib/tfl/observatory/cron-auth"`],
+    ["hooks/fixture.ts", 'import { isObservatoryCronAuthorized } from "@/lib/tfl/observatory/cron-auth"'],
+    ["app/fixture.tsx", `${CLIENT}import { getDockEBikes } from "@/lib/tfl/santander-ebikes"`],
+    ["lib/tfl/fixture.ts", `${CLIENT}import { getDockEBikes } from "./santander-ebikes"`],
+    ["app/fixture.tsx", `${CLIENT}import { sendObservatoryAlerts } from "@/lib/tfl/observatory/email"`],
+    ["app/fixture.mts", `${CLIENT}import { headers } from "next/headers"`],
+    ["lib/tfl/fixture.mts", `${CLIENT}const fs = import(("node:fs"))`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  for (const [file, source] of [
+    ["app/fixture.tsx", 'import { fetchFreshArrivals } from "@/lib/tfl/fresh-arrivals"'],
+    ["app/fixture.tsx", `${CLIENT}import type { DockEBikes } from "@/lib/tfl/santander-ebikes"`],
+    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand"`],
+    // bods-siri-vm reads BODS_API_KEY, but client hooks share its pure helpers.
+    ["hooks/use-live-vehicle-tracking.ts", null],
+    ["app/fixture.mts", `${CLIENT}import { cn } from "@/lib/utils"`],
+  ]) {
+    it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
+      if (source === null) {
+        const [result] = await projectEslint.lintFiles([file])
+        assert.deepEqual(result.messages.filter(({ ruleId }) => ruleId?.startsWith("boundaries/")), [])
+        return
+      }
+      assert.deepEqual(await boundaryMessages(file, source), [])
     })
   }
 })

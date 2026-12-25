@@ -1,6 +1,7 @@
 import assert, { AssertionError } from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { describe, it } from "node:test"
+import { stripVTControlCharacters } from "node:util"
 import * as arrivalsEmpty from "@/lib/tfl/arrivals-empty"
 import * as boardPanelHold from "@/lib/tfl/board-panel-hold"
 import * as boardSetupState from "@/lib/tfl/board-setup-state"
@@ -90,7 +91,8 @@ describe("the test runner output shows the fix", () => {
       ["--import", "tsx", "--test", "--test-isolation=none", fixture],
       { encoding: "utf8" }
     )
-    const output = run.stdout + run.stderr
+    // FORCE_COLOR makes Node colour the diff, as in "actual: \x1b[33m41".
+    const output = stripVTControlCharacters(run.stdout + run.stderr)
     assert.notEqual(
       run.status,
       0,

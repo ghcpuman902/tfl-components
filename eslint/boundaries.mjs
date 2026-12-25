@@ -133,6 +133,21 @@ const scriptKind = (file) =>
       ? ts.ScriptKind.JS
       : ts.ScriptKind.TS
 
+const unwrapExpression = (node) => {
+  let current = node
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current))
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
 const literalText = (node) =>
   node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null
 
@@ -184,7 +199,8 @@ const runtimeSpecifiers = (sourceFile) => {
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))
     ) {
-      const text = literalText(node.arguments[0])
+      // Same unwrapping as the ESLint visitor: import(("node:fs")), "node:fs" as const, and so on.
+      const text = literalText(unwrapExpression(node.arguments[0]))
       if (text) out.push(text)
     }
     ts.forEachChild(node, visit)
@@ -222,6 +238,11 @@ const knownServerOnly = (target) =>
   /^lib\/redis$/.test(target) ||
   /^lib\/landing\/(?:font-metrics|tagline-gate)$/.test(target) ||
   target === "lib/tfl/homepage-live/fixture" ||
+  // Server operations that read a secret or call a server-only upstream
+  // without importing a Node builtin, so the graph cannot find them itself.
+  /^lib\/tfl\/(?:fresh-arrivals|santander-ebikes|observatory\/(?:cron-auth|email))$/.test(
+    target
+  ) ||
   // lib/dev is server-side tooling, except the browser-safe graph constants.
   (/^lib\/dev(?:\/|$)/.test(target) && target !== "lib/dev/component-graph/types")
 
@@ -515,7 +536,7 @@ const clientDirectiveRule = {
   },
 }
 
-const FILES = "{js,jsx,ts,tsx,mjs}"
+const FILES = "{js,jsx,ts,tsx,mjs,mts}"
 
 export const boundaries = [
   {
