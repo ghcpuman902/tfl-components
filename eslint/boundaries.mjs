@@ -15,11 +15,31 @@ const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", ".css"]
 
 const stripExtension = (value) => value.replace(/\.(?:[cm]?[jt]sx?|json|css)$/, "")
 
+/** Drop a bundler query or hash, as in "./styles.css?raw". */
+const stripSuffix = (specifier) => specifier.replace(/[?#].*$/, "")
+
+/** An emitted .js specifier can name the .ts source it was compiled from. */
+const EMITTED_TO_SOURCE = {
+  ".js": [".ts", ".tsx", ".mjs", ".cjs"],
+  ".jsx": [".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+}
+
+/** Files a local specifier can name: the path as written, then its TypeScript source. */
+const localCandidates = (base) => {
+  const emitted = base.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
+  if (!emitted) return EXTENSIONS.map((ext) => base + ext)
+  const stem = base.slice(0, -emitted.length)
+  return [base, ...EMITTED_TO_SOURCE[emitted].map((ext) => stem + ext)]
+}
+
 const toRepoPath = (absolute) =>
   path.relative(ROOT, absolute).split(path.sep).join("/")
 
 /** Repo-relative path a local specifier points at, or null for a package. */
-const localTarget = (filename, specifier) => {
+const localTarget = (filename, rawSpecifier) => {
+  const specifier = stripSuffix(rawSpecifier)
   let absolute
   if (specifier.startsWith("@/")) absolute = path.join(ROOT, specifier.slice(2))
   else if (specifier.startsWith("./") || specifier.startsWith("../")) {
@@ -41,10 +61,19 @@ const isFile = (candidate) => {
 const resolvedTarget = (filename, specifier) => {
   const target = localTarget(filename, specifier)
   if (target === null) return null
-  const base = path.join(ROOT, target)
-  for (const ext of EXTENSIONS) {
-    if (isFile(base + ext)) return stripExtension(toRepoPath(base + ext))
+  const written = stripSuffix(specifier)
+  const emitted = written.match(/\.(?:js|jsx|mjs|cjs)$/)?.[0]
+  const bases = [path.join(ROOT, target)]
+  if (emitted) {
+    // localTarget already dropped the extension; probe from the written name too.
+    bases.unshift(path.join(ROOT, stripExtension(target) + emitted))
   }
+  for (const base of bases) {
+    for (const candidate of localCandidates(base)) {
+      if (isFile(candidate)) return stripExtension(toRepoPath(candidate))
+    }
+  }
+  const base = path.join(ROOT, target)
   for (const ext of EXTENSIONS.slice(1)) {
     if (isFile(path.join(base, "index" + ext))) {
       return stripExtension(toRepoPath(path.join(base, "index" + ext)))
@@ -69,8 +98,12 @@ const isNodeBuiltin = (specifier) =>
 /** Next.js modules that only run on the server. */
 const NEXT_SERVER_ONLY = /^(?:server-only|next\/(?:headers|server|cache|og))(?:\/|$)/
 
-const isServerPackage = (specifier) =>
-  isNodeBuiltin(specifier) || NEXT_SERVER_ONLY.test(specifier) || /^redis(?:\/|$)/.test(specifier)
+const isServerPackage = (rawSpecifier) => {
+  const specifier = stripExtension(stripSuffix(rawSpecifier))
+  return (
+    isNodeBuiltin(specifier) || NEXT_SERVER_ONLY.test(specifier) || /^redis(?:\/|$)/.test(specifier)
+  )
+}
 
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
 const SKIP_DIRS = new Set(["node_modules", ".next"])
@@ -161,7 +194,8 @@ const runtimeSpecifiers = (sourceFile) => {
 }
 
 /** File on disk a local specifier names, as an absolute path, or null. */
-const localFile = (fromFile, specifier) => {
+const localFile = (fromFile, rawSpecifier) => {
+  const specifier = stripSuffix(rawSpecifier)
   const bases = []
   if (specifier.startsWith("@/")) {
     const rest = specifier.slice(2)
@@ -174,8 +208,8 @@ const localFile = (fromFile, specifier) => {
     bases.push(path.resolve(path.dirname(fromFile), specifier))
   } else return null
   for (const base of bases) {
-    for (const ext of EXTENSIONS) {
-      if (SOURCE_FILE.test(base + ext) && isFile(base + ext)) return base + ext
+    for (const candidate of localCandidates(base)) {
+      if (SOURCE_FILE.test(candidate) && isFile(candidate)) return candidate
     }
     for (const ext of EXTENSIONS.slice(1, 6)) {
       if (isFile(path.join(base, "index" + ext))) return path.join(base, "index" + ext)
@@ -236,14 +270,20 @@ const serverGraph = (() => {
   return { modules, serverOnly }
 })()
 
-const isServerOnly = (filename, specifier, client) => {
-  if (isNodeBuiltin(specifier) || specifier === "server-only" || /^redis(?:\/|$)/.test(specifier)) {
+const isServerOnly = (filename, rawSpecifier, client) => {
+  const specifier = stripSuffix(rawSpecifier)
+  const bare = stripExtension(specifier)
+  if (isNodeBuiltin(bare) || bare === "server-only" || /^redis(?:\/|$)/.test(bare)) {
     return true
   }
-  if (client && NEXT_SERVER_ONLY.test(specifier)) return true
+  if (client && NEXT_SERVER_ONLY.test(bare)) return true
   const target = resolvedTarget(filename, specifier)
   if (target === null) return false
   if (knownServerOnly(target)) return true
+  // lib/tfl/client builds the site's TflClient from TFL_APP_KEY. Only a direct
+  // import is flagged: lib/tfl/brand.ts re-exports lib/tfl/line-spine, which
+  // imports it, so seeding the graph would flag client demos that use TFL_BLUE.
+  if (client && target === "lib/tfl/client") return true
   if (!client) return false
   const file = localFile(filename, specifier)
   if (!file) return false
@@ -290,8 +330,39 @@ const ownersOf = (repoPath) =>
     (item.files ?? []).some((file) => stripExtension(file.path) === repoPath)
   )
 
-const isRegistryAllowed = (target) =>
-  target === "lib/utils" || target.startsWith("components/ui/")
+/**
+ * shadcn primitives a consumer gets from the item's bare registryDependencies
+ * ("skeleton", "button"), directly or through an owned dependency. Other
+ * components/ui files, such as the app's folder-tabs helper, are not installed.
+ */
+const uiDependenciesOf = (name, seen = new Set()) => {
+  if (seen.has(name)) return []
+  seen.add(name)
+  const item = itemsByName.get(name)
+  if (!item) return []
+  const out = []
+  for (const dep of item.registryDependencies ?? []) {
+    const child = dependencyName(dep)
+    if (child) out.push(...uiDependenciesOf(child, seen))
+    else if (!dep.includes("/") && !dep.startsWith("http")) out.push("components/ui/" + dep)
+  }
+  return out
+}
+
+const allUiDependencies = new Set(registryItems.flatMap((item) => uiDependenciesOf(item.name)))
+
+/**
+ * shadcn primitives imported by registry/ files that no item ships, such as
+ * the site-only bus-arrivals.tsx. They are never installed from this repo.
+ */
+const UNSHIPPED_FILE_UI = new Set(["components/ui/input", "components/ui/label"])
+
+const isRegistryAllowed = (target, owners) => {
+  if (target === "lib/utils") return true
+  if (!target.startsWith("components/ui/")) return false
+  if (owners.length === 0) return allUiDependencies.has(target) || UNSHIPPED_FILE_UI.has(target)
+  return owners.every((owner) => uiDependenciesOf(owner.name).includes(target))
+}
 
 const resolvesToProvided = (provided, installedTarget) =>
   provided.has(installedTarget) ||
@@ -309,7 +380,9 @@ const isUnshippedRegistryImport = (filename, specifier) => {
   const owners = ownersOf(source)
   if (!relative) {
     const target = resolvedTarget(filename, specifier)
-    if (target === null || isRegistryAllowed(target)) return false
+    if (target === null || isRegistryAllowed(target, owners)) return false
+    // A components/ui alias that is not a declared shadcn dependency is unshipped.
+    if (target.startsWith("components/ui/")) return true
     // Alias imports keep the original rule: app/ and lib/dev are never shipped.
     if (/^(?:app|lib\/dev)(?:\/|$)/.test(target)) return true
     // Consumers have no registry/ folder: @/registry/... only resolves here.
@@ -319,13 +392,23 @@ const isUnshippedRegistryImport = (filename, specifier) => {
   const landed = stripExtension(
     path.posix.normalize(path.posix.join(path.posix.dirname(installedImporter), specifier))
   )
-  if (isRegistryAllowed(landed)) return false
+  if (isRegistryAllowed(landed, owners)) return false
   if (owners.length === 0) return !resolvesToProvided(allShipped, landed)
   return owners.some((owner) => !resolvesToProvided(new Set(providedBy(owner.name)), landed))
 }
 
+const WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSTypeAssertion",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSInstantiationExpression",
+])
+
 const literalSource = (node) => {
   if (!node) return null
+  if (WRAPPERS.has(node.type)) return literalSource(node.expression)
   if (node.type === "Literal" && typeof node.value === "string") return node.value
   if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
     return node.quasis[0]?.value.cooked ?? null
@@ -383,6 +466,11 @@ const importsRule = {
       ExportNamedDeclaration: (node) => node.source && check(node, node.source, isTypeOnly(node)),
       ExportAllDeclaration: (node) => node.source && check(node, node.source, isTypeOnly(node)),
       ImportExpression: (node) => check(node, node.source, false),
+      TSImportType: (node) => {
+        const argument = node.argument ?? node.source
+        const literal = argument?.type === "TSLiteralType" ? argument.literal : argument
+        if (literal) check(node, literal, true)
+      },
       TSImportEqualsDeclaration: (node) =>
         node.moduleReference?.expression &&
         check(node, node.moduleReference.expression, node.importKind === "type"),
@@ -418,6 +506,7 @@ const clientDirectiveRule = {
       ExportNamedDeclaration: guard(inner.ExportNamedDeclaration),
       ExportAllDeclaration: guard(inner.ExportAllDeclaration),
       ImportExpression: guard(inner.ImportExpression),
+      TSImportType: guard(inner.TSImportType),
       TSImportEqualsDeclaration: guard(inner.TSImportEqualsDeclaration),
       "CallExpression[callee.name='require']": guard(
         inner["CallExpression[callee.name='require']"]

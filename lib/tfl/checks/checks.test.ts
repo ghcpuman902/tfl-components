@@ -1,4 +1,5 @@
 import assert, { AssertionError } from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { describe, it } from "node:test"
 import * as arrivalsEmpty from "@/lib/tfl/arrivals-empty"
 import * as boardPanelHold from "@/lib/tfl/board-panel-hold"
@@ -78,5 +79,44 @@ describe("ported checks fail with the fix in the message", () => {
         )
       }
     }
+  })
+})
+
+describe("the test runner output shows the fix", () => {
+  it("prints Fix: for a failing check under --test-isolation=none", () => {
+    const fixture = new URL("./fix-output.fixture.ts", import.meta.url).pathname
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--test", "--test-isolation=none", fixture],
+      { encoding: "utf8" }
+    )
+    const output = run.stdout + run.stderr
+    assert.notEqual(
+      run.status,
+      0,
+      "Fix: keep the fixture failing so its output can be read."
+    )
+    assert.match(
+      output,
+      /height limit\. Fix: keep the height limit at 40\./,
+      `Fix: keep runCheck writing the fix into the stack Node prints. Output:
+${output}`
+    )
+    assert.match(
+      output,
+      /41 !== 40/,
+      "Fix: keep the original assertion diff in the output."
+    )
+    assert.match(
+      output,
+      /shape\. Fix: return the rows in board order\./,
+      `Fix: keep runCheck writing the fix into the stack Node prints. Output:
+${output}`
+    )
+    assert.match(
+      output,
+      /actual: 41/,
+      "Fix: keep expected, actual and operator on the error."
+    )
   })
 })

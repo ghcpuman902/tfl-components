@@ -31,6 +31,16 @@ export const runCheck = <Impl>(check: Check<Impl>, impl: Impl): void => {
     // and only add the check name and fix to its message.
     const cause = error.message.split("\n")[0] ?? ""
     error.message = `${check.name} (${cause}). Fix: ${check.fix}`
+    // Node prints an AssertionError's stack, which it formats once from the
+    // original message, so a changed message alone never shows the fix. Put
+    // the fix on its own line just above the first stack frame.
+    const lines = String(error.stack ?? "").split("\n")
+    const frame = lines.findIndex((line) => /^\s+at /.test(line))
+    const fixLine = `  ${check.name}. Fix: ${check.fix}`
+    error.stack =
+      frame === -1
+        ? [...lines, fixLine].join("\n")
+        : [...lines.slice(0, frame), fixLine, ...lines.slice(frame)].join("\n")
     throw error
   }
 }

@@ -11,10 +11,28 @@ import ts from "typescript"
 import registry from "../registry.json" with { type: "json" }
 
 const ROOT = process.cwd()
-const literalText = (node: ts.Node | undefined): string | undefined =>
-  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-    ? node.text
+/** Drop parentheses and type-only wrappers such as `as const` or `satisfies`. */
+const unwrap = (node: ts.Node | undefined): ts.Node | undefined => {
+  let current = node
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isTypeAssertionExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current))
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+const literalText = (node: ts.Node | undefined): string | undefined => {
+  const inner = unwrap(node)
+  return inner && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner))
+    ? inner.text
     : undefined
+}
 
 /**
  * Every module specifier in the file, read from the TypeScript AST so
@@ -42,6 +60,9 @@ export const importSpecifiers = (fileName: string, source: string): string[] => 
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))
     ) {
       add(node.arguments[0])
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      // `typeof import("...")` and `import("...").Foo` still need the file to typecheck.
+      add(node.argument.literal)
     }
     ts.forEachChild(node, visit)
   }
@@ -128,6 +149,28 @@ for (const item of items) {
   }
 }
 
+/**
+ * shadcn primitives the item's bare registryDependencies ("skeleton", "button")
+ * install into components/ui, directly or through an owned dependency. Other
+ * components/ui files, such as the app's folder-tabs helper, are not installed.
+ */
+const uiDependencies = (name: string, seen = new Set<string>()): Set<string> => {
+  if (seen.has(name)) return new Set()
+  seen.add(name)
+  const item = byName.get(name)
+  if (!item) return new Set()
+  const out = new Set<string>()
+  for (const dep of item.registryDependencies ?? []) {
+    const child = depName(dep)
+    if (child) {
+      for (const target of uiDependencies(child, seen)) out.add(target)
+    } else if (!dep.includes("/") && !dep.startsWith("http")) {
+      out.add(`components/ui/${dep}`)
+    }
+  }
+  return out
+}
+
 const isProvided = (provided: Set<string>, candidate: string): boolean =>
   provided.has(candidate) || provided.has(candidate + "/index")
 
@@ -167,6 +210,7 @@ export const findRegistryImportGaps = (
   const missing: string[] = []
   for (const item of items) {
     const provided = providedTargets(item.name)
+    const ui = uiDependencies(item.name)
     for (const file of item.files ?? []) {
       const abs = join(ROOT, file.path)
       if (!existsSync(abs)) {
@@ -177,17 +221,20 @@ export const findRegistryImportGaps = (
       const source = readFileSync(abs, "utf8") + (extraSources[file.path] ?? "")
       for (const spec of importSpecifiers(file.path, source)) {
         if (!isLocalSpecifier(spec)) continue
-        if (spec.startsWith("@/components/ui/")) continue
         if (spec === "@/lib/utils") continue
         const diskPath = resolveLocal(file.path, spec)
-        if (
-          diskPath === "lib/utils.ts" ||
-          diskPath?.startsWith("components/ui/")
-        ) {
+        if (diskPath === "lib/utils.ts") continue
+        const landed = installedImport(file, spec)
+        if (landed === "lib/utils") continue
+        const uiTarget = [landed, diskPath?.replace(/\.(tsx?|jsx?|mjs)$/, "")].find((candidate) =>
+          candidate?.startsWith("components/ui/")
+        )
+        if (uiTarget) {
+          if (ui.has(uiTarget) || ui.has(uiTarget.replace(/\/index$/, ""))) continue
+          const message = `${item.name}: ${file.path} needs ${uiTarget}.ts, which none of its registryDependencies install`
+          missing.push(message)
           continue
         }
-        const landed = installedImport(file, spec)
-        if (landed && (landed === "lib/utils" || landed.startsWith("components/ui/"))) continue
         if (landed && isProvided(provided, landed)) continue
         const message = diskPath
           ? `${item.name}: ${file.path} needs ${diskPath}`

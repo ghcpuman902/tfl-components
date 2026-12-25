@@ -248,3 +248,91 @@ describe("registry alias imports of repo-only registry/ paths", () => {
     )
   })
 })
+
+describe("client boundary specifier normalisation", () => {
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { headers } from "next/headers.js"`],
+    ["app/fixture.tsx", `${CLIENT}import { headers } from "next/headers?x"`],
+    ["components/fixture.ts", 'import fs from "node:fs/promises.js"'],
+    ["app/fixture.tsx", `${CLIENT}import { readZipMembers } from "../lib/tfl/network-model/zip-members.js"`],
+    ["lib/tfl/fixture.ts", `${CLIENT}import { readZipMembers } from "../tfl/network-model/zip-members.js"`],
+    ["app/fixture.tsx", `${CLIENT}import { readZipMembers } from "@/lib/tfl/network-model/zip-members.js"`],
+    ["app/fixture.tsx", `${CLIENT}import { getTflClient } from "@/lib/tfl/client"`],
+    ["app/fixture.tsx", `${CLIENT}import { getTflClient } from "@/lib/tfl/client.js"`],
+    ["lib/tfl/fixture.ts", `${CLIENT}import { getTflClient } from "./client"`],
+    ["components/fixture.tsx", `${CLIENT}import { getTflClient } from "@/lib/tfl/client"`],
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("Server-only")))
+    })
+  }
+
+  for (const [file, source] of [
+    ["app/fixture.tsx", `${CLIENT}import { TFL_BLUE } from "@/lib/tfl/brand"`],
+    ["app/fixture.tsx", 'import { getTflClient } from "@/lib/tfl/client"'],
+    ["app/fixture.tsx", `${CLIENT}import type { ZipMember } from "../lib/tfl/network-model/zip-members.js"`],
+  ]) {
+    it(`allows ${JSON.stringify(source)} in ${file}`, async () => {
+      assert.deepEqual(await boundaryMessages(file, source), [])
+    })
+  }
+})
+
+describe("registry checks see import types and wrapped dynamic imports", () => {
+  const file = "registry/tfl/arrivals/arrivals-board-view.tsx"
+  const sources = [
+    'export type Version = typeof import("../../../lib/version").APP_VERSION',
+    'type VersionModule = import("../../../lib/version")',
+    'const version = import(("../../../lib/version"))',
+    'const version = import("../../../lib/version" as const)',
+    'const version = import(("../../../lib/version") satisfies string)',
+    'const version = require(("../../../lib/version"))',
+  ]
+
+  for (const source of sources) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it(`registry import check rejects ${JSON.stringify(source)}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(gaps.some((gap) => gap.includes(`${file} needs lib/version.ts`)))
+    })
+  }
+})
+
+describe("registry components/ui imports must be declared shadcn dependencies", () => {
+  const file = "registry/tfl/brand/line-badge.tsx"
+  const folderTabs = 'export { DOMAIN_TAB_LIST_CLASS } from "../../../components/ui/folder-tabs"'
+
+  for (const source of [
+    folderTabs,
+    'import { DOMAIN_TAB_LIST_CLASS } from "@/components/ui/folder-tabs"',
+    'import { Button } from "@/components/ui/button"',
+  ]) {
+    it(`rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const messages = await boundaryMessages(file, source)
+      assert.ok(messages.some(({ message }) => message.includes("registry/")))
+    })
+
+    it(`registry import check rejects ${JSON.stringify(source)} in ${file}`, async () => {
+      const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
+      const gaps = findRegistryImportGaps({ [file]: `\n${source}\n` })
+      assert.ok(gaps.some((gap) => gap.startsWith(`line-badge: ${file} needs components/ui/`)))
+    })
+  }
+
+  for (const [owner, source] of [
+    [file, 'import { Skeleton } from "@/components/ui/skeleton"'],
+    [file, 'import { Skeleton } from "../../../components/ui/skeleton"'],
+    ["registry/tfl/status/tube-status-board.tsx", 'import { Skeleton } from "@/components/ui/skeleton"'],
+    ["registry/tfl/brand/tfl-roundel-trademark-modal.tsx", 'import { Button } from "@/components/ui/button"'],
+  ]) {
+    it(`allows ${JSON.stringify(source)} in ${owner}`, async () => {
+      assert.deepEqual(await boundaryMessages(owner, source), [])
+    })
+  }
+})
