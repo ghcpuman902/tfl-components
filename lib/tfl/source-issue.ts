@@ -39,16 +39,14 @@ export interface CredentialSpec {
   free: boolean
   signupUrl: string
   docsUrl: string
-  /** One plain sentence for UI copy. */
+  /** Provider summary. SourceNotice ignores it and uses fixed copy. */
   summary: string
 }
 
 /**
- * Plain JSON copy of a source issue. It keeps the original metadata, including
- * names, identifiers, credential summaries, URLs and relay hints, so it is not
- * safe to send to the browser by itself. Pass issues through SourceNotice or
- * buildSourceNoticeLines, or redact those fields, before sending untrusted
- * metadata to the client.
+ * Plain JSON copy of a source issue. It keeps the original metadata, so it is
+ * not safe to send to the browser by itself. Pass issues through SourceNotice
+ * or buildSourceNoticeLines before sending untrusted metadata to the client.
  */
 export type SourceIssue =
   | {
@@ -69,6 +67,7 @@ export type SourceIssue =
       providerId: ProviderId
       name: string
       needs: "node" | "relay"
+      /** Ignored by SourceNotice, which uses fixed copy. */
       relayHint?: string
     }
   | {
