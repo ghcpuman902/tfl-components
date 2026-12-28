@@ -314,7 +314,13 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
   }
 
   const unownedAllowed = (source, specifier) => {
-    if (!specifier.startsWith("@/")) return installed(everything, source, specifier).length === 1
+    // Unowned registry files are never installed, so read their relative imports where they live.
+    if (specifier.startsWith(".")) {
+      const found = resolve(path.join(root, source), specifier)
+      if (found.length !== 1) return false
+      const target = stem(repoPath(found[0]))
+      specifier = `@/${target.replace(/^registry\/tfl\//, "components/tfl/")}`
+    } else if (!specifier.startsWith("@/")) return installed(everything, source, specifier).length === 1
     const target = stem(specifier.slice(2))
     if (/^(?:app|registry|lib\/dev)(?:\/|$)/.test(target)) return false
     if (target.startsWith("components/ui/")) return installed(everything, source, specifier).length === 1
@@ -363,55 +369,89 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
     create(context) {
       const mode = context.options[0]?.mode ?? "server"
       const filename = path.resolve(context.filename)
-      const rel = repoPath(filename)
-      const { directive, imports } = readImports(filename, context.sourceCode.text)
-      const client = /^(?:hooks|registry)\//.test(rel) || directive === "use client"
-      const checkServer = mode !== "directive" || client
-      // Server files under app/ and lib/ are not boundary-checked.
-      if (!checkServer) return {}
-      const report = ({ start, end }, message) =>
+      for (const { start, end, message } of checkFile(filename, context.sourceCode.text, mode)) {
         context.report({
           loc: { start: context.sourceCode.getLocFromIndex(start), end: context.sourceCode.getLocFromIndex(end) },
           message,
         })
-      for (const entry of imports) {
-        const { specifier, typeOnly } = entry
-        if (!isPlainSpecifier(specifier)) {
-          report(entry, specifierMessage)
-          continue
-        }
-        const local = LOCAL.test(specifier)
-        if (mode === "registry" && local && !registryAllowed(rel, specifier)) report(entry, registryMessage)
-        if (typeOnly) continue
-        if (!local) {
-          const name = packageName(specifier)
-          if (isNodePackage(name) || (client && NEXT_SERVER_ONLY.test(name))) report(entry, serverMessage)
-          continue
-        }
-        const found = resolve(filename, specifier)
-        if (found.length > 1) report(entry, ambiguityMessage)
-        else if (found[0]) {
-          const known = knownServerOnly(stem(repoPath(found[0]))) && !moduleFacts(found[0]).action
-          if (known || (client && reachesServer(found[0]))) report(entry, serverMessage)
-        }
       }
       return {}
     },
   }
 
+  /** Boundary violations in one file, as the ESLint rule reports them. */
+  const checkFile = (filename, source, mode) => {
+    const rel = repoPath(filename)
+    const { directive, imports } = readImports(filename, source)
+    const client = /^(?:hooks|registry)\//.test(rel) || directive === "use client"
+    const checkServer = mode !== "directive" || client
+    // Server files under app/ and lib/ are not boundary-checked.
+    if (!checkServer) return []
+    const violations = []
+    const report = ({ start, end }, message) => violations.push({ start, end, message })
+    for (const entry of imports) {
+      const { specifier, typeOnly } = entry
+      if (!isPlainSpecifier(specifier)) {
+        report(entry, specifierMessage)
+        continue
+      }
+      const local = LOCAL.test(specifier)
+      if (mode === "registry" && local && !registryAllowed(rel, specifier)) report(entry, registryMessage)
+      if (typeOnly) continue
+      if (!local) {
+        const name = packageName(specifier)
+        if (isNodePackage(name) || (client && NEXT_SERVER_ONLY.test(name))) report(entry, serverMessage)
+        continue
+      }
+      const found = resolve(filename, specifier)
+      if (found.length > 1) report(entry, ambiguityMessage)
+      else if (found[0]) {
+        const known = knownServerOnly(stem(repoPath(found[0]))) && !moduleFacts(found[0]).action
+        if (known || (client && reachesServer(found[0]))) report(entry, serverMessage)
+      }
+    }
+    return violations
+  }
+
   const plugin = { rules: { imports: rule } }
   const FILES = "{js,jsx,ts,tsx,mjs,mts}"
-  const config = [
+  const MODES = [
     [["components", "hooks"], "server"],
     [["registry"], "registry"],
     [["app", "lib"], "directive"],
-  ].map(([dirs, mode]) => ({
+  ]
+
+  const config = MODES.map(([dirs, mode]) => ({
     files: dirs.map((dir) => `${dir}/**/*.${FILES}`),
     plugins: { boundaries: plugin },
     rules: { "boundaries/imports": ["error", { mode }] },
   }))
 
-  return { config, registryGaps, itemCount: items.length }
+  const SOURCE_FILE = /\.(?:js|jsx|ts|tsx|mjs|mts)$/
+  const sourceFiles = (dir) => {
+    if (!fs.existsSync(dir)) return []
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) return entry.name === "node_modules" ? [] : sourceFiles(full)
+      return entry.isFile() && SOURCE_FILE.test(entry.name) ? [full] : []
+    })
+  }
+
+  /** Every boundary violation in the files the ESLint boundary rules cover, without ESLint. */
+  const boundaryViolations = () =>
+    MODES.flatMap(([dirs, mode]) =>
+      dirs.flatMap((dir) =>
+        sourceFiles(path.join(root, dir)).flatMap((file) => {
+          const source = fs.readFileSync(file, "utf8")
+          return checkFile(file, source, mode).map(({ start, message }) => {
+            const before = source.slice(0, start).split("\n")
+            return { file: repoPath(file), line: before.length, column: before.at(-1).length + 1, message }
+          })
+        })
+      )
+    )
+
+  return { config, registryGaps, itemCount: items.length, boundaryViolations }
 }
 
 export const boundaries = createBoundaryChecker().config

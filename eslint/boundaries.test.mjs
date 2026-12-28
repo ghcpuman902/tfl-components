@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { after, describe, it } from "node:test"
-import { Linter } from "eslint"
+import { ESLint, Linter } from "eslint"
 import nextTs from "eslint-config-next/typescript"
 
 import { createBoundaryChecker } from "./boundaries.mjs"
@@ -246,8 +246,54 @@ describe("registry boundary", () => {
     assert.deepEqual(lint("registry/tfl/demo.tsx", 'import "@/lib/version"'), [])
   })
 
+  it("resolves relative imports in site-only registry files where they live", () => {
+    assert.deepEqual(lint("registry/tfl/demo.tsx", 'import "./chip"'), [])
+    expectOne(lint("registry/tfl/demo.tsx", 'import "../../app/page"'), "registry/")
+  })
+
   it("passes the repository's own registry", async () => {
     const { findRegistryImportGaps } = await import("../scripts/check-registry-imports.ts")
     assert.deepEqual(findRegistryImportGaps(), [])
+  })
+})
+
+describe("project lint", () => {
+  const repo = path.resolve(import.meta.dirname, "..")
+  const projectLint = async (file, source) => {
+    const eslint = new ESLint({ cwd: repo })
+    const [result] = await eslint.lintText(source, { filePath: path.join(repo, file) })
+    return result.messages.filter(({ ruleId }) => ruleId === "boundaries/imports")
+  }
+
+  it("runs the boundary rules from eslint.config.mjs", async () => {
+    const messages = await projectLint("components/boundary-probe.tsx", '"use client"\nimport "node:fs"\n')
+    assert.equal(messages.length, 1)
+  })
+
+  it("allows ./bus-number-chip from the site-only bus-arrivals file", async () => {
+    const file = "registry/tfl/arrivals/bus-arrivals.tsx"
+    assert.deepEqual(await projectLint(file, 'import { BusNumberChip } from "./bus-number-chip"\n'), [])
+  })
+})
+
+describe("boundary scan", () => {
+  it("catches a server import added to a helper in the fixture on the next scan", () => {
+    const view = path.join(root, "components/scan-view.tsx")
+    const helper = path.join(root, "lib/version.ts")
+    const original = fs.readFileSync(helper, "utf8")
+    const scan = () =>
+      createBoundaryChecker(root)
+        .boundaryViolations()
+        .filter(({ file }) => file === "components/scan-view.tsx")
+        .map(({ message }) => message)
+    fs.writeFileSync(view, '"use client"\nimport "@/lib/version"\n')
+    try {
+      assert.deepEqual(scan(), [])
+      fs.writeFileSync(helper, original + '\nimport "node:fs"\n')
+      expectOne(scan(), "Server-only")
+    } finally {
+      fs.writeFileSync(helper, original)
+      fs.rmSync(view)
+    }
   })
 })
