@@ -77,6 +77,12 @@ export type UseLiveVehicleTrackingResult = {
   pollIntervalMs: number
   resolvedBusSource: "gps" | "dead-reckoning"
   bodsConfigured: boolean
+  /**
+   * True once a site snapshot has said whether bus GPS is configured. On the
+   * personal-key path, arrivals can succeed while the site snapshot fails,
+   * which leaves `bodsConfigured` at its default.
+   */
+  bodsConfigKnown: boolean
 }
 
 const uniqueIds = (ids: readonly string[] | undefined): string[] => [
@@ -165,6 +171,7 @@ export const useLiveVehicleTracking = ({
   const [bodsConfigured, setBodsConfigured] = useState(
     initial?.bodsConfigured ?? false
   )
+  const [bodsConfigKnown, setBodsConfigKnown] = useState(initial !== undefined)
 
   useEffect(() => {
     busGeometriesRef.current = busGeometries
@@ -314,6 +321,7 @@ export const useLiveVehicleTracking = ({
       } else {
         setBusGeometries(result.data.busGeometries)
         busGeometriesRef.current = result.data.busGeometries
+        setBodsConfigKnown(true)
         setBodsConfigured(result.data.bodsConfigured)
         placeSnapshot(result.data, result.data.busGeometries)
       }
@@ -351,6 +359,7 @@ export const useLiveVehicleTracking = ({
         if (seed.ok) {
           setBusGeometries(seed.data.busGeometries)
           busGeometriesRef.current = seed.data.busGeometries
+          setBodsConfigKnown(true)
           setBodsConfigured(seed.data.bodsConfigured)
         }
       }
@@ -373,6 +382,7 @@ export const useLiveVehicleTracking = ({
           if (site?.ok) {
             setBusGeometries(site.data.busGeometries)
             busGeometriesRef.current = site.data.busGeometries
+            setBodsConfigKnown(true)
             setBodsConfigured(site.data.bodsConfigured)
           }
           placeSnapshot(
@@ -453,6 +463,7 @@ export const useLiveVehicleTracking = ({
       pollIntervalMs,
       resolvedBusSource,
       bodsConfigured,
+      bodsConfigKnown,
     }
   }
 
@@ -469,5 +480,6 @@ export const useLiveVehicleTracking = ({
     pollIntervalMs,
     resolvedBusSource,
     bodsConfigured,
+    bodsConfigKnown,
   }
 }
