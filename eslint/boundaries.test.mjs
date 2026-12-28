@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { after, describe, it } from "node:test"
 import { ESLint, Linter } from "eslint"
 import nextTs from "eslint-config-next/typescript"
@@ -294,6 +296,69 @@ describe("boundary scan", () => {
     } finally {
       fs.writeFileSync(helper, original)
       fs.rmSync(view)
+    }
+  })
+})
+
+describe("cached lint", () => {
+  const repo = path.resolve(import.meta.dirname, "..")
+  const eslintCommand = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"))
+    .scripts.lint.split("&&")[0]
+    .trim()
+
+  // Runs the ESLint part of the lint script, then the uncached boundary scan, as pnpm lint does.
+  const lintFixture = () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "boundaries-lint-")))
+    for (const sub of ["lib", "components"]) fs.mkdirSync(path.join(dir, sub))
+    fs.writeFileSync(path.join(dir, "registry.json"), JSON.stringify({ items: [] }))
+    fs.writeFileSync(
+      path.join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", paths: { "@/*": ["./*"] } } })
+    )
+    const helper = path.join(dir, "lib/version.ts")
+    fs.writeFileSync(helper, "export const version = 1\n")
+    fs.writeFileSync(path.join(dir, "components/view.tsx"), '"use client"\nimport "@/lib/version"\n')
+    const boundariesModule = pathToFileURL(path.join(repo, "eslint/boundaries.mjs")).href
+    fs.writeFileSync(
+      path.join(dir, "eslint.config.mjs"),
+      `import { createBoundaryChecker } from ${JSON.stringify(boundariesModule)}\nexport default createBoundaryChecker(${JSON.stringify(dir)}).config\n`
+    )
+    const env = { ...process.env, PATH: `${path.join(repo, "node_modules/.bin")}${path.delimiter}${process.env.PATH}` }
+    return {
+      setHelper: (serverOnly) =>
+        fs.writeFileSync(helper, `export const version = 1\n${serverOnly ? 'import "node:fs"\n' : ""}`),
+      run: () => {
+        const eslint = spawnSync("sh", ["-c", `${eslintCommand} .`], { cwd: dir, env, encoding: "utf8" })
+        assert.equal(eslint.error, undefined)
+        const scan = createBoundaryChecker(dir).boundaryViolations()
+        return { eslint: eslint.status, scan: scan.length }
+      },
+      clean: () => fs.rmSync(dir, { recursive: true, force: true }),
+    }
+  }
+
+  it("fails when a helper becomes server-only, with a warm or a cold cache", () => {
+    for (const warm of [true, false]) {
+      const fixture = lintFixture()
+      try {
+        if (warm) assert.deepEqual(fixture.run(), { eslint: 0, scan: 0 })
+        fixture.setHelper(true)
+        assert.deepEqual(fixture.run(), { eslint: 0, scan: 1 })
+      } finally {
+        fixture.clean()
+      }
+    }
+  })
+
+  it("passes again once the helper is fixed after a lint run that cached the failure", () => {
+    const fixture = lintFixture()
+    try {
+      fixture.setHelper(true)
+      assert.deepEqual(fixture.run(), { eslint: 0, scan: 1 })
+      fixture.setHelper(false)
+      assert.deepEqual(fixture.run(), { eslint: 0, scan: 0 })
+    } finally {
+      fixture.clean()
     }
   })
 })

@@ -14,7 +14,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint --cache && node scripts/check-boundaries.mjs",
+    "lint": "eslint --cache --rule 'boundaries/imports: off' && node scripts/check-boundaries.mjs",
     "lint:house-baseline": "node eslint/house/baseline.mjs",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",

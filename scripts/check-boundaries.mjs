@@ -3,6 +3,7 @@
  * Re-check the import boundary rules on every lint run. ESLint's cache does not
  * track the files a boundary rule reads, so a cached run can miss a violation
  * caused by a change in an imported file.
+ * Boundary checks do not honour eslint-disable comments.
  */
 import { createBoundaryChecker } from "../eslint/boundaries.mjs"
 
