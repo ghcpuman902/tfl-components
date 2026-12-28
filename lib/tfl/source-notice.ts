@@ -5,6 +5,10 @@ import type {
   SourceNoticeAudience,
   TravelMode,
 } from "@/lib/tfl/source-issue"
+import {
+  TFL_API_PORTAL_PRODUCT_URL,
+  TFL_API_PORTAL_SIGNUP_URL,
+} from "@/lib/tfl/api-portal"
 
 export type SourceNoticeLink = {
   label: string
@@ -99,14 +103,20 @@ const ENV_VAR_RE = /^[A-Z][A-Z0-9]{0,15}(?:_[A-Z0-9]{1,16}){1,4}$/
 const MAX_ENV_VAR = 40
 const MAX_ENV_VARS = 4
 
-/** Links are matched exactly, so no query, fragment or login can ride along. */
+/**
+ * Links are matched exactly, so no extra query, fragment or login can ride
+ * along. A fragment is kept only when it is part of the known URL.
+ */
 const EXTERNAL_LINKS = new Set([
   "https://www.bus-data.dft.gov.uk/",
   "https://data.bus-data.dft.gov.uk/guidance/",
+  "https://data.bus-data.dft.gov.uk/account/signup/",
   "https://publicdatafeeds.networkrail.co.uk/",
   "https://wiki.openraildata.com/",
   "https://api-portal.tfl.gov.uk/",
   "https://api-portal.tfl.gov.uk/product",
+  TFL_API_PORTAL_SIGNUP_URL,
+  TFL_API_PORTAL_PRODUCT_URL,
   "https://tfl.gov.uk/info-for/open-data-users/",
 ])
 

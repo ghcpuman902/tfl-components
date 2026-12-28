@@ -5,6 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { BODS_DESCRIPTOR } from "tfl-ts/providers"
 import { SourceNotice } from "@/components/tfl/source-notice"
 import {
+  TFL_API_PORTAL_PRODUCT_URL,
+  TFL_API_PORTAL_SIGNUP_URL,
+} from "@/lib/tfl/api-portal"
+import {
   buildSourceNoticeLines,
   normalizeSourceIssue,
   safeHref,
@@ -418,6 +422,54 @@ describe("SourceNotice accepted values", () => {
       credentials: { ...BODS, docsUrl: "https://example.com/" },
     })
     assert.equal(invalid.links[0]!.href, BODS.signupUrl)
+  })
+
+  it("keeps the signup links this site uses, including the product fragment", () => {
+    const bodsSignup = "https://data.bus-data.dft.gov.uk/account/signup/"
+    for (const href of [
+      bodsSignup,
+      TFL_API_PORTAL_SIGNUP_URL,
+      TFL_API_PORTAL_PRODUCT_URL,
+    ]) {
+      assert.deepEqual(safeHref(href), { href, external: true }, href)
+    }
+    assert.equal(
+      TFL_API_PORTAL_PRODUCT_URL,
+      "https://api-portal.tfl.gov.uk/product#product=2357355709892"
+    )
+    for (const href of [
+      bodsSignup,
+      TFL_API_PORTAL_SIGNUP_URL,
+      TFL_API_PORTAL_PRODUCT_URL,
+    ]) {
+      const html = render([
+        missing("custom", { signupUrl: href, docsUrl: "https://example.com/" }),
+      ])
+      assert.ok(
+        html.includes(`href="${href}"`),
+        `missing link ${href} in ${html}`
+      )
+      assert.match(text(html), /Get a key/)
+    }
+    const invalid = line({
+      type: "invalid-credentials",
+      providerId: "tfl-unified",
+      name: "TfL",
+      credentials: {
+        ...BODS,
+        signupUrl: TFL_API_PORTAL_PRODUCT_URL,
+        docsUrl: "https://example.com/",
+      },
+    })
+    assert.equal(invalid.links[0]!.href, TFL_API_PORTAL_PRODUCT_URL)
+    for (const href of [
+      `${TFL_API_PORTAL_PRODUCT_URL}&key=${SECRET}`,
+      "https://api-portal.tfl.gov.uk/product#product=1",
+      `${TFL_API_PORTAL_SIGNUP_URL}/`,
+      `${bodsSignup}?key=${SECRET}`,
+    ]) {
+      assert.equal(safeHref(href), null, href)
+    }
   })
 
   it("never echoes summaries, provider ids or extra fields", () => {
