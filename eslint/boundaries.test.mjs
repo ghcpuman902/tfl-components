@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -305,6 +306,12 @@ describe("cached lint", () => {
   const eslintCommand = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"))
     .scripts.lint.split("&&")[0]
     .trim()
+  const require = createRequire(import.meta.url)
+  const eslintPackage = require.resolve("eslint/package.json")
+  const eslintCli = path.resolve(path.dirname(eslintPackage), require(eslintPackage).bin.eslint)
+  const eslintArgs = [...eslintCommand.matchAll(/'([^']*)'|(\S+)/g)]
+    .slice(1)
+    .map((match) => match[1] ?? match[2])
 
   // Runs the ESLint part of the lint script, then the uncached boundary scan, as pnpm lint does.
   const lintFixture = () => {
@@ -323,12 +330,12 @@ describe("cached lint", () => {
       path.join(dir, "eslint.config.mjs"),
       `import { createBoundaryChecker } from ${JSON.stringify(boundariesModule)}\nexport default createBoundaryChecker(${JSON.stringify(dir)}).config\n`
     )
-    const env = { ...process.env, PATH: `${path.join(repo, "node_modules/.bin")}${path.delimiter}${process.env.PATH}` }
     return {
+      dir,
       setHelper: (serverOnly) =>
         fs.writeFileSync(helper, `export const version = 1\n${serverOnly ? 'import "node:fs"\n' : ""}`),
-      run: () => {
-        const eslint = spawnSync("sh", ["-c", `${eslintCommand} .`], { cwd: dir, env, encoding: "utf8" })
+      run: (args = eslintArgs) => {
+        const eslint = spawnSync(process.execPath, [eslintCli, ...args, "."], { cwd: dir, encoding: "utf8" })
         assert.equal(eslint.error, undefined)
         const scan = createBoundaryChecker(dir).boundaryViolations()
         return { eslint: eslint.status, scan: scan.length }
@@ -341,7 +348,10 @@ describe("cached lint", () => {
     for (const warm of [true, false]) {
       const fixture = lintFixture()
       try {
-        if (warm) assert.deepEqual(fixture.run(), { eslint: 0, scan: 0 })
+        if (warm) {
+          assert.deepEqual(fixture.run(), { eslint: 0, scan: 0 })
+          assert.ok(fs.existsSync(path.join(fixture.dir, ".eslintcache")))
+        }
         fixture.setHelper(true)
         assert.deepEqual(fixture.run(), { eslint: 0, scan: 1 })
       } finally {
@@ -354,9 +364,31 @@ describe("cached lint", () => {
     const fixture = lintFixture()
     try {
       fixture.setHelper(true)
-      assert.deepEqual(fixture.run(), { eslint: 0, scan: 1 })
+      assert.deepEqual(fixture.run(["--cache"]), { eslint: 1, scan: 1 })
       fixture.setHelper(false)
       assert.deepEqual(fixture.run(), { eslint: 0, scan: 0 })
+    } finally {
+      fixture.clean()
+    }
+  })
+  it("detects transitive helper changes in both directions with one persistent ESLint", async () => {
+    const fixture = lintFixture()
+    const leaf = path.join(fixture.dir, "lib/leaf.ts")
+    fs.writeFileSync(path.join(fixture.dir, "lib/version.ts"), 'export * from "./leaf"\n')
+    fs.writeFileSync(path.join(fixture.dir, "components/other.tsx"), '"use client"\nimport "@/lib/version"\n')
+    fs.writeFileSync(leaf, "export const leaf = 1\n")
+    try {
+      const eslint = new ESLint({ cwd: fixture.dir, cache: false })
+      const lint = async (file) => {
+        const [result] = await eslint.lintFiles([path.join(fixture.dir, file)])
+        assert.deepEqual(result.messages.filter(({ fatal }) => fatal), [])
+        return result.messages.map(({ message }) => message)
+      }
+      assert.deepEqual(await lint("components/other.tsx"), [])
+      fs.writeFileSync(leaf, 'import "node:fs"\n')
+      expectOne(await lint("components/view.tsx"), "Server-only")
+      fs.writeFileSync(leaf, "export const leaf = 1\n")
+      assert.deepEqual(await lint("components/other.tsx"), [])
     } finally {
       fixture.clean()
     }
