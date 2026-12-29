@@ -205,6 +205,12 @@ const IGNORED_GAPS = new Set([
 /** shadcn primitives used by registry/ files that no item ships. */
 const UNSHIPPED_FILE_UI = ["input", "label"]
 
+const MODES = [
+  [["components", "hooks"], "server"],
+  [["registry"], "registry"],
+  [["app", "lib"], "directive"],
+]
+
 export const createBoundaryChecker = (rootDir = ROOT) => {
   const root = path.resolve(rootDir)
   const options = loadOptions(root)
@@ -354,33 +360,6 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
     }
     return [...gaps]
   }
-
-  const rule = {
-    meta: {
-      type: "problem",
-      schema: [
-        {
-          type: "object",
-          properties: { mode: { enum: ["server", "registry", "directive"] } },
-          additionalProperties: false,
-        },
-      ],
-    },
-    create(context) {
-      const mode = context.options[0]?.mode ?? "server"
-      const filename = path.resolve(context.filename)
-      // Editors keep ESLint running while files change on disk, so each check reads everything fresh.
-      const { checkFile } = createBoundaryChecker(root)
-      for (const { start, end, message } of checkFile(filename, context.sourceCode.text, mode)) {
-        context.report({
-          loc: { start: context.sourceCode.getLocFromIndex(start), end: context.sourceCode.getLocFromIndex(end) },
-          message,
-        })
-      }
-      return {}
-    },
-  }
-
   /** Boundary violations in one file, as the ESLint rule reports them. */
   const checkFile = (filename, source, mode) => {
     const rel = repoPath(filename)
@@ -415,20 +394,6 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
     return violations
   }
 
-  const plugin = { rules: { imports: rule } }
-  const FILES = "{js,jsx,ts,tsx,mjs,mts}"
-  const MODES = [
-    [["components", "hooks"], "server"],
-    [["registry"], "registry"],
-    [["app", "lib"], "directive"],
-  ]
-
-  const config = MODES.map(([dirs, mode]) => ({
-    files: dirs.map((dir) => `${dir}/**/*.${FILES}`),
-    plugins: { boundaries: plugin },
-    rules: { "boundaries/imports": ["error", { mode }] },
-  }))
-
   const SOURCE_FILE = /\.(?:js|jsx|ts|tsx|mjs|mts)$/
   const sourceFiles = (dir) => {
     if (!fs.existsSync(dir)) return []
@@ -453,7 +418,41 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
       )
     )
 
-  return { config, registryGaps, itemCount: items.length, boundaryViolations, checkFile }
+  return { registryGaps, itemCount: items.length, boundaryViolations, checkFile }
 }
 
-export const boundaries = createBoundaryChecker().config
+export const boundaryConfig = (root = ROOT) => {
+  const rule = {
+    meta: {
+      type: "problem",
+      schema: [
+        {
+          type: "object",
+          properties: { mode: { enum: ["server", "registry", "directive"] } },
+          additionalProperties: false,
+        },
+      ],
+    },
+    create(context) {
+      const mode = context.options[0]?.mode ?? "server"
+      const filename = path.resolve(context.filename)
+      // Editors keep ESLint running while files change on disk, so each check reads everything fresh.
+      const { checkFile } = createBoundaryChecker(root)
+      for (const { start, end, message } of checkFile(filename, context.sourceCode.text, mode)) {
+        context.report({
+          loc: { start: context.sourceCode.getLocFromIndex(start), end: context.sourceCode.getLocFromIndex(end) },
+          message,
+        })
+      }
+      return {}
+    },
+  }
+
+  return MODES.map(([dirs, mode]) => ({
+    files: dirs.map((dir) => `${dir}/**/*.{js,jsx,ts,tsx,mjs,mts}`),
+    plugins: { boundaries: { rules: { imports: rule } } },
+    rules: { "boundaries/imports": ["error", { mode }] },
+  }))
+}
+
+export const boundaries = boundaryConfig()

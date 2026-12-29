@@ -9,7 +9,7 @@ import { after, describe, it } from "node:test"
 import { ESLint, Linter } from "eslint"
 import nextTs from "eslint-config-next/typescript"
 
-import { createBoundaryChecker } from "./boundaries.mjs"
+import { boundaryConfig, createBoundaryChecker } from "./boundaries.mjs"
 
 const parser = nextTs.find((entry) => entry.languageOptions?.parser).languageOptions.parser
 
@@ -95,7 +95,7 @@ for (const [file, contents] of Object.entries(files)) {
 
 const checker = createBoundaryChecker(root)
 const linter = new Linter({ cwd: root })
-const config = [{ files: ["**/*.{ts,tsx}"], languageOptions: { parser } }, ...checker.config]
+const config = [{ files: ["**/*.{ts,tsx}"], languageOptions: { parser } }, ...boundaryConfig(root)]
 
 const lint = (file, source) => {
   const messages = linter.verify(source, config, { filename: path.join(root, file) })
@@ -332,7 +332,7 @@ describe("cached lint", () => {
     const boundariesModule = pathToFileURL(path.join(repo, "eslint/boundaries.mjs")).href
     fs.writeFileSync(
       path.join(dir, "eslint.config.mjs"),
-      `import { createBoundaryChecker } from ${JSON.stringify(boundariesModule)}\nexport default createBoundaryChecker(${JSON.stringify(dir)}).config\n`
+      `import { boundaryConfig } from ${JSON.stringify(boundariesModule)}\nexport default boundaryConfig(${JSON.stringify(dir)})\n`
     )
     return {
       dir,
@@ -403,6 +403,9 @@ describe("cached lint", () => {
     fs.writeFileSync(at("registry.json"), manifest(["skeleton"]))
     try {
       const eslint = new ESLint({ cwd: fixture.dir, cache: false })
+      fs.writeFileSync(at("registry.json"), "{")
+      await eslint.calculateConfigForFile(at("components/other.tsx"))
+      fs.writeFileSync(at("registry.json"), manifest(["skeleton"]))
       const lint = async (file, source) => {
         const [result] =
           source === undefined
