@@ -302,10 +302,14 @@ describe("boundary scan", () => {
 })
 
 describe("cached lint", () => {
+  it("runs the uncached boundary scan after ESLint", () => {
+    assert.equal(scanCommand, "node scripts/check-boundaries.mjs")
+  })
+
   const repo = path.resolve(import.meta.dirname, "..")
-  const eslintCommand = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"))
-    .scripts.lint.split("&&")[0]
-    .trim()
+  const [eslintCommand, scanCommand] = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8"))
+    .scripts.lint.split("&&")
+    .map((command) => command.trim())
   const require = createRequire(import.meta.url)
   const eslintPackage = require.resolve("eslint/package.json")
   const eslintCli = path.resolve(path.dirname(eslintPackage), require(eslintPackage).bin.eslint)
@@ -371,16 +375,39 @@ describe("cached lint", () => {
       fixture.clean()
     }
   })
-  it("detects transitive helper changes in both directions with one persistent ESLint", async () => {
+  it("follows helper, registry and tsconfig changes in both directions with one persistent ESLint", async () => {
     const fixture = lintFixture()
-    const leaf = path.join(fixture.dir, "lib/leaf.ts")
-    fs.writeFileSync(path.join(fixture.dir, "lib/version.ts"), 'export * from "./leaf"\n')
-    fs.writeFileSync(path.join(fixture.dir, "components/other.tsx"), '"use client"\nimport "@/lib/version"\n')
+    const at = (file) => path.join(fixture.dir, file)
+    const leaf = at("lib/leaf.ts")
+    fs.writeFileSync(at("lib/version.ts"), 'export * from "./leaf"\n')
+    fs.writeFileSync(at("components/other.tsx"), '"use client"\nimport "@/lib/version"\n')
     fs.writeFileSync(leaf, "export const leaf = 1\n")
+    fs.mkdirSync(at("registry/tfl"), { recursive: true })
+    fs.mkdirSync(at("components/ui"))
+    fs.writeFileSync(at("components/ui/skeleton.tsx"), "export const Skeleton = 1\n")
+    fs.writeFileSync(at("lib/redis.ts"), "export const redis = 1\n")
+    fs.writeFileSync(at("registry/tfl/roundel.tsx"), 'import "@/components/ui/skeleton"\n')
+    const manifest = (deps) =>
+      JSON.stringify({
+        items: [
+          {
+            name: "roundel",
+            registryDependencies: deps,
+            files: [{ path: "registry/tfl/roundel.tsx", target: "components/tfl/roundel.tsx" }],
+          },
+        ],
+      })
+    const tsconfig = (paths) =>
+      JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler", paths } })
+    const aliasSource = '"use client"\nimport "@/redis-probe"\n'
+    fs.writeFileSync(at("registry.json"), manifest(["skeleton"]))
     try {
       const eslint = new ESLint({ cwd: fixture.dir, cache: false })
-      const lint = async (file) => {
-        const [result] = await eslint.lintFiles([path.join(fixture.dir, file)])
+      const lint = async (file, source) => {
+        const [result] =
+          source === undefined
+            ? await eslint.lintFiles([at(file)])
+            : await eslint.lintText(source, { filePath: at(file) })
         assert.deepEqual(result.messages.filter(({ fatal }) => fatal), [])
         return result.messages.map(({ message }) => message)
       }
@@ -389,6 +416,24 @@ describe("cached lint", () => {
       expectOne(await lint("components/view.tsx"), "Server-only")
       fs.writeFileSync(leaf, "export const leaf = 1\n")
       assert.deepEqual(await lint("components/other.tsx"), [])
+      fs.rmSync(leaf)
+      fs.writeFileSync(at("lib/leaf.js"), 'import "node:fs"\n')
+      expectOne(await lint("components/view.tsx"), "Server-only")
+      fs.rmSync(at("lib/leaf.js"))
+      fs.writeFileSync(leaf, "export const leaf = 1\n")
+      assert.deepEqual(await lint("components/other.tsx"), [])
+
+      assert.deepEqual(await lint("registry/tfl/roundel.tsx"), [])
+      fs.writeFileSync(at("registry.json"), manifest([]))
+      expectOne(await lint("registry/tfl/roundel.tsx"), "registry/")
+      fs.writeFileSync(at("registry.json"), manifest(["skeleton"]))
+      assert.deepEqual(await lint("registry/tfl/roundel.tsx"), [])
+
+      assert.deepEqual(await lint("components/alias.tsx", aliasSource), [])
+      fs.writeFileSync(at("tsconfig.json"), tsconfig({ "@/redis-probe": ["./lib/redis.ts"], "@/*": ["./*"] }))
+      expectOne(await lint("components/alias.tsx", aliasSource), "Server-only")
+      fs.writeFileSync(at("tsconfig.json"), tsconfig({ "@/*": ["./*"] }))
+      assert.deepEqual(await lint("components/alias.tsx", aliasSource), [])
     } finally {
       fixture.clean()
     }

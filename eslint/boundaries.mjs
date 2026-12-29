@@ -208,7 +208,7 @@ const UNSHIPPED_FILE_UI = ["input", "label"]
 export const createBoundaryChecker = (rootDir = ROOT) => {
   const root = path.resolve(rootDir)
   const options = loadOptions(root)
-  let resolve = createResolver(root, options, ts.sys)
+  const resolve = createResolver(root, options, ts.sys)
   const repoPath = (file) => posix(path.relative(root, file))
 
   const modules = new Map()
@@ -369,10 +369,8 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
     create(context) {
       const mode = context.options[0]?.mode ?? "server"
       const filename = path.resolve(context.filename)
-      // Editors keep ESLint running while dependencies change on disk.
-      resolve = createResolver(root, options, ts.sys)
-      modules.clear()
-      reach.clear()
+      // Editors keep ESLint running while files change on disk, so each check reads everything fresh.
+      const { checkFile } = createBoundaryChecker(root)
       for (const { start, end, message } of checkFile(filename, context.sourceCode.text, mode)) {
         context.report({
           loc: { start: context.sourceCode.getLocFromIndex(start), end: context.sourceCode.getLocFromIndex(end) },
@@ -455,7 +453,7 @@ export const createBoundaryChecker = (rootDir = ROOT) => {
       )
     )
 
-  return { config, registryGaps, itemCount: items.length, boundaryViolations }
+  return { config, registryGaps, itemCount: items.length, boundaryViolations, checkFile }
 }
 
 export const boundaries = createBoundaryChecker().config
