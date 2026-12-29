@@ -15,7 +15,7 @@ import {
   STATION_LABEL_MIN_SCALE,
   type StationLabelFormatResult,
 } from "@/lib/tfl/station-typography"
-import { TFL_BLUE } from "@/lib/tfl/brand"
+import { TFL_BLUE } from "@/lib/tfl/brand-colours"
 import { cn } from "@/lib/utils"
 
 /** Shared do/don't row — green tick or red cross, verdict text alongside a live example. */

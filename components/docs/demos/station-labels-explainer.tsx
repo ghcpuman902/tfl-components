@@ -4,7 +4,7 @@ import { useState, type ClipboardEvent, type CSSProperties } from "react"
 import { DocsResizeFrame } from "@/components/docs/docs-resize-frame"
 import { PlatformChip } from "@/components/tfl/arrivals/platform-chip"
 import { StationName } from "@/components/tfl/station-name"
-import { TFL_BLUE } from "@/lib/tfl/brand"
+import { TFL_BLUE } from "@/lib/tfl/brand-colours"
 import { STATION_ABBREVIATION_TABLE } from "@/lib/tfl/station-abbreviations"
 import { cn } from "@/lib/utils"
 

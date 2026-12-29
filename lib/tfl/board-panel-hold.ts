@@ -32,9 +32,9 @@ export const parseBoardPanelHeights = (value: unknown): BoardPanelHeights => {
   }
   const heights: Record<string, number> = {}
   for (const [key, height] of Object.entries(value)) {
-    if (typeof height === "number" && Number.isFinite(height) && height > 0) {
-      heights[key] = Math.round(height)
-    }
+    if (typeof height !== "number" || !Number.isFinite(height)) continue
+    const rounded = Math.round(height)
+    if (rounded > 0) heights[key] = rounded
   }
   return heights
 }
@@ -46,7 +46,9 @@ export const rememberBoardPanelHeight = (
   height: number
 ): BoardPanelHeights => {
   const rounded = Math.round(height)
-  if (!(rounded > 0) || heights[key] === rounded) return heights
+  if (!Number.isFinite(rounded) || rounded <= 0 || heights[key] === rounded) {
+    return heights
+  }
   const rest = Object.entries(heights).filter(([k]) => k !== key)
   const kept = rest.slice(Math.max(0, rest.length - (BOARD_PANEL_HEIGHTS_LIMIT - 1)))
   return Object.fromEntries([...kept, [key, rounded]])
